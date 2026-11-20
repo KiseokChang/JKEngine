@@ -35,6 +35,10 @@ JK_WEAK_HOOK int JkToggleOverlayButton();
 
 // 동영상 재생(MVP) — path 빈 문자열 = 최근 동영상. 정의 = jkvoice_bridge.
 JK_WEAK_HOOK int JkPlayVideo(const char* path);
+
+// [2026-11-21] 재생 제어 — cmd = "play_pause" | "next" | "prev" | "stop".
+// 재생기가 떠 있지 않으면 0(정직 실패 — 조용한 성공 금지).
+JK_WEAK_HOOK int JkVideoCommand(const char* cmd);
 }
 
 #endif  // JK_HOOKS_ANDROID_H

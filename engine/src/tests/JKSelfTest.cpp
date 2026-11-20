@@ -2487,6 +2487,17 @@ int RunAppSelfTest() {
                 check(v.kind == jk::ChatAction::Launch && v.app == "vplayer",
                       "1n-v2 별명 런치(영상→vplayer)");
             }
+            // [2026-11-21] 재생목록 이동 — 다음/이전 영상 = AppTool vplayer.
+            {
+                jk::ChatAction n;
+                (void)jk::ChatRouterRoute("다음 영상", n);
+                check(n.kind == jk::ChatAction::AppTool && n.app == "vplayer" &&
+                          n.tool == "next",
+                      "1n-v3 재생목록 다음(AppTool vplayer next)");
+                (void)jk::ChatRouterRoute("이전 영상", n);
+                check(n.kind == jk::ChatAction::AppTool && n.tool == "prev",
+                      "1n-v4 재생목록 이전(AppTool vplayer prev)");
+            }
             // (c) 조사+무공백 접어체 — 조사 절단과 byte 접미 매핑
             (void)jk::ChatRouterRoute("테트리스를 켜줘", a);
             check(a.kind == jk::ChatAction::Launch && a.app == "tetris",

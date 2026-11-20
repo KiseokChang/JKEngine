@@ -158,6 +158,11 @@ constexpr RouteEntry kRouteTable[] = {
     // 계약(2y-⑩ 원존). exact 게이트라 "완전히 정지해줘"는 앞 exact 행과
     // 등호가 아니라 여기 도달한다.
     {ChatAction::AppTool,     "완전히 정지해줘", true, "vplayer", "play_stop"},
+    // [2026-11-21] 재생목록 이동 — 안드로이드는 플랫폼 재생기로 위임.
+    {ChatAction::AppTool,     "다음 영상",  true, "vplayer", "next"},
+    {ChatAction::AppTool,     "다음영상",   true, "vplayer", "next"},
+    {ChatAction::AppTool,     "이전 영상",  true, "vplayer", "prev"},
+    {ChatAction::AppTool,     "이전영상",   true, "vplayer", "prev"},
     // 하루 정리 친구 v1 (스펙 docs/superpowers/specs/2026-11-07-day-summary-
     // friend-design.md — 사용자 백로그 원문): exact 행 — 접사 발화("오늘 정리
     // 좀 해줘") = Info(D1 무인자 강제 정합). **표 끝 배치**(신설 행이 기존 앞

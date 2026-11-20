@@ -73,9 +73,32 @@ public final class VideoPlayerActivity extends Activity {
     private boolean userSeeking = false;   // 드래그 중에는 진행 바를 덮어쓰지 않는다
     private final Handler ui = new Handler(Looper.getMainLooper());
 
+    // [2026-11-21] 구두 재생 제어 진입점 — 살아 있는 재생기 1개를 약참조.
+    private static java.lang.ref.WeakReference<VideoPlayerActivity> current =
+            new java.lang.ref.WeakReference<>(null);
+
+    public static int command(String cmd) {
+        final VideoPlayerActivity a = current.get();
+        if (a == null || a.isFinishing()) return 0;
+        a.runOnUiThread(() -> {
+            final String c = cmd == null ? "" : cmd;
+            if (c.equals("play_pause")) a.togglePlay();
+            else if (c.equals("next")) a.playNeighbor(1);
+            else if (c.equals("prev")) a.playNeighbor(-1);
+            else if (c.equals("stop") || c.equals("play_stop")) {
+                a.video.pause();
+                a.video.seekTo(0);
+                a.syncPlayButton();
+                a.updateTime();
+            }
+        });
+        return 1;
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        current = new java.lang.ref.WeakReference<>(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         rootView = new FrameLayout(this);
@@ -737,6 +760,7 @@ public final class VideoPlayerActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (current.get() == this) current = new java.lang.ref.WeakReference<>(null);
         ui.removeCallbacksAndMessages(null);
         super.onDestroy();
     }

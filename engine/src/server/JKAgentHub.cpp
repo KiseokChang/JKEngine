@@ -829,7 +829,18 @@ void JKWindowServer::HandleAgentQuery(JKClientConnection& client,
             // set_script가 256KiB 백스톱을 두고 있어 8KiB 앞단이 병목이었다 —
             // 앱 측 백스톱과 정렬. result 16KiB 캡은 별도 백로그로 유지.
             reply = "{\"ok\":false,\"error\":\"args_too_large\"}";
-        } else if (app.empty() || toolName.empty()) {
+        }
+#if defined(__ANDROID__)
+        else if (app == "vplayer" && JkVideoCommand) {
+            // [2026-11-21] 구두 재생 제어 — 엔진 vplayer 모듈이 없는 APK에서는
+            // 플랫폼 재생기(VideoPlayerActivity.command)로 위임한다. 반환 0 =
+            // 재생기 없음(정직 실패) — 거짓 ok 금지.
+            const int rc = JkVideoCommand(toolName.c_str());
+            reply = rc ? "{\"ok\":true,\"via\":\"platform\"}"
+                       : "{\"ok\":false,\"error\":\"player_not_open\"}";
+        }
+#endif
+        else if (app.empty() || toolName.empty()) {
             reply = "{\"ok\":false,\"error\":\"unknown_app_tool\"}";
         } else {
             // 후보 수집 (스펙 §4.2): 등록된 (app, tool) 조합 역매칭 — 접두

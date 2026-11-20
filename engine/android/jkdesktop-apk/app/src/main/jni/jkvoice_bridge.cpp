@@ -519,6 +519,34 @@ extern "C" int JkToggleOverlayButton() {
 // --- 동영상 재생(MVP) ---
 // Java VideoPlayerActivity.launchFrom(Context, path)로 위임한다. path 빈 문자열
 // = 최근 동영상 자동 선택. 반환 = 1(전달됨).
+// [2026-11-21] 재생 제어 위임 — VideoPlayerActivity.command(String).
+extern "C" int JkVideoCommand(const char* cmd) {
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    jobject activity = static_cast<jobject>(SDL_AndroidGetActivity());
+    if (!env || !activity) return 0;
+    jclass cls = env->FindClass("chang/jkdesktop/VideoPlayerActivity");
+    if (!cls) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(activity);
+        return 0;
+    }
+    jmethodID mid = env->GetStaticMethodID(cls, "command", "(Ljava/lang/String;)I");
+    if (!mid) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(cls);
+        env->DeleteLocalRef(activity);
+        return 0;
+    }
+    jstring jc = env->NewStringUTF(cmd ? cmd : "");
+    const jint rc = env->CallStaticIntMethod(cls, mid, jc);
+    env->ExceptionClear();
+    env->DeleteLocalRef(jc);
+    env->DeleteLocalRef(cls);
+    env->DeleteLocalRef(activity);
+    std::fprintf(stderr, "[jkdesk] video cmd -> %s rc=%d\n", cmd ? cmd : "", (int) rc);
+    return (int) rc;
+}
+
 extern "C" int JkPlayVideo(const char* path) {
     JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
     jobject activity = static_cast<jobject>(SDL_AndroidGetActivity());
