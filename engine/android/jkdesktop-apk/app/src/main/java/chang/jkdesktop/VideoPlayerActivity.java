@@ -660,7 +660,15 @@ public final class VideoPlayerActivity extends Activity {
         refreshPlaylist();
         if (playlist.size() < 2 || playIndex < 0) return;
         final int n = playlist.size();
-        playIndex = (playIndex + 1) % n;
+        // [실측 2026-11-21] 같은 파일이 '다음'으로 다시 잡혀 한 영상이 반복됐다
+        // (mtime 동률 시 정렬 순서 불안정) → 현재 파일과 같으면 한 칸 더 전진.
+        final String cur = resumeKey != null && resumeKey.startsWith("file://")
+                ? resumeKey.substring("file://".length()) : null;
+        for (int step = 0; step < n; ++step) {
+            playIndex = (playIndex + 1) % n;
+            final File cand = playlist.get(playIndex);
+            if (n == 1 || cur == null || !cand.getAbsolutePath().equals(cur)) break;
+        }
         final File f = playlist.get(playIndex);
         android.util.Log.i("jkdesk", "video auto-next: " + f.getName());
         open(f.getAbsolutePath());
