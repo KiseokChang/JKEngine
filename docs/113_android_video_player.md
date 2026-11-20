@@ -75,7 +75,18 @@
   `video resume at <ms>`, `video launch display=<id>` — 실기기 검증 시 이 4줄로
   상태를 판정한다.
 
-## 7. 남은 일
+## 7. 재생목록 · 구두 제어 (2026-11-21)
+
+- **재생목록**: 상단 바 [이전][다음] — Movies/Download/DCIM 최신순 순환.
+  완료 시 **자동 다음**(같은 파일 반복 방지: 현재 파일이면 한 칸 더).
+- **구두 제어**: 훅 `JkVideoCommand(cmd)`(play_pause/next/prev/stop) →
+  `VideoPlayerActivity.command(String)`. 서버 `app_tool` 안드로이드 분기에서
+  `app=vplayer`면 위임, 실패는 `player_not_open` 정직 회신.
+  라우터 행: 다음 영상/이전 영상 → AppTool vplayer next/prev(1n-v3/v4).
+  **타이핑 표면은 설계상 안내문만** — 구두 전용(종단 검증은 실제 발화 필요).
+- 실기기 검증: 자동 다음 순환(`jk_test2 → jk_test → jk_test2`).
+
+## 8. 남은 일
 
 - 볼륨 제스처, 자막 언어/크기 설정
 - 엔진 vplayer(FFmpeg) 탑재 시 이 액티비티로 대체
