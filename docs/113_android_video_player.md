@@ -70,6 +70,7 @@
   (3.8초에서 멈춰도 저장이 안 되던 실측).
 - **TV 리모컨(D-패드)**: 중앙/확인 = 재생·일시정지, 좌우 = ∓10초,
   미디어 키(PLAY_PAUSE/REWIND/FAST_FORWARD) 동일 매핑.
+- **자막 크기**: 하단 바 '가' 버튼 = 16/20/24/28sp 순환(prefs `video.subSize`).
 - **진단 로그**: `video play/pause at <ms>`, `subtitles loaded: … cues=N`,
   `video resume at <ms>`, `video launch display=<id>` — 실기기 검증 시 이 4줄로
   상태를 판정한다.
