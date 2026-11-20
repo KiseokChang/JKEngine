@@ -65,6 +65,9 @@ public final class VideoPlayerActivity extends Activity {
     private TextView subtitleView;       // 외부 자막(.srt) 표시
     private final List<long[]> cueSpan = new ArrayList<>();   // [start,end]
     private final List<String> cueText = new ArrayList<>();
+    private List<File> playlist = new ArrayList<>();   // 최근 동영상 순서(다음/이전)
+    private int playIndex = -1;
+    private boolean autoNext = true;                    // 완료 시 다음 영상 자동 재생
     private String pendingPath;
     private boolean resumeTried;
     private boolean userSeeking = false;   // 드래그 중에는 진행 바를 덮어쓰지 않는다
@@ -118,6 +121,14 @@ public final class VideoPlayerActivity extends Activity {
         titleView.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         topBar.addView(titleView, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button prevBtn = barButton("이전");
+        prevBtn.setOnClickListener(v -> playNeighbor(-1));
+        topBar.addView(prevBtn);
+
+        Button nextBtn = barButton("다음");
+        nextBtn.setOnClickListener(v -> playNeighbor(1));
+        topBar.addView(nextBtn);
 
         Button listBtn = barButton("목록");
         listBtn.setOnClickListener(v -> showPickDialog());
@@ -366,6 +377,13 @@ public final class VideoPlayerActivity extends Activity {
         final String shown = displayName;
         saveResume();                 // 이전 영상 위치 보존(전환)
         resumeKey = uri.toString();
+        if ("file".equals(uri.getScheme()) && uri.getPath() != null) {
+            playlist = listVideos();
+            playIndex = -1;
+            for (int i = 0; i < playlist.size(); ++i) {
+                if (playlist.get(i).getAbsolutePath().equals(uri.getPath())) { playIndex = i; break; }
+            }
+        }
         hint.setText("여는 중: " + displayName);
         hint.setVisibility(View.VISIBLE);
         if (titleView != null) titleView.setText(displayName);
@@ -398,6 +416,17 @@ public final class VideoPlayerActivity extends Activity {
         video.setOnCompletionListener(mp -> {
             android.util.Log.i("jkdesk", "video ended: " + shown);
             prefs().edit().remove("pos:" + resumeKey).apply();   // 끝 = 처음부터
+            // [2026-11-21] 재생목록 자동 다음 — TV 시청 leg. 다음이 있으면 전환하고
+            // 안내 문구는 띄우지 않는다(전환 실패 시에만 안내).
+            if (autoNext) {
+                final int before = playIndex;
+                playNextIfAny();
+                if (playIndex != before) {
+                    syncPlayButton();
+                    updateTime();
+                    return;
+                }
+            }
             hint.setText("재생이 끝났습니다\n화면을 누르면 다시 재생합니다");
             hint.setVisibility(View.VISIBLE);
             syncPlayButton();
@@ -575,6 +604,43 @@ public final class VideoPlayerActivity extends Activity {
                 android.util.Log.w("jkdesk", "speed apply failed: " + e);
             }
         }
+    }
+
+    // [2026-11-21] 재생목록 — 목록(Movies/Download/DCIM 최신순)에서 다음/이전으로
+    // 넘어간다. 완료 시 autoNext면 자동으로 다음 영상(TV 시청 leg).
+    private void refreshPlaylist() {
+        playlist = listVideos();
+        playIndex = -1;
+        if (pendingPath != null) {
+            for (int i = 0; i < playlist.size(); ++i) {
+                if (playlist.get(i).getAbsolutePath().equals(pendingPath)) {
+                    playIndex = i;
+                    break;
+                }
+            }
+        }
+    }
+
+    private void playNeighbor(int delta) {
+        refreshPlaylist();
+        if (playlist.isEmpty()) return;
+        if (playIndex < 0) playIndex = 0;
+        final int n = playlist.size();
+        playIndex = ((playIndex + delta) % n + n) % n;
+        final File f = playlist.get(playIndex);
+        android.util.Log.i("jkdesk", "video neighbor " + (delta > 0 ? "next:" : "prev:") +
+                f.getName());
+        open(f.getAbsolutePath());
+    }
+
+    private void playNextIfAny() {
+        refreshPlaylist();
+        if (playlist.size() < 2 || playIndex < 0) return;
+        final int n = playlist.size();
+        playIndex = (playIndex + 1) % n;
+        final File f = playlist.get(playIndex);
+        android.util.Log.i("jkdesk", "video auto-next: " + f.getName());
+        open(f.getAbsolutePath());
     }
 
     // 시스템 문서 선택기 — 다운로드/드라이브/문서 앱 포함. content:// URI 그대로 재생.
