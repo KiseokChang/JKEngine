@@ -103,6 +103,7 @@ public final class VideoPlayerActivity extends Activity {
         sp.leftMargin = dp(24);
         sp.rightMargin = dp(24);
         rootView.addView(subtitleView, sp);
+        applySubtitleSize();
 
         // 상단 바 — 파일명 · 목록 · 닫기
         topBar = new LinearLayout(this);
@@ -141,6 +142,10 @@ public final class VideoPlayerActivity extends Activity {
         playPause = barButton("일시정지");
         playPause.setOnClickListener(v -> togglePlay());
         bottomBar.addView(playPause);
+
+        Button subBtn = barButton("가");
+        subBtn.setOnClickListener(v -> cycleSubtitleSize());
+        bottomBar.addView(subBtn);
 
         speedBtn = barButton("1.0x");
         speedBtn.setOnClickListener(v -> cycleSpeed());
@@ -502,6 +507,27 @@ public final class VideoPlayerActivity extends Activity {
             }
         }
         if (!subtitleView.getText().toString().equals(show)) subtitleView.setText(show);
+    }
+
+    // [2026-11-20] 자막 크기 순환(가) — 16/20/24/28sp, prefs에 기억.
+    private static final float[] SUB_SIZES = {16f, 20f, 24f, 28f};
+
+    private void applySubtitleSize() {
+        if (subtitleView == null) return;
+        final float size = prefs().getFloat("subSize", 20f);
+        subtitleView.setTextSize(size);
+    }
+
+    private void cycleSubtitleSize() {
+        final float cur = prefs().getFloat("subSize", 20f);
+        int idx = 0;
+        for (int i = 0; i < SUB_SIZES.length; ++i) {
+            if (Math.abs(SUB_SIZES[i] - cur) < 0.1f) { idx = i; break; }
+        }
+        final float next = SUB_SIZES[(idx + 1) % SUB_SIZES.length];
+        prefs().edit().putFloat("subSize", next).apply();
+        applySubtitleSize();
+        android.util.Log.i("jkdesk", "subtitle size=" + next);
     }
 
     // [2026-11-20] 이어보기 — 영상별 마지막 위치(3초~끝-5초 구간만) 기억.
