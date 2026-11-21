@@ -65,6 +65,8 @@ public final class VideoPlayerActivity extends Activity {
     private TextView subtitleView;       // 외부 자막(.srt) 표시
     private final List<long[]> cueSpan = new ArrayList<>();   // [start,end]
     private final List<String> cueText = new ArrayList<>();
+    private TextView volumeOsd;           // 볼륨 OSD
+    private boolean cropMode = false;     // false=맞춤(레터박스), true=채움(크롭)
     private List<File> playlist = new ArrayList<>();   // 최근 동영상 순서(다음/이전)
     private int playIndex = -1;
     private boolean autoNext = true;                    // 완료 시 다음 영상 자동 재생
@@ -131,6 +133,19 @@ public final class VideoPlayerActivity extends Activity {
         rootView.addView(subtitleView, sp);
         applySubtitleSize();
 
+        volumeOsd = new TextView(this);
+        volumeOsd.setTextColor(Color.WHITE);
+        volumeOsd.setTextSize(20f);
+        volumeOsd.setGravity(Gravity.CENTER);
+        volumeOsd.setBackgroundColor(0xAA000000);
+        volumeOsd.setPadding(dp(20), dp(10), dp(20), dp(10));
+        volumeOsd.setVisibility(View.GONE);
+        FrameLayout.LayoutParams vp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        vp.topMargin = dp(80);
+        rootView.addView(volumeOsd, vp);
+
         // 상단 바 — 파일명 · 목록 · 닫기
         topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
@@ -152,6 +167,26 @@ public final class VideoPlayerActivity extends Activity {
         Button nextBtn = barButton("다음");
         nextBtn.setOnClickListener(v -> playNeighbor(1));
         topBar.addView(nextBtn);
+
+        Button subToggle = barButton("자막끔");
+        subToggle.setOnClickListener(v -> {
+            final boolean on = !prefs().getBoolean("subOn", true);
+            prefs().edit().putBoolean("subOn", on).apply();
+            subToggle.setText(on ? "자막끔" : "자막켬");
+            if (!on && subtitleView != null) subtitleView.setText("");
+            android.util.Log.i("jkdesk", "subtitles " + (on ? "on" : "off"));
+        });
+        subToggle.setText(prefs().getBoolean("subOn", true) ? "자막끔" : "자막켬");
+        topBar.addView(subToggle);
+
+        Button cropBtn = barButton("맞춤");
+        cropBtn.setOnClickListener(v -> {
+            cropMode = !cropMode;
+            cropBtn.setText(cropMode ? "채움" : "맞춤");
+            applyCrop();
+            android.util.Log.i("jkdesk", "video scaling " + (cropMode ? "crop" : "fit"));
+        });
+        topBar.addView(cropBtn);
 
         Button listBtn = barButton("목록");
         listBtn.setOnClickListener(v -> showPickDialog());
@@ -422,6 +457,7 @@ public final class VideoPlayerActivity extends Activity {
             }
             video.start();
             applySpeed();
+            applyCrop();
             syncPlayButton();
             updateTime();
             android.util.Log.i("jkdesk", "video playing: " + shown +
@@ -549,6 +585,10 @@ public final class VideoPlayerActivity extends Activity {
 
     private void updateSubtitle() {
         if (subtitleView == null || cueText.isEmpty()) return;
+        if (!prefs().getBoolean("subOn", true)) {
+            if (subtitleView.getText().length() > 0) subtitleView.setText("");
+            return;
+        }
         final int pos = video.getCurrentPosition();
         String show = "";
         for (int i = 0; i < cueSpan.size(); ++i) {
@@ -626,6 +666,42 @@ public final class VideoPlayerActivity extends Activity {
             } catch (Exception e) {
                 android.util.Log.w("jkdesk", "speed apply failed: " + e);
             }
+        }
+    }
+
+    // [2026-11-21] 볼륨 OSD — 리모컨/키로 조절할 때 화면에 퍼센트 표시.
+    private void showVolumeOsd() {
+        try {
+            android.media.AudioManager am = (android.media.AudioManager)
+                    getSystemService(Context.AUDIO_SERVICE);
+            if (am == null || volumeOsd == null) return;
+            final int cur = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
+            final int max = Math.max(1,
+                    am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC));
+            final int pct = cur * 100 / max;
+            volumeOsd.setText("볼륨 " + pct + "%");
+            volumeOsd.setVisibility(View.VISIBLE);
+            ui.removeCallbacks(hideOsd);
+            ui.postDelayed(hideOsd, 1500);
+            android.util.Log.i("jkdesk", "volume " + pct + "%");
+        } catch (Exception e) {
+            android.util.Log.w("jkdesk", "volume osd failed: " + e);
+        }
+    }
+
+    private final Runnable hideOsd = () -> {
+        if (volumeOsd != null) volumeOsd.setVisibility(View.GONE);
+    };
+
+    // [2026-11-21] 화면 비율 — 맞춤(레터박스) / 채움(크롭): MediaPlayer 스케일 모드.
+    private void applyCrop() {
+        if (player == null) return;
+        try {
+            player.setVideoScalingMode(cropMode
+                    ? MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
+                    : MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT);
+        } catch (Exception e) {
+            android.util.Log.w("jkdesk", "scaling failed: " + e);
         }
     }
 
@@ -753,6 +829,21 @@ public final class VideoPlayerActivity extends Activity {
             case android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
                 togglePlay();
                 return true;
+            case android.view.KeyEvent.KEYCODE_VOLUME_UP:
+            case android.view.KeyEvent.KEYCODE_VOLUME_DOWN: {
+                android.media.AudioManager am = (android.media.AudioManager)
+                        getSystemService(Context.AUDIO_SERVICE);
+                if (am != null) {
+                    am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC,
+                            keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP
+                                    ? android.media.AudioManager.ADJUST_RAISE
+                                    : android.media.AudioManager.ADJUST_LOWER,
+                            0);
+                    showVolumeOsd();
+                    return true;
+                }
+                return super.onKeyDown(keyCode, event);
+            }
             case android.view.KeyEvent.KEYCODE_DPAD_LEFT:
             case android.view.KeyEvent.KEYCODE_MEDIA_REWIND:
                 seekBy(-10000);
