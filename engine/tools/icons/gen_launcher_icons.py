@@ -133,6 +133,13 @@ def glyph(d, s, name):
         d.polygon([(P(78), P(26)), (P(104), P(32)), (P(104), P(44)),
                    (P(78), P(38))], fill=c)
         box(96, 32, 104, 44, c, 2)
+    elif name == "clock":
+        # [2026-11-21] 시계 앱 아이콘 — 원형 다이얼 + 시/분침.
+        c = (120, 200, 255, 255)
+        d.ellipse([P(22), P(22), P(106), P(106)], outline=c, width=int(P(7)))
+        d.line([(P(64), P(64)), (P(64), P(36))], fill=c, width=int(P(6)))
+        d.line([(P(64), P(64)), (P(86), P(74))], fill=c, width=int(P(6)))
+        d.ellipse([P(59), P(59), P(69), P(69)], fill=(255, 255, 255, 255))
     elif name == "library":
         c = (255, 164, 91, 255)
         box(26, 30, 48, 100, (224, 106, 72, 255), 5)
@@ -172,7 +179,8 @@ def render(name, size):
 
 
 ICONS = ["files", "notes", "settings", "snap", "lf", "helix",
-         "sampletodo", "chat", "music", "library", "palette", "script"]
+         "sampletodo", "chat", "music", "library", "palette", "script",
+         "clock"]
 
 
 def main():
