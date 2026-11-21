@@ -10,13 +10,21 @@ import android.speech.tts.UtteranceProgressListener;
 public class JkTts {
     private static TextToSpeech tts;
     private static boolean ready;
+    // [실측 2026-11-21 "tts begin failed: NPE Context.getDeviceId()"] speak가
+    // begin(null)을 불러 TextToSpeech 생성 중 NPE — 컨텍스트를 보존한다.
+    private static Context appCtx;
 
     private static native String notUsed();  // 미사용 — JNI 역방향 없음
 
     public static void begin(Context ctx) {
         try {
+            if (ctx != null) appCtx = ctx.getApplicationContext();
+            if (appCtx == null) {
+                android.util.Log.w("jkdesk", "tts begin skipped: no context");
+                return;
+            }
             if (tts != null) return;
-            tts = new TextToSpeech(ctx, status -> {
+            tts = new TextToSpeech(appCtx, status -> {
                 ready = (status == TextToSpeech.SUCCESS);
                 if (ready) {
                     tts.setLanguage(new java.util.Locale("ko", "KR"));
@@ -42,7 +50,7 @@ public class JkTts {
     }
 
     public static void speak(String text) {
-        if (!ready || tts == null) begin(null);
+        if (!ready || tts == null) begin(appCtx);
         if (tts == null) return;
         new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
             try {

@@ -37,6 +37,11 @@ import android.app.ActivityOptions;
 import android.widget.TextView;
 
 public final class OverlayButton {
+    // [실측 2026-11-21] 상태판이 display=16(가상 Desktop)에 떠 안 보였다 —
+    // 패널은 **셸이 떠 있는 화면**(MainActivity가 알려줌)에 띄운다.
+    private static int shellDisplayId = android.view.Display.DEFAULT_DISPLAY;
+    static void setShellDisplayId(int id) { shellDisplayId = id; }
+
     private static View view;
     private static WindowManager.LayoutParams params;
     private static WindowManager wm;
@@ -303,6 +308,7 @@ public final class OverlayButton {
                         " / windows=" + titles.size());
                 // [P2 상태판] 눈으로 보는 목록 + 귀로 듣는 요약(둘 다 같은 회신 기반).
                 UI.post(() -> showStatusPanel(app, titles));
+                JkTts.begin(app);   // [실측] null 컨텍스트 NPE 봉합
                 if (reply != null && !reply.isEmpty()) JkTts.speak(reply);
             } catch (Exception e) {
                 android.util.Log.e("jkdesk", "overlay status failed", e);
@@ -348,14 +354,16 @@ public final class OverlayButton {
                 DisplayManager dm = (DisplayManager) app.getSystemService(
                         Context.DISPLAY_SERVICE);
                 if (dm != null) {
-                    // [2026-11-17] 첫 비기본 표면은 **가상 Desktop**(비가시)일 수
-                    // 있다 — 실제로 보이는 외부 화면(PRESENTATION)만 고른다.
-                    Display[] pres = dm.getDisplays(
-                            DisplayManager.DISPLAY_CATEGORY_PRESENTATION);
-                    if (pres != null && pres.length > 0) {
-                        panelCtx = app.createDisplayContext(pres[0]);
-                        android.util.Log.i("jkdesk", "status panel display=" +
-                                pres[0].getDisplayId());
+                    Display d = dm.getDisplay(shellDisplayId);
+                    if (d == null) {
+                        Display[] pres = dm.getDisplays(
+                                DisplayManager.DISPLAY_CATEGORY_PRESENTATION);
+                        d = (pres != null && pres.length > 0) ? pres[0]
+                                                             : dm.getDisplay(Display.DEFAULT_DISPLAY);
+                    }
+                    if (d != null) {
+                        panelCtx = app.createDisplayContext(d);
+                        android.util.Log.i("jkdesk", "status panel display=" + d.getDisplayId());
                     }
                 }
             } catch (Exception ignored) {

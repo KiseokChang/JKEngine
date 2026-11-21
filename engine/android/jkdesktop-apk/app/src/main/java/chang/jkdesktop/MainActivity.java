@@ -52,6 +52,13 @@ public class MainActivity extends SDLActivity {
     // 계약: extra "toggle_overlay"=true 이면 토글(권한 없으면 설정 화면만 연다).
     private void handleOverlayIntent(android.content.Intent intent) {
         if (intent == null) return;
+        // [실측 2026-11-21] 상태판이 가상 Desktop(16)에 떠 안 보였다 — 셸이 떠
+        // 있는 화면을 알려준다(패널/재생기 디스플레이 선택의 정본).
+        try {
+            android.view.Display d = getWindowManager().getDefaultDisplay();
+            if (d != null) OverlayButton.setShellDisplayId(d.getDisplayId());
+        } catch (Exception ignored) {
+        }
         if (intent.getBooleanExtra("toggle_overlay", false)) {
             // [실측 원존 2026-11-15] 같은 인텐트가 onPostCreate와 onNewIntent에
             // 연달아 도착해 **켰다가 곧바로 꺼졌다**(addView 20초 뒤 removeView).
