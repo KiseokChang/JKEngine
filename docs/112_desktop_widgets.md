@@ -111,3 +111,15 @@ Widget 아닌가요?"* — **맞다.** 그동안 셸에 하드코딩돼 있던 �
 - **시계 앱 아이콘**: `launcher_clock@1x/2x.png` 부재로 로더 실패 →
   `gen_launcher_icons.py`에 clock 글리프 추가·생성, APK 자산 트리로 복사.
   실측: `launcher icon 'assets/icons/launcher_clock' loaded`.
+
+## 10. 오버레이 버튼 안전영역 (2026-11-21)
+
+사용자 실측: *"오버레이 버튼이 홈키/백키 누르는 자리에 있다"* — 폰 화면 하단의
+**시스템 내비게이션 바**를 칩이 덮어 시스템 키를 누를 수 없었다.
+
+- 계약: 오버레이는 **화면 안전영역** 안에만 놓인다(저장 위치 로드 + 드래그 중
+  모두 클램프). 안전 인셋 = `max(navigation_bar_height, 48dp)`, 여백 12dp.
+- 함정(실측): 앱 컨텍스트의 리소스는 **DeX 표면 밀도(1.0)** 를 물고 있어
+  `48dp → 48px`로 계산됐다(로그 `nav=48`). 오버레이가 실제로 붙는 디스플레이의
+  density를 정본으로 써야 한다(`overlayDensity`). 수정 후 `nav=126`, `maxY=2015`.
+- 검증 로그: `overlay clamp: h=2289 w=840 nav=126 maxY=2015`, `overlay added … at=483,2015`.
