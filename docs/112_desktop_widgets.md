@@ -99,3 +99,15 @@ Widget 아닌가요?"* — **맞다.** 그동안 셸에 하드코딩돼 있던 �
 - 시계가 **1분마다** 갱신되고, 갱신 시 **그 사각형만** 더티 처리된다(로그).
 - 위젯 클릭 → 시계 앱이 뜬다(폰 실측).
 - `showDev` 토글과 **상호 간섭 없음**(상태 파일 단일, 키 분리).
+
+## 9. 상태판·시계 앱 실측 정정 (2026-11-21)
+
+- **상태판(≡)** 이 `display=16`(가상 Desktop)에 떠 보이지 않던 결함 —
+  PRESENTATION 범주가 이 기기에서 16을 먼저 준다. 정본 = **셸 액티비티의
+  디스플레이**(`MainActivity`가 `OverlayButton.setShellDisplayId`로 전달).
+  실측: `status panel display=2`(HDMI/TV).
+- **TTS NPE**: `JkTts.speak`가 `begin(null)`을 불러
+  `Context.getDeviceId()` NPE — 앱 컨텍스트 보존 후 `begin(appCtx)`.
+- **시계 앱 아이콘**: `launcher_clock@1x/2x.png` 부재로 로더 실패 →
+  `gen_launcher_icons.py`에 clock 글리프 추가·생성, APK 자산 트리로 복사.
+  실측: `launcher icon 'assets/icons/launcher_clock' loaded`.
