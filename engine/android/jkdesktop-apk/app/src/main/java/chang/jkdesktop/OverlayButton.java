@@ -139,8 +139,15 @@ public final class OverlayButton {
         return 0;
     }
 
+    // [실측 2026-11-21] 앱 컨텍스트 밀도(DeX 1.0)로 계산하면 48dp=48px가 되어
+    // 안전영역이 사실상 0이 된다 → 오버레이 표면 밀도를 정본으로 쓴다.
+    private static float overlayDensity = 0f;
+
     private static int dpPx(Context ctx, int dp) {
-        return Math.round(dp * ctx.getResources().getDisplayMetrics().density);
+        final float d = overlayDensity > 0f
+                ? overlayDensity
+                : ctx.getResources().getDisplayMetrics().density;
+        return Math.round(dp * d);
     }
 
     // 칩(원형) 하나 만들기 — 색만 다르고 규격 동일.
@@ -215,11 +222,15 @@ public final class OverlayButton {
             // [실측 2026-11-21 사용자: "오버레이 버튼이 홈/백 키 누르는 자리에 있다"]
             // 폰 화면 하단의 **시스템 내비게이션 바**를 덮지 않도록 안전영역으로
             // 클램프한다(저장된 위치도 보정).
-            final int navH = NavBarHeightPx(app);
+            overlayDensity = uiCtx.getResources().getDisplayMetrics().density;
+            final int navH = Math.max(NavBarHeightPx(app), dpPx(app, 48));
             final android.util.DisplayMetrics dmPhone =
                     uiCtx.getResources().getDisplayMetrics();
             final int maxX = Math.max(0, dmPhone.widthPixels - size * 2 - dpPx(uiCtx, 12));
             final int maxY = Math.max(0, dmPhone.heightPixels - navH - size - dpPx(uiCtx, 12));
+            android.util.Log.i("jkdesk", "overlay clamp: h=" + dmPhone.heightPixels +
+                    " w=" + dmPhone.widthPixels + " nav=" + navH +
+                    " maxY=" + maxY + " maxX=" + maxX);
             params.x = Math.min(Math.max(0, sp.getInt("x", 24)), maxX);
             params.y = Math.min(Math.max(0, sp.getInt("y", 240)), maxY);
 
@@ -250,7 +261,7 @@ public final class OverlayButton {
                         // 내비게이션 바/화면 밖으로 못 나가게 클램프(드래그 중).
                         // 앱 컨텍스트로 재계산 — 람다 캡처(uiCtx/size) 회피.
                         {
-                            final int nav2 = NavBarHeightPx(app);
+                            final int nav2 = Math.max(NavBarHeightPx(app), dpPx(app, 48));
                             final android.util.DisplayMetrics d2 =
                                     app.getResources().getDisplayMetrics();
                             final int chip = dpPx(app, 44);
