@@ -69,7 +69,7 @@ public final class VideoPlayerActivity extends Activity {
     private boolean cropMode = false;     // false=맞춤(레터박스), true=채움(크롭)
     private List<File> playlist = new ArrayList<>();   // 최근 동영상 순서(다음/이전)
     private int playIndex = -1;
-    private boolean autoNext = true;                    // 완료 시 다음 영상 자동 재생
+    private boolean autoNext = true;                    // 완료 시 다음 영상 자동 재생(prefs: video.autoNext)
     private String pendingPath;
     private boolean resumeTried;
     private boolean userSeeking = false;   // 드래그 중에는 진행 바를 덮어쓰지 않는다
@@ -269,6 +269,7 @@ public final class VideoPlayerActivity extends Activity {
 
         setContentView(rootView);
 
+        autoNext = prefs().getBoolean("autoNext", true);
         pendingPath = getIntent() != null ? getIntent().getStringExtra("path") : null;
         if (pendingPath == null || pendingPath.isEmpty()) pendingPath = null;
         // [권한 UX 2026-11-15] 외부 저장소 접근이 없으면 MediaPlayer가 what=1로
@@ -499,16 +500,25 @@ public final class VideoPlayerActivity extends Activity {
 
     private void showPickDialog() {
         final List<File> files = listVideos();
-        final String[] names = new String[files.size() + 1];
+        final String[] names = new String[files.size() + 2];
         names[0] = "다른 파일 선택… (기기 둘러보기)";
+        // [2026-11-21] 자동 다음 토글 — 켜면 완주 시 다음 영상, 끄면 안내 후 정지.
+        names[1] = "자동 다음: " + (autoNext ? "켜짐 (누르면 끔)" : "꺼짐 (누르면 켬)");
         for (int i = 0; i < files.size(); ++i) {
-            names[i + 1] = files.get(i).getName();
+            names[i + 2] = files.get(i).getName();
         }
         new AlertDialog.Builder(this)
                 .setTitle("동영상 선택")
                 .setItems(names, (d, which) -> {
-                    if (which == 0) pickWithSystemChooser();
-                    else open(files.get(which - 1).getAbsolutePath());
+                    if (which == 0) {
+                        pickWithSystemChooser();
+                    } else if (which == 1) {
+                        autoNext = !autoNext;
+                        prefs().edit().putBoolean("autoNext", autoNext).apply();
+                        android.util.Log.i("jkdesk", "auto-next=" + autoNext);
+                    } else {
+                        open(files.get(which - 2).getAbsolutePath());
+                    }
                 })
                 .setNegativeButton("닫기", null)
                 .show();
