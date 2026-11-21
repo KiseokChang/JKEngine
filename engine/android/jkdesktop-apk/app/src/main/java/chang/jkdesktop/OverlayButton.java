@@ -128,6 +128,21 @@ public final class OverlayButton {
         return view != null;
     }
 
+    // [2026-11-21] 시스템 내비게이션 바 높이 — 리소스 부재 시 제스처 내비(0)로 본다.
+    private static int NavBarHeightPx(Context ctx) {
+        try {
+            final android.content.res.Resources r = ctx.getResources();
+            final int id = r.getIdentifier("navigation_bar_height", "dimen", "android");
+            if (id > 0) return r.getDimensionPixelSize(id);
+        } catch (Exception ignored) {
+        }
+        return 0;
+    }
+
+    private static int dpPx(Context ctx, int dp) {
+        return Math.round(dp * ctx.getResources().getDisplayMetrics().density);
+    }
+
     // 칩(원형) 하나 만들기 — 색만 다르고 규격 동일.
     private static TextView makeChip(Context app, int size, String label, int color) {
         TextView t = new TextView(app);
@@ -197,8 +212,16 @@ public final class OverlayButton {
                     android.graphics.PixelFormat.TRANSLUCENT);
             params.gravity = Gravity.TOP | Gravity.START;
             SharedPreferences sp = app.getSharedPreferences("overlay", 0);
-            params.x = sp.getInt("x", 24);
-            params.y = sp.getInt("y", 240);
+            // [실측 2026-11-21 사용자: "오버레이 버튼이 홈/백 키 누르는 자리에 있다"]
+            // 폰 화면 하단의 **시스템 내비게이션 바**를 덮지 않도록 안전영역으로
+            // 클램프한다(저장된 위치도 보정).
+            final int navH = NavBarHeightPx(app);
+            final android.util.DisplayMetrics dmPhone =
+                    uiCtx.getResources().getDisplayMetrics();
+            final int maxX = Math.max(0, dmPhone.widthPixels - size * 2 - dpPx(uiCtx, 12));
+            final int maxY = Math.max(0, dmPhone.heightPixels - navH - size - dpPx(uiCtx, 12));
+            params.x = Math.min(Math.max(0, sp.getInt("x", 24)), maxX);
+            params.y = Math.min(Math.max(0, sp.getInt("y", 240)), maxY);
 
             final View.OnTouchListener handler = (cv, ev) -> {
                 switch (ev.getActionMasked()) {
@@ -224,6 +247,18 @@ public final class OverlayButton {
                         if (Math.abs(dx) > 24 || Math.abs(dy) > 24) moved = true;
                         params.x = Math.max(0, startParamX + dx);
                         params.y = Math.max(0, startParamY + dy);
+                        // 내비게이션 바/화면 밖으로 못 나가게 클램프(드래그 중).
+                        // 앱 컨텍스트로 재계산 — 람다 캡처(uiCtx/size) 회피.
+                        {
+                            final int nav2 = NavBarHeightPx(app);
+                            final android.util.DisplayMetrics d2 =
+                                    app.getResources().getDisplayMetrics();
+                            final int chip = dpPx(app, 44);
+                            final int mx = Math.max(0, d2.widthPixels - chip * 2 - dpPx(app, 12));
+                            final int my = Math.max(0, d2.heightPixels - nav2 - chip - dpPx(app, 12));
+                            params.x = Math.min(Math.max(0, params.x), mx);
+                            params.y = Math.min(Math.max(0, params.y), my);
+                        }
                         try {
                             wm.updateViewLayout(view, params);
                         } catch (Exception ignored) {
