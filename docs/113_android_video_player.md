@@ -83,7 +83,11 @@
   `VideoPlayerActivity.command(String)`. 서버 `app_tool` 안드로이드 분기에서
   `app=vplayer`면 위임, 실패는 `player_not_open` 정직 회신.
   라우터 행: 다음 영상/이전 영상 → AppTool vplayer next/prev(1n-v3/v4).
-  **타이핑 표면은 설계상 안내문만** — 구두 전용(종단 검증은 실제 발화 필요).
+  **표면 구분 = `X-JK-Voice: 1` 헤더**: 발화 큐(HttpPostTalk)가 자동으로 붙이고,
+  HandleTalk은 그 헤더가 있을 때만 `app_tool` 질의를 실제 전송한다. 타이핑
+  표면은 종전대로 안내문만(전송 0).
+  실기기 검증(발화 leg와 동일 헤더 재현): `다음 영상` → `video neighbor
+  next:jk_test.mp4`, `일시정지` → `video pause at 3786ms`.
 - 실기기 검증: 자동 다음 순환(`jk_test2 → jk_test → jk_test2`).
 - **자동 다음 토글**: 목록 다이얼로그 2번째 항목 "자동 다음: 켜짐/꺼짐"
   (prefs `video.autoNext`). 끄면 완주 시 안내 후 정지.
