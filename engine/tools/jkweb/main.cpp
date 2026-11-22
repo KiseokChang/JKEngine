@@ -405,7 +405,9 @@ std::string DaySummaryPrompt() {
 // [T9] JNI 훅 선언 = include/jkhooks_android.h 단일 ABI 헤더(docs/106 §4 통합).
 #endif
 
-std::string HandleTalk(const std::string& body, int& code) {
+// [2026-11-22] voice = 발화 leg 표식(X-JK-Voice: 1). 웹/타이핑 표면은 AppTool을
+// 보내지 않고 안내문만 — 구두 leg만 실제 도구 질의를 보낸다(ChatRouter.h 계약).
+std::string HandleTalk(const std::string& body, bool voice, int& code) {
     const std::string text = TrimText(JsonGetString(body, "text"));
     if (text.empty()) {
         code = 400;
@@ -423,10 +425,8 @@ std::string HandleTalk(const std::string& body, int& code) {
     // 계약은 백엔드 무관으로 유지 — ChatAction 파이프라인 원문 그대로.
     const jk::agent::ChatConfig chatCfg = jk::agent::LoadChatConfig();
     std::string guide = jk::ChatRouteTurn(text, action, chatCfg);
-    if (action.kind == jk::ChatAction::AppTool) {
-        // fix r1 (Important 1) — 웹 표면은 app_tool 질의를 미송신(발송 표면 =
-        // 구두 leg만 — ChatRouter.h 계약). "/talk 확인문+공 도구 전송" 회귀의
-        // 봉쇄: 라우터의 "보냅니다" 확인문 대신 공유 정직 문언으로 교체한다.
+    if (action.kind == jk::ChatAction::AppTool && !voice) {
+        // 웹 표면은 app_tool 질의를 미송신(발송 표면 = 구두 leg만 — 계약).
         guide = jk::ChatAppToolTypingGuide(action);
     }
     // 하루 정리 친구 v1 (스펙 docs/superpowers/specs/2026-11-07-day-summary-
@@ -493,9 +493,14 @@ std::string HandleTalk(const std::string& body, int& code) {
             tool = "overlay_numbers";
             break;
         case jk::ChatAction::AppTool:
-            // fix r1 (Important 1) — 전송 없이 안내문 회신(Info 동형 서술 —
-            // 공 구독 질의 not_implemented 회신 회귀 봉쇄). guide는 이미 위
-            // ChatAppToolTypingGuide 공유 문언으로 교체됐다.
+            if (voice) {
+                // [2026-11-22] 구두 leg — 실제 app_tool 질의 전송.
+                tool = "app_tool";
+                args = "{\"app\":\"" + JsonEsc(action.app) +
+                       "\",\"tool\":\"" + JsonEsc(action.tool) + "\"}";
+                break;
+            }
+            // 타이핑 표면 — 전송 없이 안내문 회신(정직 문언).
             code = 200;
             return "{\"ok\":true,\"reply\":\"" + JsonEsc(guide) +
                    "\",\"kind\":\"" + escKind + "\",\"app\":\"\"}";
@@ -734,7 +739,9 @@ void HandleConn(jk::net::Socket conn) {
             return;
         }
         int code = 200;
-        const std::string resp = HandleTalk(body, code);
+        const bool isVoice =
+            head.find("X-JK-Voice: 1") != std::string::npos;
+        const std::string resp = HandleTalk(body, isVoice, code);
         HttpReply(conn, code, resp, "application/json");
     } else {
         HttpReply(conn, 404, "{\"ok\":false,\"reply\":\"없는 경로입니다. "

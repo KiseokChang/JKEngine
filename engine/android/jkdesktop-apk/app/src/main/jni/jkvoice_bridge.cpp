@@ -255,6 +255,9 @@ static std::string HttpPostTalk(const std::string& body) {
     }
     std::string req =
         "POST /talk HTTP/1.0\r\nHost: localhost:8091\r\n"
+        // [2026-11-22] 발화 leg 표식 — 웹/타이핑 표면은 AppTool을 안내문으로만
+        // 처리하고, 이 헤더가 있을 때만 실제 app_tool 질의를 보낸다.
+        "X-JK-Voice: 1\r\n"
         "Content-Type: application/json\r\nContent-Length: " +
         std::to_string(body.size()) + "\r\n\r\n" + body;
     if (::send(fd, req.data(), req.size(), 0) < 0) {
