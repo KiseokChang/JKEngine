@@ -39,6 +39,10 @@ JK_WEAK_HOOK int JkPlayVideo(const char* path);
 // [2026-11-21] 재생 제어 — cmd = "play_pause" | "next" | "prev" | "stop".
 // 재생기가 떠 있지 않으면 0(정직 실패 — 조용한 성공 금지).
 JK_WEAK_HOOK int JkVideoCommand(const char* cmd);
+
+// [2026-11-22] 오디오 진단 — 경로의 소리를 즉시 재생(믹서 경유 없음).
+// 반환 1 = 재생 시작, 0 = 실패. /talk "소리 테스트"가 소비.
+JK_WEAK_HOOK int JkAudioPing(const char* path);
 }
 
 #endif  // JK_HOOKS_ANDROID_H

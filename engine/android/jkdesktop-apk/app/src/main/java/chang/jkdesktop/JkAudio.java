@@ -28,7 +28,12 @@ public final class JkAudio {
     private static Context appCtx;
 
     public static void attach(Context ctx) {
-        if (ctx != null) appCtx = ctx.getApplicationContext();
+        if (ctx != null) {
+            appCtx = ctx.getApplicationContext();
+            Log.i(TAG, "audio attach: ctx ok");
+        } else {
+            Log.w(TAG, "audio attach: ctx null");
+        }
     }
 
     /** 준비 가능 여부(컨텍스트 확보) — shim의 Mix_OpenAudio가 이걸 본다. */
@@ -102,7 +107,10 @@ public final class JkAudio {
     /** SFX 재생 — 빈 채널을 찾아 재생. 반환 = 채널 인덱스(없으면 -1). */
     public static int playSfx(String path, boolean loop) {
         try {
-            if (appCtx == null) return -1;
+            if (appCtx == null) {
+                Log.w(TAG, "sfx: no context");
+                return -1;
+            }
             for (int i = 0; i < SFX_POOL; ++i) {
                 final MediaPlayer cur = sfx[i];
                 boolean free = cur == null;

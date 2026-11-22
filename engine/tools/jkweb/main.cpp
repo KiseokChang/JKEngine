@@ -415,6 +415,26 @@ std::string HandleTalk(const std::string& body, bool voice, int& code) {
                "\"app\":\"\"}";
     }
 
+#if defined(__ANDROID__)
+    // [2026-11-22] 오디오 진단 — "소리 테스트" = 믹서를 거치지 않고 직접 재생.
+    // 무음 원인을 (a)Java 오디오 자체 (b)믹서 배선 으로 가르는 최소 도구.
+    if (text == "소리 테스트" || text == "소리테스트") {
+        const char* wav = "/data/data/chang.jkdesktop/files/assets/button_click.wav";
+        const int hookNull = (JkAudioPing == nullptr) ? 1 : 0;
+        // rc = 채널 인덱스(>=0 성공) 또는 -1 실패.
+        const int rc = hookNull ? -1 : JkAudioPing(wav);
+        const int ok = (rc >= 0) ? 1 : 0;
+        std::fprintf(stderr, "[jkdesk] audio test: hookNull=%d ok=%d\n",
+                     hookNull, ok);
+        std::fflush(stderr);
+        code = 200;
+        return std::string("{\"ok\":") + (ok ? "true" : "false") +
+               ",\"reply\":\"audio hookNull=" + std::to_string(hookNull) +
+               " rc=" + std::to_string(rc) + "\",\"kind\":\"AudioTest\"," +
+               "\"app\":\"\"}";
+    }
+#endif
+
     jk::ChatAction action;
     // 뇌호출 — 배선 순서 계약(스펙 설계 결정 4)이 jk::ChatRouteTurn 한 곳에
     // 수행된다(jkweb·jktalk 공통 본체 — 복제 금지): (1) 정확 트리거 매치 →

@@ -523,6 +523,46 @@ extern "C" int JkToggleOverlayButton() {
 // Java VideoPlayerActivity.launchFrom(Context, path)로 위임한다. path 빈 문자열
 // = 최근 동영상 자동 선택. 반환 = 1(전달됨).
 // [2026-11-21] 재생 제어 위임 — VideoPlayerActivity.command(String).
+// [2026-11-22] 오디오 진단 훅 — JkAudio.playSfx로 직접 재생(믹서 경유 없음).
+extern "C" int JkAudioPing(const char* path) {
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    jobject activity = static_cast<jobject>(SDL_AndroidGetActivity());
+    if (!env || !activity) return 0;
+    jclass cls = env->FindClass("chang/jkdesktop/JkAudio");
+    if (!cls) { env->ExceptionClear(); env->DeleteLocalRef(activity); return 0; }
+    jmethodID attachMid = env->GetStaticMethodID(cls, "attach",
+                                                 "(Landroid/content/Context;)V");
+    if (attachMid) {
+        env->CallStaticVoidMethod(cls, attachMid, activity);
+        if (env->ExceptionCheck()) {   // 대기 예외가 뒤 JNI 호출을 전부 무효화한다
+            env->ExceptionDescribe();
+            env->ExceptionClear();
+        }
+    }
+    jmethodID mid = env->GetStaticMethodID(cls, "playSfx", "(Ljava/lang/String;Z)I");
+    if (!mid) {
+        std::fprintf(stderr, "[jkdesk] audio ping: playSfx mid null\n");
+        std::fflush(stderr);
+        env->ExceptionClear();
+        env->DeleteLocalRef(cls);
+        env->DeleteLocalRef(activity);
+        return 0;
+    }
+    jstring js = env->NewStringUTF(path ? path : "");
+    const jint rc = env->CallStaticIntMethod(cls, mid, js, JNI_FALSE);
+    if (env->ExceptionCheck()) {
+        env->ExceptionDescribe();
+        env->ExceptionClear();
+        std::fprintf(stderr, "[jkdesk] audio ping: java exception\n");
+        std::fflush(stderr);
+    }
+    env->DeleteLocalRef(js);
+    env->DeleteLocalRef(cls);
+    env->DeleteLocalRef(activity);
+    std::fprintf(stderr, "[jkdesk] audio ping -> %s rc=%d\n", path ? path : "", (int) rc);
+    return (int) rc;   // [진단] 채널 인덱스 그대로 — 실패는 -1
+}
+
 extern "C" int JkVideoCommand(const char* cmd) {
     JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
     jobject activity = static_cast<jobject>(SDL_AndroidGetActivity());
