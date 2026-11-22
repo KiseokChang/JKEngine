@@ -44,7 +44,7 @@ add_subdirectory("${SDL2_SRC}" "sdl2-build")
 # 금형은 본판 이식의 몫.
 # ---------------------------------------------------------------------------
 set(SPIKE_JNI "${CMAKE_CURRENT_SOURCE_DIR}")
-add_library(mixer_shim STATIC "${SPIKE_JNI}/mixer_shim.c")
+add_library(mixer_shim STATIC "${SPIKE_JNI}/mixer_shim.cpp")
 target_include_directories(mixer_shim PUBLIC "${SPIKE_JNI}/include")
 target_link_libraries(mixer_shim PUBLIC SDL2::SDL2 ${log-lib} android)
 
