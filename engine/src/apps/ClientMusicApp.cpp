@@ -53,6 +53,7 @@
 // frameDirty_, 도착 완료 = 마지막 프레임). A failed read is terminal until
 // the next re-scan generation (failedGen — placeholder keeps the gray face).
 #include <apps/ClientMusicApp.h>
+#include <JKSoundManager.h>   // [2026-11-23] 비-spatial 재생 폴백
 #include <text/JKImGuiFont.h>  // ImGui 한글 폰트 정본
 #include <json/JKJson.h>  // JSON 이스케이프 정본(docs/106 §2-5)
 
@@ -1096,10 +1097,22 @@ bool ClientMusicApp::SpatialStart(const music::Track& t) {
     // 그려지되, 발사는 고장 종착으로 끝나고 상태 행은 kDelegationHint를
     // 그대로 라벨로 소비한다(D2/D5 — 표기가 없는 leg를 있는 것처럼 말하지
     // 않는다).
-    legState_ = music::leg::Apply(legState_, music::leg::LegEvent::DeviceFailed);
-    status_ = legState_.err;  // kDelegationHint 원문 라벨 소비
-    frameDirty_ = true;
-    return false;
+    // [2026-11-23 사용자 판정 "음악 소리 안 남"] leg 미설정 빌드(안드로이드 포함)는
+    // 종전 DeviceFailed로 끝나 **재생 자체가 없었다** → 엔진 오디오 백엔드
+    // (SDLAudioBackend→Java MediaPlayer)로 폴백 재생한다. 실패는 정직 표기.
+    {
+        auto& sm = JKSoundManager::GetInstance();
+        static const std::string kFallbackId = "music_fallback";
+        if (!sm.LoadBGM(kFallbackId, t.full)) {
+            status_ = "[!] 재생 실패 — " + t.rel;
+            frameDirty_ = true;
+            return false;
+        }
+        sm.PlayBGM(kFallbackId, -1);
+        status_ = "재생 중(폴백): " + t.rel;
+        frameDirty_ = true;
+        return true;
+    }
 #else
     std::string err;
     // ALC 디바이스 — lazy 1회 성립(부팅 무재생이 디바이스를 열지 않는다).
@@ -1174,6 +1187,10 @@ bool ClientMusicApp::SpatialStart(const music::Track& t) {
 }
 
 void ClientMusicApp::SpatialStop() {
+#ifndef JK_MUSIC_SPATIAL_LEG
+    // 폴백 재생 정지(안드로이드/leg 미설정 빌드).
+    JKSoundManager::GetInstance().StopBGM();
+#endif
     // 정지 성공 종착 — player stop(AL stop+큐 drain+처음 프레임 리와인드)와
     // T1 StopRequested 전이(최후 위치 표기 보존). 정지는 고장이 아니다(M-3
     // 아님 — idempotent: idle leg에 대한 stop도 성공 종착이다).
