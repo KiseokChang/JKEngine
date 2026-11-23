@@ -168,6 +168,10 @@ public final class VideoPlayerActivity extends Activity {
         nextBtn.setOnClickListener(v -> playNeighbor(1));
         topBar.addView(nextBtn);
 
+        Button subPick = barButton("자막…");
+        subPick.setOnClickListener(v -> pickSubtitleFile());
+        topBar.addView(subPick);
+
         Button subToggle = barButton("자막끔");
         subToggle.setOnClickListener(v -> {
             final boolean on = !prefs().getBoolean("subOn", true);
@@ -497,6 +501,7 @@ public final class VideoPlayerActivity extends Activity {
     // [2026-11-18 사용자 판정 "목록 기능에서 파일 선택해야 하는 거 아닌가요?"]
     // 목록 = ① 기기 파일 선택(시스템 문서 선택기, video/*) + ② 최근 동영상 빠른 선택.
     private static final int REQ_PICK_FILE = 1001;
+    private static final int REQ_PICK_SUB = 1002;   // [2026-11-24] 자막 파일 선택
 
     private void showPickDialog() {
         final List<File> files = listVideos();
@@ -526,6 +531,58 @@ public final class VideoPlayerActivity extends Activity {
 
     // [2026-11-20] 외부 자막(.srt) — 영상과 같은 이름의 파일을 자동으로 읽는다.
     // SRT 파서는 최소 구현(번호/타임코드/본문, 빈 줄 구분) — 실패는 조용히 무시.
+    // content:// 자막 — InputStream으로 읽어 같은 파서에 넣는다.
+    private void loadSubtitlesFromUri(Uri uri) {
+        cueSpan.clear();
+        cueText.clear();
+        if (subtitleView != null) subtitleView.setText("");
+        try {
+            java.io.InputStream is = getContentResolver().openInputStream(uri);
+            if (is == null) return;
+            parseSubtitleStream(new java.io.InputStreamReader(is, "UTF-8"));
+            is.close();
+            prefs().edit().putBoolean("subOn", true).apply();
+            android.util.Log.i("jkdesk", "subtitles loaded(uri): cues=" + cueText.size());
+        } catch (Exception e) {
+            android.util.Log.w("jkdesk", "subtitle uri load failed: " + e);
+        }
+    }
+
+    // 공통 SRT/VTT 파서 — 파일(InputStreamReader)과 content URI가 공유한다.
+    private void parseSubtitleStream(java.io.Reader in) throws java.io.IOException {
+        java.io.BufferedReader r = new java.io.BufferedReader(in);
+        String line;
+        long start = -1, end = -1;
+        StringBuilder body = new StringBuilder();
+        while ((line = r.readLine()) != null) {
+            line = line.trim();
+            if (line.isEmpty() || line.equals("WEBVTT")) {
+                if (start >= 0 && end > start && body.length() > 0) {
+                    cueSpan.add(new long[]{start, end});
+                    cueText.add(body.toString().trim());
+                }
+                start = end = -1;
+                body.setLength(0);
+                continue;
+            }
+            if (line.matches("\\d+")) continue;          // SRT 번호 행
+            if (line.contains("-->")) {
+                String[] parts = line.split("-->");
+                start = parseCueTime(parts[0].trim());
+                end = parseCueTime(parts[1].trim().split(" ")[0]);
+                continue;
+            }
+            if (start >= 0) {
+                if (body.length() > 0) body.append(' ');
+                body.append(line);
+            }
+        }
+        if (start >= 0 && end > start && body.length() > 0) {
+            cueSpan.add(new long[]{start, end});
+            cueText.add(body.toString().trim());
+        }
+    }
+
     private void loadSubtitlesFor(Uri uri) {
         cueSpan.clear();
         cueText.clear();
@@ -538,39 +595,8 @@ public final class VideoPlayerActivity extends Activity {
         if (!f.isFile()) f = new File(base + ".vtt");
         if (!f.isFile()) return;
         try {
-            java.io.BufferedReader r = new java.io.BufferedReader(
-                    new java.io.InputStreamReader(new java.io.FileInputStream(f), "UTF-8"));
-            String line;
-            long start = -1, end = -1;
-            StringBuilder body = new StringBuilder();
-            while ((line = r.readLine()) != null) {
-                line = line.trim();
-                if (line.isEmpty() || line.equals("WEBVTT")) {
-                    if (start >= 0 && end > start && body.length() > 0) {
-                        cueSpan.add(new long[]{start, end});
-                        cueText.add(body.toString().trim());
-                    }
-                    start = end = -1;
-                    body.setLength(0);
-                    continue;
-                }
-                if (line.matches("\\d+")) continue;          // SRT 번호 행
-                if (line.contains("-->")) {
-                    String[] parts = line.split("-->");
-                    start = parseCueTime(parts[0].trim());
-                    end = parseCueTime(parts[1].trim().split(" ")[0]);
-                    continue;
-                }
-                if (start >= 0) {
-                    if (body.length() > 0) body.append(' ');
-                    body.append(line);
-                }
-            }
-            if (start >= 0 && end > start && body.length() > 0) {
-                cueSpan.add(new long[]{start, end});
-                cueText.add(body.toString().trim());
-            }
-            r.close();
+            parseSubtitleStream(new java.io.InputStreamReader(
+                    new java.io.FileInputStream(f), "UTF-8"));
             android.util.Log.i("jkdesk", "subtitles loaded: " + f.getName() +
                     " cues=" + cueText.size());
         } catch (Exception e) {
@@ -589,6 +615,7 @@ public final class VideoPlayerActivity extends Activity {
             double sec = Double.parseDouble(a[2]);
             return (long) ((h * 3600 + m * 60 + sec) * 1000.0);
         } catch (Exception e) {
+            android.util.Log.w("jkdesk", "subtitle cue parse failed: " + hms);
             return -1;
         }
     }
@@ -760,6 +787,21 @@ public final class VideoPlayerActivity extends Activity {
         open(f.getAbsolutePath());
     }
 
+    // [2026-11-24] 자막 파일 직접 선택(.srt/.vtt) — 영상과 이름이 달라도 붙인다.
+    private void pickSubtitleFile() {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(i, REQ_PICK_SUB);
+        } catch (Exception e) {
+            android.util.Log.w("jkdesk", "subtitle picker failed: " + e);
+            hint.setText("자막 선택기를 열 수 없습니다");
+            hint.setVisibility(View.VISIBLE);
+        }
+    }
+
     // 시스템 문서 선택기 — 다운로드/드라이브/문서 앱 포함. content:// URI 그대로 재생.
     private void pickWithSystemChooser() {
         try {
@@ -778,7 +820,16 @@ public final class VideoPlayerActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQ_PICK_FILE || resultCode != RESULT_OK || data == null) return;
+        if (resultCode != RESULT_OK || data == null) return;
+        if (requestCode == REQ_PICK_SUB) {
+            final Uri su = data.getData();
+            if (su != null) {
+                loadSubtitlesFromUri(su);
+                android.util.Log.i("jkdesk", "subtitle file picked: " + su);
+            }
+            return;
+        }
+        if (requestCode != REQ_PICK_FILE) return;
         final Uri uri = data.getData();
         if (uri == null) return;
         try {
@@ -884,7 +935,8 @@ public final class VideoPlayerActivity extends Activity {
                 Display d = ((Activity) ctx).getWindowManager().getDefaultDisplay();
                 if (d != null) return d.getDisplayId();
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            android.util.Log.w("jkdesk", "video pickDisplay: shell display failed: " + t);
         }
         try {
             DisplayManager dm = (DisplayManager) ctx.getSystemService(
@@ -894,7 +946,8 @@ public final class VideoPlayerActivity extends Activity {
                         DisplayManager.DISPLAY_CATEGORY_PRESENTATION);
                 if (pres != null && pres.length > 0) return pres[0].getDisplayId();
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            android.util.Log.w("jkdesk", "video pickDisplay: presentation failed: " + t);
         }
         return Display.DEFAULT_DISPLAY;
     }
