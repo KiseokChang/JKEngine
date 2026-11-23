@@ -123,3 +123,14 @@ Widget 아닌가요?"* — **맞다.** 그동안 셸에 하드코딩돼 있던 �
   `48dp → 48px`로 계산됐다(로그 `nav=48`). 오버레이가 실제로 붙는 디스플레이의
   density를 정본으로 써야 한다(`overlayDensity`). 수정 후 `nav=126`, `maxY=2015`.
 - 검증 로그: `overlay clamp: h=2289 w=840 nav=126 maxY=2015`, `overlay added … at=483,2015`.
+
+## 11. 옵트인 실동작 + status 위젯 (2026-11-24)
+
+- 실측 원존: 로더가 desktop.json을 **무시**하고 "none by default"만 찍었다 —
+  선언해도 안 떴다(옵트인이 형식만 존재). 수형: `widgets[]` 항목을 최소 스캔으로
+  해석(type/anchor/dx/dy/w/h), 알려진 타입(clock·status)만 생성, 잘못된 크기는
+  그 항목만 무시. 실기기 확인: `[shell] widget: status (top-right 240x104)`.
+- **status 위젯**(v2 첫 상태형): `HH:MM` + `배터리 N%`(sysfs
+  `/sys/class/power_supply/battery/capacity`) + 표시 아이콘 수, 5분 갱신.
+- 기본값은 여전히 **없음**(사용자 방침). 쓰려면 `state/desktop.json`:
+  `"widgets":[{"type":"status","anchor":"top-right","dx":20,"dy":20,"w":240,"h":104}]`
