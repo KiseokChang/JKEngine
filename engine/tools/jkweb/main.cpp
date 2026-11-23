@@ -53,6 +53,7 @@
 #include <agent/JKLlmEngine.h>  // 승격 배선의 cfg 원천(LoadChatConfig) — T4
 #include <apps/ChatRouter.h>
 #include <jkhooks_android.h>  // JNI 훅 단일 ABI(docs/106 §4)
+#include <JKSoundManager.h>   // [2026-11-23] 오디오 진단(엔진 믹서 경유)
 #include <apps/DaySummaryPrompt.h>
 #include <net/JKNet.h>
 
@@ -427,10 +428,21 @@ std::string HandleTalk(const std::string& body, bool voice, int& code) {
         std::fprintf(stderr, "[jkdesk] audio test: hookNull=%d ok=%d\n",
                      hookNull, ok);
         std::fflush(stderr);
+        // 엔진 믹서 경유 검증 — 음악 앱 폴백과 같은 호출(JKSoundManager→shim).
+        bool mixerOk = false;
+        try {
+            auto& sm = JKSoundManager::GetInstance();
+            (void)sm.Init();
+            mixerOk = sm.LoadBGM("ping", wav);
+            if (mixerOk) sm.PlayBGM("ping", 0);
+        } catch (...) {
+            mixerOk = false;
+        }
         code = 200;
         return std::string("{\"ok\":") + (ok ? "true" : "false") +
                ",\"reply\":\"audio hookNull=" + std::to_string(hookNull) +
-               " rc=" + std::to_string(rc) + "\",\"kind\":\"AudioTest\"," +
+               " rc=" + std::to_string(rc) +
+               " mixer=" + (mixerOk ? "1" : "0") + "\",\"kind\":\"AudioTest\"," +
                "\"app\":\"\"}";
     }
 #endif
