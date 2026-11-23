@@ -144,6 +144,7 @@ public final class VideoPlayerActivity extends Activity {
         sp.rightMargin = dp(24);
         rootView.addView(subtitleView, sp);
         applySubtitleSize();
+        applySubtitlePosition();
 
         volumeOsd = new TextView(this);
         volumeOsd.setTextColor(Color.WHITE);
@@ -183,6 +184,16 @@ public final class VideoPlayerActivity extends Activity {
         Button subPick = barButton("자막…");
         subPick.setOnClickListener(v -> pickSubtitleFile());
         topBar.addView(subPick);
+
+        Button subPos = barButton(prefs().getBoolean("subTop", false) ? "자막↓" : "자막↑");
+        subPos.setOnClickListener(v -> {
+            final boolean top = !prefs().getBoolean("subTop", false);
+            prefs().edit().putBoolean("subTop", top).apply();
+            subPos.setText(top ? "자막↓" : "자막↑");
+            applySubtitlePosition();
+            android.util.Log.i("jkdesk", "subtitle pos=" + (top ? "top" : "bottom"));
+        });
+        topBar.addView(subPos);
 
         Button subToggle = barButton("자막끔");
         subToggle.setOnClickListener(v -> {
@@ -652,6 +663,20 @@ public final class VideoPlayerActivity extends Activity {
 
     // [2026-11-20] 자막 크기 순환(가) — 16/20/24/28sp, prefs에 기억.
     private static final float[] SUB_SIZES = {16f, 20f, 24f, 28f};
+
+    // [2026-11-24] 자막 위치(위/아래) — TV에서 화면 아래 가림/시선 취향 대응.
+    private void applySubtitlePosition() {
+        if (subtitleView == null) return;
+        final android.widget.FrameLayout.LayoutParams lp =
+                (android.widget.FrameLayout.LayoutParams) subtitleView.getLayoutParams();
+        if (lp == null) return;
+        final boolean top = prefs().getBoolean("subTop", false);
+        lp.gravity = top ? (Gravity.TOP | Gravity.CENTER_HORIZONTAL)
+                         : Gravity.BOTTOM;
+        lp.topMargin = top ? dp(96) : 0;
+        lp.bottomMargin = top ? 0 : dp(72);
+        subtitleView.setLayoutParams(lp);
+    }
 
     private void applySubtitleSize() {
         if (subtitleView == null) return;
