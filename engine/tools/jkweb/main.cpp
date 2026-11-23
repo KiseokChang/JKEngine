@@ -431,7 +431,7 @@ std::string HandleTalk(const std::string& body, bool voice, int& code) {
         // 엔진 믹서 경유 검증 — 음악 앱 폴백과 같은 호출(JKSoundManager→shim).
         bool mixerOk = false;
         try {
-            auto& sm = JKSoundManager::GetInstance();
+            auto& sm = jk::JKSoundManager::GetInstance();
             (void)sm.Init();
             mixerOk = sm.LoadBGM("ping", wav);
             if (mixerOk) sm.PlayBGM("ping", 0);

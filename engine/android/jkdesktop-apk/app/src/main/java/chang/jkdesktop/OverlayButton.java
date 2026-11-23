@@ -420,6 +420,26 @@ public final class OverlayButton {
 
             TextView tv = new TextView(panelCtx);
             StringBuilder sb = new StringBuilder();
+            // [2026-11-24] 상단 상태줄 — 시각·배터리·오디오 상태(패널만 보고도 상황
+            // 판단). 실패는 조용히 생략(패널 자체는 뜬다).
+            try {
+                final java.text.SimpleDateFormat fmt =
+                        new java.text.SimpleDateFormat("HH:mm", java.util.Locale.KOREA);
+                sb.append(fmt.format(new java.util.Date()));
+                android.os.BatteryManager bm = (android.os.BatteryManager)
+                        app.getSystemService(Context.BATTERY_SERVICE);
+                if (bm != null) {
+                    final int pct = bm.getIntProperty(
+                            android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY);
+                    if (pct >= 0) sb.append(" · 배터리 ").append(pct).append('%');
+                }
+                android.media.AudioManager am2 = (android.media.AudioManager)
+                        app.getSystemService(Context.AUDIO_SERVICE);
+                sb.append(" · ").append(
+                        (am2 != null && am2.isMusicActive()) ? "재생 중" : "정지");
+                sb.append("\n\n");
+            } catch (Exception ignored) {
+            }
             sb.append("떠 있는 창 ").append(titles.size()).append("개\n\n");
             if (titles.isEmpty()) sb.append("(없음)");
             for (int i = 0; i < Math.min(titles.size(), 12); i++) {
@@ -460,12 +480,16 @@ public final class OverlayButton {
             mgr.addView(tv, lp);
             statusPanel = tv;
             statusPanelMgr = mgr;
+            // [2026-11-24] 8초 뒤 자동 닫힘(탭 닫기와 병행) — 지나가며 읽기.
+            UI.removeCallbacks(statusAutoClose);
+            UI.postDelayed(statusAutoClose, 8000);
         } catch (Exception e) {
             android.util.Log.e("jkdesk", "status panel failed", e);
         }
     }
 
     private static WindowManager statusPanelMgr;
+    private static final Runnable statusAutoClose = OverlayButton::dismissStatusPanel;
 
     private static void dismissStatusPanel() {
         if (statusPanel != null && statusPanelMgr != null) {
