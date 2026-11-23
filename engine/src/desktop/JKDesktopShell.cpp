@@ -578,9 +578,45 @@ void JKDesktopShell::LoadDesktopWidgets() {
     // [2026-11-16 사용자 판정 "시계 위젯 띄우지 마세요"] 기본 = **위젯 없음**.
     // 위젯 인프라(docs/112)는 유지하되, desktop.json에 type을 실제로 선언한
     // 항목만 그린다(옵트인). 종전 기본 clock은 사용자 지시로 폐기.
+    // [2026-11-24] 옵트인 실동작: desktop.json "widgets":[{...}] 를 최소 스캔으로
+    // 해석해 선언된 항목만 그린다(잘못된 값 = 그 항목만 무시).
     (void)haveFile;
-    (void)text;
-    std::fprintf(stderr, "[shell] widgets: opt-in (none by default)\n");
+    auto readInt = [&text](const std::string& key, const std::string& obj, int defVal) {
+        const auto kp = obj.find("\"" + key + "\"");
+        if (kp == std::string::npos) return defVal;
+        const auto cp = obj.find(':', kp);
+        if (cp == std::string::npos) return defVal;
+        return std::atoi(obj.c_str() + cp + 1);
+    };
+    size_t pos = 0;
+    while ((pos = text.find("\"type\"", pos)) != std::string::npos) {
+        const auto cp = text.find(':', pos);
+        if (cp == std::string::npos) break;
+        const auto q1 = text.find('"', cp);
+        if (q1 == std::string::npos) break;
+        const auto q2 = text.find('"', q1 + 1);
+        if (q2 == std::string::npos) break;
+        const std::string type = text.substr(q1 + 1, q2 - q1 - 1);
+        const auto objEnd = text.find('}', q2);
+        const std::string obj = text.substr(pos, (objEnd == std::string::npos ? text.size() : objEnd) - pos);
+        DesktopWidget w;
+        w.type = type;
+        w.anchor = obj.find("\"top-left\"") != std::string::npos ? "top-left"
+                 : obj.find("\"bottom-right\"") != std::string::npos ? "bottom-right"
+                 : "top-right";
+        w.dx = readInt("dx", obj, 20);
+        w.dy = readInt("dy", obj, 20);
+        w.w = readInt("w", obj, 220);
+        w.h = readInt("h", obj, type == "status" ? 90 : 96);
+        if (w.w > 0 && w.h > 0 && (type == "clock" || type == "status")) {
+            desktopWidgets_.push_back(w);
+            std::fprintf(stderr, "[shell] widget: %s (%s %dx%d)\n",
+                         type.c_str(), w.anchor.c_str(), w.w, w.h);
+        }
+        pos = (objEnd == std::string::npos) ? text.size() : objEnd;
+    }
+    std::fprintf(stderr, "[shell] widgets: %d declared\n",
+                 static_cast<int>(desktopWidgets_.size()));
 }
 
 SDL_Rect JKDesktopShell::DesktopWidgetRect(const DesktopWidget& w, int logicalW,
@@ -1113,6 +1149,68 @@ void JKDesktopShell::Draw(SDL_Renderer* renderer) {
                                tw.tooltipBorder.b, 120);
         SDL_RenderDrawRect(renderer, &rect);
 
+        // [2026-11-24 docs/112 §7 v2] status 위젯 — 시각·배터리·창 수를 한 줄씩.
+        // 배터리는 Android sysfs에서 읽는다(경로 없음 = 표기 생략, 정직 열화).
+        if (w.type == "status") {
+            time_t nowS = time(nullptr);
+            tm ltS{};
+#ifdef _WIN32
+            localtime_s(&ltS, &nowS);
+#else
+            tm* ppS = std::localtime(&nowS);
+            if (ppS) ltS = *ppS;
+#endif
+            const int bucket = ltS.tm_min / 5;   // 5분 주기 갱신
+            if (bucket != w.lastMin || !w.tex) {
+                w.lastMin = bucket;
+                char line1[32];
+                std::snprintf(line1, sizeof(line1), "%02d:%02d", ltS.tm_hour,
+                              ltS.tm_min);
+                char line2[64] = "";
+                int pct = -1;
+                FILE* f = std::fopen("/sys/class/power_supply/battery/capacity", "r");
+                if (f) {
+                    if (std::fscanf(f, "%d", &pct) != 1) pct = -1;
+                    std::fclose(f);
+                }
+                char cnt[32] = "";
+                if (!launcherIcons_.empty()) {
+                    int visible = 0;
+                    for (const auto& ic : launcherIcons_)
+                        if (ic.rect.w > 0) ++visible;
+                    std::snprintf(cnt, sizeof(cnt), "아이콘 %d", visible);
+                }
+                if (pct >= 0)
+                    std::snprintf(line2, sizeof(line2), "배터리 %d%% · %s", pct, cnt);
+                else
+                    std::snprintf(line2, sizeof(line2), "%s", cnt);
+                if (w.tex) SDL_DestroyTexture(w.tex);
+                if (w.subTex) SDL_DestroyTexture(w.subTex);
+                int twx = 0, thx = 0;
+                w.tex = LabelTextureColored(line1, tw.desktopWidgetText, &twx, &thx);
+                w.texW = twx;
+                w.texH = thx;
+                w.subTex = LabelTextureColored(line2, tw.desktopWidgetText, &twx, &thx);
+                w.subW = twx;
+                w.subH = thx;
+                if (host_.onDynamicDraw) host_.onDynamicDraw(rect);
+            }
+            if (w.tex && w.texW > 0) {
+                const int scale = 2;
+                SDL_Rect dst{ rect.x + static_cast<int>(12 * s),
+                              rect.y + static_cast<int>(8 * s),
+                              w.texW * scale, w.texH * scale };
+                SDL_RenderCopy(renderer, w.tex, nullptr, &dst);
+            }
+            if (w.subTex && w.subW > 0) {
+                SDL_Rect dst{ rect.x + static_cast<int>(12 * s),
+                              rect.y + static_cast<int>(10 * s) +
+                                  (w.texH > 0 ? w.texH * 2 : 0),
+                              w.subW, w.subH };
+                SDL_RenderCopy(renderer, w.subTex, nullptr, &dst);
+            }
+            continue;
+        }
         if (w.type != "clock") continue;
         time_t nowt = time(nullptr);
         tm lt{};
