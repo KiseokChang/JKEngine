@@ -314,6 +314,7 @@ void ClientChatApp::OnIdle() {
     // 정적 화면(무렌더)에서 답신을 영원히 못 받는다. 수령한 응답이 기록을
     // 바꿀 때 더티(PollReplies의 frameDirty_ — 원문 유지).
     PollReplies();
+    PollLlm();   // [2026-11-24] LLM 워커 회수(렌더 분리 계약 승계)
     // 구두 턴 드레인(응답 펌프의 렌더 분리 수형 — music SpatialPump와 같은
     // 자리): 폴링 자체는 무더티고 결과 도착(DrainVoice → 턴 치환·기록) 틱만
     // 더티 — #89 조건화 계약. 대기 중 상태행 "전사 중…"은 정적 표기다.
@@ -356,7 +357,35 @@ void ClientChatApp::Submit(const std::string& raw) {
     frameDirty_ = true;
     scrollBottom_ = true;
 
-    switch (action.kind) {
+    // [2026-11-24] 스텁 라우터가 Info(미인식)로 떨어지면 LLM 워커로 승격한다.
+    // UI 정지 금지 — 결과는 PollLlm이 회수해 같은 ExecuteAction 경로로 실행.
+    if (action.kind == jk::ChatAction::Info && !llmBusy_) {
+        turns_.back().text = "… 생각 중";
+        if (llmWorker_.joinable()) llmWorker_.join();
+        llmBusy_ = true;
+        llmDone_ = false;
+        llmWorker_ = std::thread([this, text] {
+            jk::ChatAction a;
+            std::string r;
+            try {
+                const jk::agent::ChatConfig cfg = jk::agent::LoadChatConfig();
+                r = jk::ChatRouteTurn(text, a, cfg);
+            } catch (...) {
+                r.clear();
+            }
+            std::lock_guard<std::mutex> lk(llmMx_);
+            llmReply_ = r;
+            llmAction_ = a;
+            llmDone_ = true;
+        });
+        frameDirty_ = true;
+        return;
+    }
+    ExecuteAction(action);
+}
+
+void ClientChatApp::ExecuteAction(const jk::ChatAction& action) {
+    switch (action.kind) {    switch (action.kind) {
         case ChatAction::Launch: {
             // launch_app 존재 검증(JKWindowServer.cpp:4420 부근): app은
             // jkapp_<app><접미> 모듈 파일이 exe 옆에 있어야 한다 — 표 밖 앱어는
@@ -405,6 +434,35 @@ void ClientChatApp::Submit(const std::string& raw) {
         case ChatAction::Info:
             break;   // 도구 지시 없음 — 안내문만 이미 기록에 들어갔다
     }
+    }
+}
+
+void ClientChatApp::PollLlm() {
+    if (!llmBusy_) return;
+    bool done = false;
+    std::string reply;
+    jk::ChatAction action;
+    {
+        std::lock_guard<std::mutex> lk(llmMx_);
+        if (llmDone_) {
+            done = true;
+            reply = llmReply_;
+            action = llmAction_;
+            llmDone_ = false;
+        }
+    }
+    if (!done) return;
+    if (llmWorker_.joinable()) llmWorker_.join();
+    llmBusy_ = false;
+    if (!turns_.empty()) turns_.back().text = reply.empty()
+        ? "[!] 응답 없음(LLM 미구성 또는 실패)" : reply;
+    if (action.kind == jk::ChatAction::AppTool) {
+        if (!turns_.empty()) turns_.back().text = jk::ChatAppToolTypingGuide(action);
+    } else {
+        ExecuteAction(action);
+    }
+    frameDirty_ = true;
+    scrollBottom_ = true;
 }
 
 // ClientLibraryApp::SendQuery :195 본사 복사 — 래퍼·연결 폴백 유지, 이 앱의

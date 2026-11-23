@@ -7,6 +7,7 @@
 // 서버 답신 원문을 대화 기록에 그대로 인쇄한다.
 
 #include <client/JKClientApplication.h>
+#include <apps/ChatRouter.h>   // ChatAction 형(LLM 폴백 멤버)
 
 #include <atomic>
 #include <condition_variable>
@@ -173,6 +174,16 @@ private:
     };
 
     void BuildUi(int w, int h);
+    // [2026-11-24] LLM 백엔드(비동기) — 스텁 라우터가 Info로 떨어진 발화만
+    // 워커 스레드에서 ChatRouteTurn(LLM)로 승격한다(UI 정지 금지).
+    void PollLlm();
+    void ExecuteAction(const jk::ChatAction& action);
+    std::thread llmWorker_;
+    std::mutex llmMx_;
+    bool llmBusy_ = false;
+    bool llmDone_ = false;
+    std::string llmReply_;
+    jk::ChatAction llmAction_{};
     void Submit(const std::string& text);   // 발화 → 라우팅 → 도구 송신
     void PollReplies();                     // AgentQueryReply drain → 기록 반영
     uint32_t SendQuery(const char* tool, const std::string& args);
