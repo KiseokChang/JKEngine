@@ -4,7 +4,7 @@
 #include <apps/ClientSettingsApp.h>
 
 JKAPP_EXPORT const jk::JKAppMeta* jk_app_meta() {
-    static const jk::JKAppMeta meta{ "settings", "Settings", 900, 620 };
+    static const jk::JKAppMeta meta{ "settings", "설정", 900, 620 };
     return &meta;
 }
 

@@ -4,7 +4,7 @@
 #include <apps/ClientChatApp.h>
 
 JKAPP_EXPORT const jk::JKAppMeta* jk_app_meta() {
-    static const jk::JKAppMeta meta{ "chat", "Chat", 720, 540 };
+    static const jk::JKAppMeta meta{ "chat", "채팅", 720, 540 };
     return &meta;
 }
 

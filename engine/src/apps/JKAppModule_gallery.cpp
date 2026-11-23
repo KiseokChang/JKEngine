@@ -5,7 +5,7 @@
 #include <apps/ClientGalleryApp.h>
 
 JKAPP_EXPORT const jk::JKAppMeta* jk_app_meta() {
-    static const jk::JKAppMeta meta{ "gallery", "Gallery", 560, 520 };
+    static const jk::JKAppMeta meta{ "gallery", "갤러리", 560, 520 };
     return &meta;
 }
 

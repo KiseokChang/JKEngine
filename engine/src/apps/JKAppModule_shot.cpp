@@ -5,7 +5,7 @@
 #include <apps/ClientShotApp.h>
 
 JKAPP_EXPORT const jk::JKAppMeta* jk_app_meta() {
-    static const jk::JKAppMeta meta{ "shot", "Screenshots", 480, 420 };
+    static const jk::JKAppMeta meta{ "shot", "스크린샷", 480, 420 };
     return &meta;
 }
 

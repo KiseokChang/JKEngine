@@ -5,7 +5,7 @@
 #include <apps/ClientTaskmgrApp.h>
 
 JKAPP_EXPORT const jk::JKAppMeta* jk_app_meta() {
-    static const jk::JKAppMeta meta{ "taskmgr", "Task Manager", 900, 620 };
+    static const jk::JKAppMeta meta{ "taskmgr", "작업 관리자", 900, 620 };
     return &meta;
 }
 

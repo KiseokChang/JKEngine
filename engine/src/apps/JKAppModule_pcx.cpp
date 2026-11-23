@@ -6,7 +6,7 @@
 #include <apps/ClientPcxApp.h>
 
 JKAPP_EXPORT const jk::JKAppMeta* jk_app_meta() {
-    static const jk::JKAppMeta meta{ "pcx", "Image Viewer", 1280, 680 };
+    static const jk::JKAppMeta meta{ "pcx", "PCX 뷰어", 1280, 680 };
     return &meta;
 }
 

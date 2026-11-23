@@ -5,7 +5,7 @@
 #include <apps/ClientVectorPresApp.h>
 
 JKAPP_EXPORT const jk::JKAppMeta* jk_app_meta() {
-    static const jk::JKAppMeta meta{ "vpres", "Presentation", 1280, 680 };
+    static const jk::JKAppMeta meta{ "vpres", "프레젠테이션", 1280, 680 };
     return &meta;
 }
 

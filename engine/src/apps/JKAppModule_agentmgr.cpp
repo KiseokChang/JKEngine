@@ -5,7 +5,7 @@
 #include <apps/ClientAgentMgrApp.h>
 
 JKAPP_EXPORT const jk::JKAppMeta* jk_app_meta() {
-    static const jk::JKAppMeta meta{ "agentmgr", "Agent Manager", 560, 640 };
+    static const jk::JKAppMeta meta{ "agentmgr", "에이전트 관리자", 560, 640 };
     return &meta;
 }
 

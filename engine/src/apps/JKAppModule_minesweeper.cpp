@@ -5,7 +5,7 @@
 #include <apps/ClientMineSweeperApp.h>
 
 JKAPP_EXPORT const jk::JKAppMeta* jk_app_meta() {
-    static const jk::JKAppMeta meta{ "minesweeper", "Minesweeper", 320, 380 };
+    static const jk::JKAppMeta meta{ "minesweeper", "지뢰찾기", 320, 380 };
     return &meta;
 }
 

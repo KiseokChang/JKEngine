@@ -5,7 +5,7 @@
 #include <apps/ClientVPlayerApp.h>
 
 JKAPP_EXPORT const jk::JKAppMeta* jk_app_meta() {
-    static const jk::JKAppMeta meta{ "vplayer", "Video Player", 960, 640 };
+    static const jk::JKAppMeta meta{ "vplayer", "동영상 재생기", 960, 640 };
     return &meta;
 }
 

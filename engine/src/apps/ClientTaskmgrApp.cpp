@@ -583,9 +583,9 @@ void ClientTaskmgrApp::BuildUi(int w, int h) {
                 ImGui::TableNextColumn();
                 const bool active = (row.flags & 1u) != 0;
                 const bool minimized = (row.flags & 2u) != 0;
-                ImGui::TextUnformatted(minimized  ? "minimized"
-                                       : active   ? "active"
-                                                  : "running");
+                ImGui::TextUnformatted(minimized  ? "최소화"
+                                       : active   ? "활성"
+                                                  : "실행 중");
                 ImGui::PopID();
             }
             ImGui::EndTable();
@@ -595,18 +595,18 @@ void ClientTaskmgrApp::BuildUi(int w, int h) {
         const Row* sel = FindRow(selectedId_);
         jk::client::JKClientSurface* surface = Surface();
         ImGui::BeginDisabled(!sel);
-        if (ImGui::Button("Activate") && surface) {
+        if (ImGui::Button("활성화") && surface) {
             surface->SendWindowActivate(selectedId_);
         }
         ImGui::SameLine();
         const char* minLabel =
-            (sel && (sel->flags & 2u)) ? "Restore" : "Minimize";
+            (sel && (sel->flags & 2u)) ? "복원" : "최소화";
         if (ImGui::Button(minLabel) && surface) {
             surface->SendWindowMinimizeToggle(selectedId_);
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
-        ImGui::TextDisabled("double-click a row to activate");
+        ImGui::TextDisabled("행을 더블클릭하면 활성화됩니다");
 
         // CPU history of the selected row — ImPlot ring-buffer line
         // (offset makes the 90-sample ring draw from oldest to newest).

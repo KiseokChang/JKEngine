@@ -5,7 +5,7 @@
 #include <apps/ClientNotifyApp.h>
 
 JKAPP_EXPORT const jk::JKAppMeta* jk_app_meta() {
-    static const jk::JKAppMeta meta{ "notify", "Notifications", 420, 560 };
+    static const jk::JKAppMeta meta{ "notify", "알림", 420, 560 };
     return &meta;
 }
 

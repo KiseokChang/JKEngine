@@ -5,7 +5,7 @@
 #include <apps/ClientTetrisApp.h>
 
 JKAPP_EXPORT const jk::JKAppMeta* jk_app_meta() {
-    static const jk::JKAppMeta meta{ "tetris", "Tetris", 320, 520 };
+    static const jk::JKAppMeta meta{ "tetris", "테트리스", 320, 520 };
     return &meta;
 }
 

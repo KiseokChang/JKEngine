@@ -4,7 +4,7 @@
 #include <apps/ClientLibraryApp.h>
 
 JKAPP_EXPORT const jk::JKAppMeta* jk_app_meta() {
-    static const jk::JKAppMeta meta{ "library", "Library", 920, 640 };
+    static const jk::JKAppMeta meta{ "library", "라이브러리", 920, 640 };
     return &meta;
 }
 

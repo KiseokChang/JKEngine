@@ -2708,11 +2708,11 @@ void ClientVPlayerApp::TheaterUi(int w, int h) {
 
     // Play/Pause(창 모드와 동일 가드) | Replay | 시크 슬라이더(커밋-on-release,
     // reverseActive_ 가드) | 시간/전체 | vol | 해제 버튼.
-    if (!reverseActive_ && ImGui::Button(st.paused ? "Play" : "Pause"))
+    if (!reverseActive_ && ImGui::Button(st.paused ? "재생" : "일시정지"))
         p->SetPaused(!st.paused);
     if (st.ended && !reverseActive_) {
         ImGui::SameLine();
-        if (ImGui::Button("Replay")) {
+        if (ImGui::Button("다시 재생")) {
             p->Seek(0);
             p->SetPaused(false);
         }
@@ -3019,10 +3019,10 @@ void ClientVPlayerApp::BuildUi(int w, int h) {
 
     // Path row + Open + "열기..." (file_open picker, agent channel).
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 170);
-    ImGui::InputTextWithHint("##path", "media file path (mp4 / mkv / wav ...)",
+    ImGui::InputTextWithHint("##path", "미디어 파일 경로 (mp4 / mkv / wav ...)",
                              pathBuf_, sizeof(pathBuf_));
     ImGui::SameLine();
-    if (ImGui::Button("Open"))
+    if (ImGui::Button("열기"))
         OpenPath(pathBuf_);
     ImGui::SameLine();
     if (ImGui::Button("열기..."))

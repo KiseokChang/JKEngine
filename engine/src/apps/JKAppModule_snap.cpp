@@ -8,7 +8,7 @@
 JKAPP_EXPORT const jk::JKAppMeta* jk_app_meta() {
     // Title must stay in sync with kCaptureOverlayTitle (JKCompositor.h) —
     // the server keys its fullscreen placement + chromeless treatment on it.
-    static const jk::JKAppMeta meta{ "snap", "Region Capture", 800, 600 };
+    static const jk::JKAppMeta meta{ "snap", "영역 캡처", 800, 600 };
     return &meta;
 }
 

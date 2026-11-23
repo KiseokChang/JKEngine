@@ -5,7 +5,7 @@
 #include <apps/ClientPaletteApp.h>
 
 JKAPP_EXPORT const jk::JKAppMeta* jk_app_meta() {
-    static const jk::JKAppMeta meta{ "palette", "Command Palette", 520, 360 };
+    static const jk::JKAppMeta meta{ "palette", "팔레트", 520, 360 };
     return &meta;
 }
 

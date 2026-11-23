@@ -139,7 +139,7 @@ std::string g_capabilities;
 } // namespace
 
 JKAPP_EXPORT const jk::JKAppMeta* jk_app_meta() {
-    static jk::JKAppMeta meta{ "script", "Script App", 320, 240 };
+    static jk::JKAppMeta meta{ "script", "스크립트", 320, 240 };
     static bool initialized = false;
     if (!initialized) {
         initialized = true;

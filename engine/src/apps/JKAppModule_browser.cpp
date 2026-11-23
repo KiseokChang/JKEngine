@@ -7,7 +7,7 @@
 #include <apps/ClientBrowserApp.h>
 
 JKAPP_EXPORT const jk::JKAppMeta* jk_app_meta() {
-    static const jk::JKAppMeta meta{ "browser", "Browser", 960, 640 };
+    static const jk::JKAppMeta meta{ "browser", "브라우저", 960, 640 };
     return &meta;
 }
 

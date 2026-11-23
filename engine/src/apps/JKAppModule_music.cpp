@@ -6,7 +6,7 @@
 #include <apps/ClientMusicApp.h>
 
 JKAPP_EXPORT const jk::JKAppMeta* jk_app_meta() {
-    static const jk::JKAppMeta meta{ "music", "Music", 560, 520 };
+    static const jk::JKAppMeta meta{ "music", "음악", 560, 520 };
     return &meta;
 }
 

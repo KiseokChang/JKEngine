@@ -4,7 +4,7 @@
 #include <apps/ClientFilesApp.h>
 
 JKAPP_EXPORT const jk::JKAppMeta* jk_app_meta() {
-    static const jk::JKAppMeta meta{ "files", "Files", 860, 560 };
+    static const jk::JKAppMeta meta{ "files", "파일", 860, 560 };
     return &meta;
 }
 

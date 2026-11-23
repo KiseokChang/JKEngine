@@ -942,10 +942,10 @@ void ClientBrowserApp::BuildUi(int w, int h) {
                     // Navigate(urlBuf_) in the same frame.
                     && ImGui::IsItemFocused();
     ImGui::SameLine();
-    if (ImGui::Button("Go") || go)
+    if (ImGui::Button("이동") || go)
         Navigate(urlBuf_);
     ImGui::SameLine();
-    if (ImGui::Button("Home")) {
+    if (ImGui::Button("홈")) {
         char home[MAX_PATH * 2];
         snprintf(home, sizeof home, "file:///%sassets/browser_home.html",
                  g_exeDirSlash.c_str());

@@ -4,7 +4,7 @@
 #include <apps/ClientNotesApp.h>
 
 JKAPP_EXPORT const jk::JKAppMeta* jk_app_meta() {
-    static const jk::JKAppMeta meta{ "notes", "Notes", 760, 520 };
+    static const jk::JKAppMeta meta{ "notes", "메모", 760, 520 };
     return &meta;
 }
 
