@@ -129,6 +129,33 @@ public final class OverlayButton {
         return view != null;
     }
 
+    // [2026-11-24] 데스크톱을 외부(HDMI/TV) 화면으로 올린다 — 사용자 환경
+    // (폰 + TV)에서 "TV로 보기"의 탭 출구. 외부 화면이 없으면 정직 로그만.
+    private static void bringDesktopToTv(Context app) {
+        try {
+            DisplayManager dm = (DisplayManager) app.getSystemService(
+                    Context.DISPLAY_SERVICE);
+            int target = -1;
+            if (dm != null) {
+                Display[] pres = dm.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION);
+                if (pres != null && pres.length > 0) target = pres[0].getDisplayId();
+            }
+            if (target < 0) {
+                android.util.Log.i("jkdesk", "TV chip: no external display");
+                return;
+            }
+            android.content.Intent i = new android.content.Intent(app,
+                    MainActivity.class);
+            i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            android.os.Bundle opts = android.app.ActivityOptions.makeBasic()
+                    .setLaunchDisplayId(target).toBundle();
+            app.startActivity(i, opts);
+            android.util.Log.i("jkdesk", "TV chip: desktop -> display " + target);
+        } catch (Exception e) {
+            android.util.Log.w("jkdesk", "TV chip failed: " + e);
+        }
+    }
+
     // [2026-11-21] 시스템 내비게이션 바 높이 — 리소스 부재 시 제스처 내비(0)로 본다.
     private static int NavBarHeightPx(Context ctx) {
         try {
@@ -196,15 +223,23 @@ public final class OverlayButton {
 
             TextView mic = makeChip(uiCtx, size, "JK", 0xE61565C0);
             TextView stat = makeChip(uiCtx, size, "≡", 0xE63F4754);
+            // [2026-11-24] TV 칩 — 데스크톱을 외부(HDMI) 화면으로 올린다.
+            // 제스처 폐기 이후 "TV로 보내기"의 탭 전용 출구.
+            TextView tvChip = makeChip(uiCtx, size, "TV", 0xE62E7D32);
             android.widget.LinearLayout.LayoutParams c1 =
                     new android.widget.LinearLayout.LayoutParams(size, size);
             c1.rightMargin = Math.round(size * 0.18f);
             bar.addView(mic, c1);
             bar.addView(stat, new android.widget.LinearLayout.LayoutParams(size, size));
+            android.widget.LinearLayout.LayoutParams c3 =
+                    new android.widget.LinearLayout.LayoutParams(size, size);
+            c3.leftMargin = Math.round(size * 0.18f);
+            bar.addView(tvChip, c3);
 
             View v = bar;
             mic.setTag("mic");
             stat.setTag("status");
+            tvChip.setTag("tv");
             params = new WindowManager.LayoutParams(
                     // [실측 원존 2026-11-16 "버튼 이동도 안 되고"] 두 칩을 담는
                     // 컨테이너인데 창 폭을 **칩 1개 크기(size)**로 고정해 잘렸다
@@ -227,7 +262,7 @@ public final class OverlayButton {
             final int navH = Math.max(NavBarHeightPx(app), dpPx(app, 48));
             final android.util.DisplayMetrics dmPhone =
                     uiCtx.getResources().getDisplayMetrics();
-            final int maxX = Math.max(0, dmPhone.widthPixels - size * 2 - dpPx(uiCtx, 12));
+            final int maxX = Math.max(0, dmPhone.widthPixels - size * 3 - dpPx(uiCtx, 12));
             final int maxY = Math.max(0, dmPhone.heightPixels - navH - size - dpPx(uiCtx, 12));
             android.util.Log.i("jkdesk", "overlay clamp: h=" + dmPhone.heightPixels +
                     " w=" + dmPhone.widthPixels + " nav=" + navH +
@@ -266,7 +301,7 @@ public final class OverlayButton {
                             final android.util.DisplayMetrics d2 =
                                     app.getResources().getDisplayMetrics();
                             final int chip = dpPx(app, 44);
-                            final int mx = Math.max(0, d2.widthPixels - chip * 2 - dpPx(app, 12));
+                            final int mx = Math.max(0, d2.widthPixels - chip * 3 - dpPx(app, 12));
                             final int my = Math.max(0, d2.heightPixels - nav2 - chip - dpPx(app, 12));
                             params.x = Math.min(Math.max(0, params.x), mx);
                             params.y = Math.min(Math.max(0, params.y), my);
@@ -282,6 +317,9 @@ public final class OverlayButton {
                         dragging = false;
                         if (!moved) {
                             if (cv != null && cv.getTag() != null &&
+                                "tv".equals(cv.getTag().toString())) {
+                                bringDesktopToTv(app);   // TV 칩
+                            } else if (cv != null && cv.getTag() != null &&
                                 "status".equals(cv.getTag().toString())) {
                                 statusBriefing(app);    // ≡ 탭 = 상태판
                             } else {
