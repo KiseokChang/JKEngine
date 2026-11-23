@@ -134,3 +134,11 @@ Widget 아닌가요?"* — **맞다.** 그동안 셸에 하드코딩돼 있던 �
   `/sys/class/power_supply/battery/capacity`) + 표시 아이콘 수, 5분 갱신.
 - 기본값은 여전히 **없음**(사용자 방침). 쓰려면 `state/desktop.json`:
   `"widgets":[{"type":"status","anchor":"top-right","dx":20,"dy":20,"w":240,"h":104}]`
+
+## 12. 오버레이 3칩(JK · ≡ · TV) (2026-11-24)
+
+- **JK** = 음성, **≡** = 상태판(시각·배터리%·재생/정지 + 재생 중 제목·진행 + 창 목록,
+  8초 자동 닫힘), **TV** = 데스크톱을 외부(HDMI) 화면으로 올림.
+- TV 칩은 `ActivityOptions.setLaunchDisplayId(PRESENTATION 디스플레이)`로
+  MainActivity를 재기동한다. 외부 화면이 없으면 로그만(`TV chip: no external display`).
+- 폭·안전영역 클램프는 3칩 기준(`chips = 3 × size`). 실측 `overlay added w=390`.
