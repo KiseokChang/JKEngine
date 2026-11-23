@@ -247,6 +247,28 @@ const char* const kDevOnlyApps[] = {
     // TUI 런처 셀은 "terminal:<cmd>" 키를 쓴다(위 lf/helix는 폴백 이름).
     "terminal:lf", "terminal:hx",
 };
+// [2026-11-24 완성도] 런처 라벨 정본 — 모듈 키는 소문자 영문이라 그대로 쓰면
+// 아이콘마다 "chat/files/settings"가 섞여 지저분했다(실측 라벨 목록). 표시명은
+// 여기서 한 번만 정한다(미등록 키 = 키 그대로, 정직 열화).
+const char* DisplayTitleFor(const std::string& name) {
+    static const struct { const char* k; const char* t; } kMap[] = {
+        {"browser", "브라우저"}, {"chat", "채팅"}, {"clock", "시계"},
+        {"files", "파일"}, {"gallery", "갤러리"}, {"iconedit", "아이콘 편집기"},
+        {"library", "라이브러리"}, {"minesweeper", "지뢰찾기"}, {"music", "음악"},
+        {"notes", "메모"}, {"notify", "알림"}, {"palette", "팔레트"},
+        {"script", "스크립트"}, {"settings", "설정"}, {"shot", "스크린샷"},
+        {"snap", "영역 캡처"}, {"taskmgr", "작업 관리자"}, {"terminal", "터미널"},
+        {"tetris", "테트리스"}, {"vplayer", "비디오"}, {"agentmgr", "에이전트 관리자"},
+        {"pcx", "PCX 뷰어"}, {"vector", "벡터"}, {"vfont", "벡터 폰트"},
+        {"vpres", "프레젠테이션"}, {"recog", "인식"}, {"jango", "잔고"},
+        {"imguidemo", "ImGui 데모"}, {"testwin", "테스트 창"},
+    };
+    for (const auto& e : kMap) {
+        if (name == e.k) return e.t;
+    }
+    return nullptr;
+}
+
 bool IsDevOnlyApp(const std::string& name) {
     for (const char* d : kDevOnlyApps) {
         if (name == d) return true;
@@ -398,7 +420,8 @@ void JKDesktopShell::Init(const ShellHost& host) {
             if (appName == "taskbar" || appName == "filedlg") continue;
             LauncherIcon icon;
             icon.appName = appName;
-            icon.title = appName;
+            const char* ko = DisplayTitleFor(appName);
+            icon.title = ko ? std::string(ko) : appName;
             launcherIcons_.push_back(icon);
         }
         std::fprintf(stderr, "[jkdesk] launcher scan: android modules wired\n");
