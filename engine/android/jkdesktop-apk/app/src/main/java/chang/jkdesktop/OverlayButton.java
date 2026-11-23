@@ -109,6 +109,7 @@ public final class OverlayButton {
             return ctx.getApplicationContext().getSharedPreferences("overlay", 0)
                     .getBoolean("wanted", false);
         } catch (Exception e) {
+            android.util.Log.w("jkdesk", "overlay wanted() failed: " + e);
             return false;
         }
     }
@@ -486,6 +487,11 @@ public final class OverlayButton {
         } catch (Exception e) {
             android.util.Log.e("jkdesk", "status panel failed", e);
         }
+    }
+
+    private static String fmtMs(int ms) {
+        final int s = Math.max(0, ms / 1000);
+        return String.format(java.util.Locale.US, "%02d:%02d", s / 60, s % 60);
     }
 
     private static WindowManager statusPanelMgr;

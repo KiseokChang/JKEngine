@@ -79,6 +79,18 @@ public final class VideoPlayerActivity extends Activity {
     private static java.lang.ref.WeakReference<VideoPlayerActivity> current =
             new java.lang.ref.WeakReference<>(null);
 
+    // [2026-11-24] 상태판 표시용 재생 정보 — "제목|pos|dur" (재생기 없으면 "").
+    public static String info() {
+        final VideoPlayerActivity a = current.get();
+        if (a == null || a.isFinishing() || a.video == null) return "";
+        try {
+            final String title = a.titleView != null ? a.titleView.getText().toString() : "";
+            return title + "|" + a.video.getCurrentPosition() + "|" + a.video.getDuration();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     public static int command(String cmd) {
         final VideoPlayerActivity a = current.get();
         if (a == null || a.isFinishing()) return 0;
