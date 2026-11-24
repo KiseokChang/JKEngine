@@ -253,15 +253,15 @@ const char* const kDevOnlyApps[] = {
 const char* DisplayTitleFor(const std::string& name) {
     static const struct { const char* k; const char* t; } kMap[] = {
         {"browser", "브라우저"}, {"chat", "채팅"}, {"clock", "시계"},
-        {"files", "파일"}, {"gallery", "갤러리"}, {"iconedit", "아이콘 편집기"},
+        {"files", "파일"}, {"gallery", "갤러리"}, {"iconedit", "아이콘"},
         {"library", "라이브러리"}, {"minesweeper", "지뢰찾기"}, {"music", "음악"},
         {"notes", "메모"}, {"notify", "알림"}, {"palette", "팔레트"},
         {"script", "스크립트"}, {"settings", "설정"}, {"shot", "스크린샷"},
-        {"snap", "영역 캡처"}, {"taskmgr", "작업 관리자"}, {"terminal", "터미널"},
-        {"tetris", "테트리스"}, {"vplayer", "비디오"}, {"agentmgr", "에이전트 관리자"},
-        {"pcx", "PCX 뷰어"}, {"vector", "벡터"}, {"vfont", "벡터 폰트"},
-        {"vpres", "프레젠테이션"}, {"recog", "인식"}, {"jango", "잔고"},
-        {"imguidemo", "ImGui 데모"}, {"testwin", "테스트 창"},
+        {"snap", "캡처"}, {"taskmgr", "작업"}, {"terminal", "터미널"},
+        {"tetris", "테트리스"}, {"vplayer", "비디오"}, {"agentmgr", "에이전트"},
+        {"pcx", "PCX"}, {"vector", "벡터"}, {"vfont", "V폰트"},
+        {"vpres", "프리젠"}, {"recog", "인식"}, {"jango", "잔고"},
+        {"imguidemo", "ImGui"}, {"testwin", "테스트"},
     };
     for (const auto& e : kMap) {
         if (name == e.k) return e.t;
@@ -330,13 +330,13 @@ void JKDesktopShell::Init(const ShellHost& host) {
     if (!hasJkx("minesweeper")) {
         LauncherIcon icon;
         icon.appName = "minesweeper";
-        icon.title = "Minesweeper";
+        icon.title = "지뢰찾기";
         launcherIcons_.push_back(icon);
     }
     if (!hasJkx("tetris")) {
         LauncherIcon icon;
         icon.appName = "tetris";
-        icon.title = "Tetris";
+        icon.title = "테트리스";
         launcherIcons_.push_back(icon);
     }
     // [T9-브라우저] (2026-11-07 — 사용자 백로그: "브라우저 아이콘도 함께"):
@@ -344,7 +344,7 @@ void JKDesktopShell::Init(const ShellHost& host) {
     if (!hasJkx("browser")) {
         LauncherIcon icon;
         icon.appName = "browser";
-        icon.title = "Browser";
+        icon.title = "브라우저";
         launcherIcons_.push_back(icon);
     }
     #endif
