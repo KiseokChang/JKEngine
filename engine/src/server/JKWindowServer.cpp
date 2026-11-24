@@ -350,8 +350,11 @@ bool JKWindowServer::Init(const std::string& title, int width, int height) {
         // extern "C" = 문법 금지 — 전방 선언은 위(353행 앞)의 함수 밖.
         #if defined(__ANDROID__)
         if (app && std::strcmp(app, "browser") == 0) {
+            // [2026-11-24 감사] 종전 https://example.com 하드코딩 → 런처로 브라우저를
+            // 열면 늘 예제 페이지였다. 빈 URL = BrowserActivity가 마지막 방문
+            // 주소(state/browser.json)를 복원하고, 없으면 홈을 연다.
             if (JkStartBrowserActivity)  // weak — 서버(libjkdesk)에만 정의
-                JkStartBrowserActivity("https://example.com");
+                JkStartBrowserActivity("");
             return;
         }
         #endif

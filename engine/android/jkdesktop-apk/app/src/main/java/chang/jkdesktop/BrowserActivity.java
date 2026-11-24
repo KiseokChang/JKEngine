@@ -163,7 +163,13 @@ public class BrowserActivity extends Activity {
         String given = getIntent() != null
             ? getIntent().getStringExtra("url") : null;
         if (given == null) given = "";
-        urlInput.setText(given.isEmpty() ? "https://example.com" : given);
+        // [2026-11-24 감사] 런처로 열면 늘 example.com이던 문제 — 마지막 방문
+        // 주소를 복원하고, 없을 때만 홈으로 간다. 방문마다 prefs에 기록.
+        if (given.isEmpty()) {
+            given = getSharedPreferences("browser", MODE_PRIVATE)
+                    .getString("lastUrl", "");
+        }
+        urlInput.setText(given.isEmpty() ? "https://www.google.com" : given);
         goNow();
     }
 
@@ -203,6 +209,15 @@ public class BrowserActivity extends Activity {
 
     void goNow() {
         String raw = urlInput.getText().toString().trim();
+        try {   // [2026-11-24] 마지막 주소 기억(런처 개봉 시 복원)
+            if (!raw.isEmpty())
+                getSharedPreferences("browser", MODE_PRIVATE).edit()
+                        .putString("lastUrl", raw.startsWith("http") ? raw
+                                                                   : "https://" + raw)
+                        .apply();
+        } catch (Exception e) {
+            android.util.Log.w("jkdesk", "browser lastUrl save failed: " + e);
+        }
         if (!raw.startsWith("http://") && !raw.startsWith("https://")
             && !raw.startsWith("file://")) {
             raw = "https://" + raw;
@@ -290,7 +305,7 @@ public class BrowserActivity extends Activity {
                                 row.put("ok", true);
                                 row.put("loadMs", loadMs);
                                 row.put("firstContentMs", fc);
-                            } catch (Exception ignored) { }
+                            } catch (Exception e) { android.util.Log.w("jkdesk", "browser measure: " + e); }
                             measurePages.put(row);
                             android.util.Log.i("JK-BROWSER", "MEASURE "
                                 + head[0] + " load=" + loadMs + "ms fc=" + fc);
