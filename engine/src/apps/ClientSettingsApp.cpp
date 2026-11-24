@@ -534,17 +534,24 @@ void ClientSettingsApp::BuildUi(int w, int h) {
                       std::string("{\"name\":\"") + EscapeJson(layoutName) +
                           "\"}", Query::LayoutRestore, layoutName);
         }
+        // [2026-11-25 감사] 목록을 **클릭 선택**으로 — 종전엔 이름을 정확히
+        // 입력해야만 복원할 수 있었고 목록은 표시 전용이었다.
         if (!layouts_.empty()) {
-            ImGui::TextDisabled(
-                koreanFont_ ? "저장됨: %s" : "saved: %s",
-                [&] {
-                    std::string joined;
-                    for (const std::string& n : layouts_) {
-                        if (!joined.empty()) joined += ", ";
-                        joined += n;
-                    }
-                    return joined;
-                }().c_str());
+            ImGui::TextDisabled(koreanFont_ ? "저장된 레이아웃(클릭=복원):"
+                                            : "saved layouts (click=restore):");
+            for (size_t li = 0; li < layouts_.size(); ++li) {
+                ImGui::PushID(static_cast<int>(li));
+                if (ImGui::SmallButton(layouts_[li].c_str())) {
+                    SendQuery("restore_layout",
+                              std::string("{\"name\":\"") +
+                                  EscapeJson(layouts_[li]) + "\"}",
+                              Query::LayoutRestore, layouts_[li]);
+                    std::snprintf(layoutName, sizeof(layoutName), "%s",
+                                  layouts_[li].c_str());
+                }
+                ImGui::PopID();
+                if (li + 1 < layouts_.size()) ImGui::SameLine();
+            }
         }
     }
 
@@ -642,15 +649,8 @@ void ClientSettingsApp::BuildUi(int w, int h) {
             ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.5f, 1.0f), "%s",
                                pendingCapture_.c_str());
         }
-        // N7 예정 행 — 물리 활성은 4단계(스펙 §3 비목표).
-        {
-            static bool reserved = false;
-            ImGui::BeginDisabled();
-            ImGui::Checkbox(koreanFont_ ? "마이크/카메라 — 4단계 예정"
-                                        : "microphone/camera — phase 4",
-                            &reserved);
-            ImGui::EndDisabled();
-        }
+        // [2026-11-25 감사] "마이크/카메라 — 4단계 예정" 비활성 체크박스 제거
+        // (죽은 UI — 스펙 §3 비목표 항목을 화면에 두지 않는다).
     }
 
     ImGui::Separator();
