@@ -149,7 +149,15 @@ Focus(리모컨): 2px 링, 방향키 이동, Enter=활성
 - [x] 작업표시줄 오버플로 버튼 복귀 — ee065296
 - [x] 런처 한국어 라벨 21종(긴 이름 축약·영문 3종 제거) — ae03e4ba, b6246f71
 
-**P1 — 진행**
+**P1 — 진행 (2026-11-25 추가 완료)**
+- [x] Settings 저장 레이아웃 클릭 복원 + 죽은 UI 제거 — 0d7434db
+- [x] Chat 대화 기록 영속화(state/chat.json) — 5df59f09
+- [x] Tetris 일시정지(P/버튼) + 최고점 영속 — d13a436d
+- [x] Clock 타이머·스톱워치 탭 — f1a82677
+- [x] Files 폰 초기 경로 /sdcard + 빠른 이동 — 2f719fb4
+- [x] Overlay 듣는 중 점멸 표식 — 9208d884
+- [x] Library 새로고침/검색 — 023f7ee3 · AgentMgr 2단계 확인 — a619e732
+
 - [x] Notify 개별 읽음(행 클릭) — 7ae9603d
 - [x] Notes 창 피커 5초 자동 갱신 — 2f5c1ebf
 - [ ] AgentMgr 파괴 조작 확인(D2) · Library 새로고침/검색(D3) · Gallery 폴더 UI
