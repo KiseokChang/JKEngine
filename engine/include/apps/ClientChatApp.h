@@ -184,7 +184,9 @@ private:
     bool llmDone_ = false;
     std::string llmReply_;
     jk::ChatAction llmAction_{};
-    void Submit(const std::string& text);   // 발화 → 라우팅 → 도구 송신
+    void Submit(const std::string& text);
+    void LoadTurns();   // [2026-11-25] 대화 기록 복원
+    void SaveTurns();   // [2026-11-25] 대화 기록 저장   // 발화 → 라우팅 → 도구 송신
     void PollReplies();                     // AgentQueryReply drain → 기록 반영
     uint32_t SendQuery(const char* tool, const std::string& args);
 

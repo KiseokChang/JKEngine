@@ -20,6 +20,9 @@
 #include <SDL.h>
 
 #include <cstdio>
+#include <fstream>
+#include <sstream>
+#include <filesystem>
 #include <filesystem>
 #include <system_error>
 #if !defined(_WIN32)
@@ -237,6 +240,69 @@ ClientChatApp::~ClientChatApp() {
     StopVoiceWorker();
 }
 
+// [2026-11-25 감사] 대화 기록 영속화 — 종전엔 창을 닫으면 사라졌다.
+// state/chat.json: {"turns":[{"u":true,"t":"..."}]} 최근 200턴.
+namespace {
+std::string ChatStatePath() {
+    const std::string exe = jk::fs::GetExecutablePath();
+    std::string base;
+    if (!exe.empty()) {
+        const size_t cut = exe.find_last_of("\/");
+        if (cut != std::string::npos) base = exe.substr(0, cut);
+    }
+    return base.empty() ? std::string("state/chat.json")
+                        : base + "/state/chat.json";
+}
+} // namespace
+
+void ClientChatApp::LoadTurns() {
+    std::ifstream in(ChatStatePath());
+    if (!in) return;
+    std::stringstream ss;
+    ss << in.rdbuf();
+    const std::string body = ss.str();
+    size_t pos = 0;
+    while ((pos = body.find("{\"u\":", pos)) != std::string::npos) {
+        const bool mine = body.compare(pos + 5, 4, "true") == 0;
+        const auto tp = body.find("\"t\":\"", pos);
+        if (tp == std::string::npos) break;
+        std::string text;
+        for (size_t i = tp + 5; i < body.size(); ++i) {
+            const char c = body[i];
+            if (c == '\\') { if (i + 1 < body.size()) text += body[++i]; continue; }
+            if (c == '"') break;
+            text += c;
+        }
+        turns_.push_back(Turn{ mine, text });
+        pos = tp + 5;
+    }
+    if (turns_.size() > 200) turns_.erase(turns_.begin(), turns_.end() - 200);
+    scrollBottom_ = true;
+    frameDirty_ = true;
+    std::fprintf(stderr, "[chat] turns restored: %zu\n", turns_.size());
+}
+
+void ClientChatApp::SaveTurns() {
+    std::error_code ec;
+    const std::string path = ChatStatePath();
+    std::filesystem::create_directories(
+        std::filesystem::path(path).parent_path(), ec);
+    std::ofstream out(path, std::ios::trunc);
+    if (!out) return;
+    out << "{\"turns\":[";
+    const size_t begin = turns_.size() > 200 ? turns_.size() - 200 : 0;
+    for (size_t i = begin; i < turns_.size(); ++i) {
+        if (i > begin) out << ',';
+        out << "{\"u\":" << (turns_[i].mine ? "true" : "false") << ",\"t\":\"";
+        for (char c : turns_[i].text) {
+            if (c == '"' || c == '\\') out << '\\';
+            out << (c == (char)10 ? ' ' : c);
+        }
+        out << "\"}";
+    }
+    out << "]}";
+}
+
 void ClientChatApp::OnInit() {
     auto main = std::make_unique<SetRoot>("Chat");
     main->SetWindowRect(JKRect{ 0, 0, 720, 540 });
@@ -254,6 +320,7 @@ void ClientChatApp::OnInit() {
     ImGui::CreateContext();
     jk::theme::ApplyImGuiTheme();
     ImGui::GetIO().IniFilename = nullptr;
+    LoadTurns();   // [2026-11-25] 지난 대화 복원
     ImGuiIO& io = ImGui::GetIO();
     // 한국어 폰트 리졸러 계약(docs/63 §4.1) 승계 — 빈 해석은 커스텀 폰트
     // 스킵(내장 기본 글리프; 하드코딩 malgun은 리눅스 AddFont assert 사망).
@@ -354,6 +421,7 @@ void ClientChatApp::Submit(const std::string& raw) {
         resp = jk::ChatAppToolTypingGuide(action);
     }
     turns_.push_back(Turn{ false, resp });
+    SaveTurns();
     frameDirty_ = true;
     scrollBottom_ = true;
 
@@ -454,6 +522,7 @@ void ClientChatApp::PollLlm() {
     if (!done) return;
     if (llmWorker_.joinable()) llmWorker_.join();
     llmBusy_ = false;
+    SaveTurns();
     if (!turns_.empty()) turns_.back().text = reply.empty()
         ? "[!] 응답 없음(LLM 미구성 또는 실패)" : reply;
     if (action.kind == jk::ChatAction::AppTool) {
