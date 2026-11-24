@@ -210,6 +210,17 @@ constexpr AliasEntry kAliasTable[] = {
     // 새어 unknown_app. 시청자 어휘 3종을 vplayer로 모은다(안드로이드는 서버가
     // 플랫폼 재생기로 위임).
     {"비디오",       "vplayer"},
+    // [2026-11-25 감사] 런처 21앱 구두 진입 — 표 밖 이름은 마지막 어절로 새어
+    // unknown_app이 됐다("라이브러리 켜줘"→'라이브러리'는 통과, "에이전트 관리자"
+    // →'관리자' 실패). 앱어 계열을 한 번에 채운다.
+    {"라이브러리",   "library"},  {"파일",     "files"},
+    {"갤러리",       "gallery"},  {"사진",     "gallery"},
+    {"스크린샷",     "shot"},     {"캡처",     "snap"},
+    {"알림",         "notify"},   {"작업",     "taskmgr"},
+    {"아이콘",       "iconedit"}, {"팔레트",   "palette"},
+    {"스크립트",     "script"},   {"에이전트", "agentmgr"},
+    {"관리자",       "agentmgr"}, {"채팅",     "chat"},
+    {"메모",         "notes"},
     {"플레이어",     "vplayer"},
     {"영상",         "vplayer"},
     {"clock",       "clock"},
