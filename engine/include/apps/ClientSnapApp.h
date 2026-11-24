@@ -12,6 +12,7 @@
 
 #include <client/JKClientApplication.h>
 #include <cstdint>
+#include <string>
 
 namespace jk {
 
@@ -52,6 +53,8 @@ private:
     // capture_region reply is awaited, with a deadline so a wedged server
     // still dismisses the overlay.
     uint32_t nextQueryId_ = 1;
+    std::string failMsg_;        // [2026-11-24] 캡처 실패 사유(정직 피드백)
+    uint64_t failUntilMs_ = 0;
     uint32_t pendingQueryId_ = 0;
     uint64_t queryDeadlineMs_ = 0;
 };

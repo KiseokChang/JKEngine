@@ -27,6 +27,7 @@ protected:
     void OnThemeChanged() override;  // ImGui palette re-apply (docs/52)
     bool PreProcessMessage(const JKEvent& ev) override;
     bool IsFrameDirty() const override { return frameDirty_; }
+    void OnIdle() override;   // [2026-11-24] 새 캡처 자동 반영(3초 폴링)
     void OnFrameCommitted() override;
     void RenderOverlay(SDL_Renderer* renderer, int w, int h) override;
 
@@ -43,6 +44,8 @@ private:
     static std::string ExeDir();
 
     bool frameDirty_ = true;
+    uint64_t lastPollMs_ = 0;   // [2026-11-24] 목록 폴링 시각
+    size_t lastCount_ = 0;
     bool imguiReady_ = false;
 
     std::vector<std::string> files_;   // file names, newest first

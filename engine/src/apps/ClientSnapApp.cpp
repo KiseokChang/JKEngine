@@ -99,8 +99,24 @@ void ClientSnapApp::RenderOverlay(SDL_Renderer* renderer, int w, int h) {
         if (surface && surface->PollAgentReply(reply) &&
             reply.queryId == pendingQueryId_) {
             done = true;
+            // [2026-11-24 감사 봉합] 실패(권한/ask/도구 오류)도 조용히 닫혔다 →
+            // 사유를 2.5초 보여주고 닫는다(정직 피드백).
+            const std::string& body = reply.json;
+            if (body.find("\"ok\":false") != std::string::npos) {
+                std::string err = "capture failed";
+                const auto kp = body.find("\"error\":\"");
+                if (kp != std::string::npos) {
+                    const auto e0 = kp + 9;
+                    const auto e1 = body.find('"', e0);
+                    if (e1 != std::string::npos) err = body.substr(e0, e1 - e0);
+                }
+                failMsg_ = "[!] 캡처 실패 — " + err;
+                failUntilMs_ = NowMs() + 2500;
+            }
         } else if (NowMs() >= queryDeadlineMs_) {
             done = true;
+            failMsg_ = "[!] 캡처 응답 시간 초과";
+            failUntilMs_ = NowMs() + 2500;
         }
     }
 
@@ -119,6 +135,26 @@ void ClientSnapApp::RenderOverlay(SDL_Renderer* renderer, int w, int h) {
     }
 
     if (done) {
+        // [2026-11-24] 실패는 사유를 잠깐 보여준 뒤 닫는다(침묵 종료 금지).
+        if (!failMsg_.empty() && NowMs() < failUntilMs_) {
+            ImGui_ImplJKWindow_NewFrame(1.0f / 60.0f, w, h);
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(w * 0.5f - 260, h * 0.5f - 30),
+                                    ImGuiCond_Always);
+            ImGui::Begin("##snapfail", nullptr,
+                         ImGuiWindowFlags_NoDecoration |
+                             ImGuiWindowFlags_NoInputs |
+                             ImGuiWindowFlags_AlwaysAutoResize);
+            ImGui::TextUnformatted(failMsg_.c_str());
+            ImGui::End();
+            ImGui::Render();
+            ImGui_ImplJKWindow_RenderDrawData(ImGui::GetDrawData(), renderer);
+            frameDirty_ = true;
+            return;
+        }
+        if (!failMsg_.empty()) {
+            std::fprintf(stderr, "[snap] %s\n", failMsg_.c_str());
+        }
         CloseSelf();
     }
 }

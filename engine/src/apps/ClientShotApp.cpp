@@ -109,6 +109,26 @@ void ClientShotApp::RenderOverlay(SDL_Renderer* renderer, int w, int h) {
     // 테마 활동이 다음 프레임을 회복한다.
 }
 
+// [2026-11-24 감사] 새 캡처가 자동 반영되지 않던 문제 — 3초 폴링(저비용:
+// 디렉터리 엔트리 수만 비교)으로 목록을 갱신한다. 수동 [새로고침]은 유지.
+void ClientShotApp::OnIdle() {
+    const uint64_t now = static_cast<uint64_t>(SDL_GetTicks());
+    if (now - lastPollMs_ < 3000) return;
+    lastPollMs_ = now;
+    std::error_code ec;
+    const std::filesystem::path dirPath =
+        std::filesystem::path(ExeDir()) / "state" / "screenshots";
+    size_t count = 0;
+    for (auto it = std::filesystem::directory_iterator(dirPath, ec);
+         !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
+        ++count;
+    }
+    if (ec || count == lastCount_) return;
+    lastCount_ = count;
+    RefreshList();
+    frameDirty_ = true;
+}
+
 void ClientShotApp::RefreshList() {
     files_.clear();
     // FindFirstFileA("...\\*.png") → std::filesystem::directory_iterator
