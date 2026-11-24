@@ -43,6 +43,7 @@ public final class OverlayButton {
     static void setShellDisplayId(int id) { shellDisplayId = id; }
 
     private static View view;
+    private static TextView micChip_;   // [2026-11-25] 듣는 중 표식 칩
     private static WindowManager.LayoutParams params;
     private static WindowManager wm;
     private static WindowManager.LayoutParams spec;
@@ -238,6 +239,7 @@ public final class OverlayButton {
 
             View v = bar;
             mic.setTag("mic");
+            micChip_ = mic;
             stat.setTag("status");
             tvChip.setTag("tv");
             params = new WindowManager.LayoutParams(
@@ -342,6 +344,9 @@ public final class OverlayButton {
 
             view = v;
             wm.addView(v, params);
+            // [2026-11-25] 듣는 중 표식 — JK 칩을 파랑↔회색으로 0.5초 폴링.
+            UI.removeCallbacks(micPulse);
+            UI.post(micPulse);
             // 진단: 창이 실제로 어떤 크기로 붙었는지 1회 기록(터치 불능 신고 대응).
             v.post(() -> android.util.Log.i("jkdesk",
                     "overlay added w=" + v.getWidth() + " h=" + v.getHeight() +
@@ -352,7 +357,22 @@ public final class OverlayButton {
         }
     }
 
+    private static final Runnable micPulse = new Runnable() {
+        @Override
+        public void run() {
+            if (micChip_ != null && JkVoice.listening) {
+                micChip_.setAlpha(0.55f + 0.45f *
+                    (float) Math.abs(Math.sin(System.currentTimeMillis() / 320.0)));
+            } else if (micChip_ != null) {
+                micChip_.setAlpha(0.92f);
+            }
+            UI.postDelayed(this, 200);
+        }
+    };
+
     private static void remove(String reason) {
+        UI.removeCallbacks(micPulse);
+        micChip_ = null;
         android.util.Log.i("jkdesk", "overlay remove: " + reason);
         try {
             if (wm != null && view != null) wm.removeView(view);

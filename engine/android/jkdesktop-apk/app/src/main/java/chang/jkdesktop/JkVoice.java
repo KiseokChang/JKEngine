@@ -12,6 +12,8 @@ import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 
 public class JkVoice {
+    // [2026-11-25] 듣는 중 표식 — 오버레이 칩 색/상태판 표기용.
+    public static volatile boolean listening = false;
     private static SpeechRecognizer recognizer;
 
     private static native void nVoiceResult(String text);
@@ -23,7 +25,11 @@ public class JkVoice {
         // loadLibrary보다 SpeechRecognizer onError가 먼저 터져 UnsatisfiedLinkError로
         // 프로세스가 죽어 DeX 태스크가 소멸했다). loadLibrary는 멱등 — 이미
         // 로드돼 있으면 no-op. 콜백도 가드(방어): 음성 실패가 프로세스를 죽이지 않는다.
-        try { System.loadLibrary("jkdesk"); } catch (Throwable t) { }
+        try {
+            System.loadLibrary("jkdesk");
+        } catch (Throwable t) {
+            android.util.Log.w("jkdesk", "voice: loadLibrary failed: " + t);
+        }
         // SpeechRecognizer는 main 스레드 전용 런타임 규약(원문: RuntimeException
         // "should be used only from the application's main thread") — C 네이티브
         // 스레드에서 온 개시 요청을 메인 루퍼로 hop시킨다.
@@ -50,12 +56,15 @@ public class JkVoice {
                     recognizer = SpeechRecognizer.createSpeechRecognizer(c);
                     recognizer.setRecognitionListener(listener);
                 }
+                android.util.Log.i("jkdesk", "voice: listening start");
+                listening = true;
                 recognizer.startListening(makeIntent());
                 // 개시 성공 유무는 결과/오류 콜백으로 보고된다(nVoice*).
             } catch (Exception e) {
                 nVoiceError("start 실패: " + e);
             } catch (Throwable t) {
                 // 네이티브 미로드 상태 콜백은 프로세스 사망이 아니라 포기(음성=옵션).
+                android.util.Log.w("jkdesk", "voice: startListening throwable: " + t);
             }
         });
         return true;
@@ -63,6 +72,7 @@ public class JkVoice {
 
     private static final RecognitionListener listener = new RecognitionListener() {
         @Override public void onResults(Bundle results) {
+        listening = false;
             java.util.ArrayList<String> list =
                     results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
             if (list != null && !list.isEmpty()) {
@@ -77,6 +87,7 @@ public class JkVoice {
             // 전부 폐기. 다음 듣기 = 다음 MIC 탭(/voice).
         }
         @Override public void onError(int error) {
+        listening = false;
             try { nVoiceError("인식 오류 code=" + error); } catch (Throwable t) { }
             // 재무장 없음 — 다음 탭이 정식 개시(겹침 시작 금지 계약).
         }
@@ -84,7 +95,8 @@ public class JkVoice {
         @Override public void onRmsChanged(float rmsdB) {}
         @Override public void onReadyForSpeech(Bundle params) {}
         @Override public void onBeginningOfSpeech() {}
-        @Override public void onEndOfSpeech() {}
+        @Override public void onEndOfSpeech() {
+        listening = false;}
         @Override public void onBufferReceived(byte[] buffer) {}
         @Override public void onEvent(int eventType, Bundle params) {}
     };
