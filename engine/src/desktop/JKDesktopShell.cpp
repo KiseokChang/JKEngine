@@ -1107,9 +1107,36 @@ void JKDesktopShell::Draw(SDL_Renderer* renderer) {
             SDL_RenderDrawRect(renderer, &rc);
         }
 
+        // [2026-11-25 실측 "라벨이 안 보인다"] 텍스처 베이크/유니코드 글리프 경로가
+        // 이 표면에서 글자를 남기지 않았다(작업표시줄 시계는 dc.TextOut(KSSM)로
+        // 정상 표시). 검증된 KSSM 직접 그리기로 라벨을 찍는다.
+        {
+            const std::string& lbl0 = !icon.title.empty() ? icon.title : icon.appName;
+            if (!lbl0.empty() && host_.renderer) {
+                JKSDLRenderBackend lblBackend(host_.renderer);
+                JKDC ldc(&lblBackend);
+                std::string kssm = Utf8ToKssm(lbl0.c_str());
+                if (kssm.empty()) kssm = lbl0;
+                const JKPoint size = JKDC::MeasureText(kssm.c_str());
+                const int lx = rc.x + (static_cast<int>(icon.rect.w * s) - size.x) / 2;
+                const int ly = rc.y + static_cast<int>(102 * s);
+                const auto th2 = jk::theme::current();
+                const SDL_Color txt = th2.launcherLabelText;
+                const SDL_Color halo = (txt.r < 128 && txt.g < 128 && txt.b < 128)
+                                           ? SDL_Color{245, 245, 245, 255}
+                                           : SDL_Color{12, 12, 14, 255};
+                ldc.SetTextColor(halo.r, halo.g, halo.b);
+                ldc.TextOut(JKPoint{ lx - 1, ly }, kssm.c_str());
+                ldc.TextOut(JKPoint{ lx + 1, ly }, kssm.c_str());
+                ldc.TextOut(JKPoint{ lx, ly - 1 }, kssm.c_str());
+                ldc.TextOut(JKPoint{ lx, ly + 1 }, kssm.c_str());
+                ldc.SetTextColor(txt.r, txt.g, txt.b);
+                ldc.TextOut(JKPoint{ lx, ly }, kssm.c_str());
+            }
+        }
         // [셸 2.0 S1 — 라벨] 아이콘 아래 제목 텍스처(표기명 — 1회 렌더 캐시).
         const std::string& label = !icon.title.empty() ? icon.title : icon.appName;
-        if (!label.empty()) {
+        if (false && !label.empty()) {   // [2026-11-25] 직접 그리기로 대체
             if (!icon.labelTex) {
                 int lw = 0;
                 int lh = 0;
@@ -1597,6 +1624,10 @@ SDL_Texture* JKDesktopShell::TextTextureEx(const std::string& utf8, int* w,
         glyphPass(1, 0, halo);
         glyphPass(0, -1, halo);
         glyphPass(0, 1, halo);
+        // [2026-11-25 실측 "라벨 텍스트 미표시"] 글리프는 그리는 순간 아틀라스에
+        // 래스터되고 업로드는 Flush 시점 — 첫 획이 빈 아틀라스를 읽었다.
+        // 본문 패스 전에 업로드를 강제해 실제 글자가 찍히게 한다.
+        textParts_.FlushUploads();
         glyphPass(0, 0, textColor);
     } else {
         // 같은 대비 외곽선을 ASCII/KSSM 경로에도 적용 — 여기 빠뜨리면
@@ -1610,6 +1641,7 @@ SDL_Texture* JKDesktopShell::TextTextureEx(const std::string& utf8, int* w,
         dc.TextOut(JKPoint{ kPad + 1, kPad }, kssm.c_str());
         dc.TextOut(JKPoint{ kPad, kPad - 1 }, kssm.c_str());
         dc.TextOut(JKPoint{ kPad, kPad + 1 }, kssm.c_str());
+        textParts_.FlushUploads();   // [2026-11-25] 본문 전 업로드(위와 동형)
         dc.SetTextColor(textColor.r, textColor.g, textColor.b);
         dc.TextOut(JKPoint{kPad, kPad}, kssm.c_str());
     }
@@ -1618,6 +1650,10 @@ SDL_Texture* JKDesktopShell::TextTextureEx(const std::string& utf8, int* w,
     // 텍스처 실측 원존 동형). 타겟 전환 **전에** 반영.
     textParts_.FlushUploads();
     SDL_SetRenderTarget(host_.renderer, prev);
+    // [2026-11-25 실측 "런처 라벨이 검은 막대"] 렌더 타깃으로 구운 텍스처의 기본
+    // 블렌드 모드는 NONE — 알파가 무시돼 투명 배경이 **불투명 검정**으로 덮였다.
+    // 라벨/툴팁 모두 BLEND로 고정(글자만 배경 위에 얹힌다).
+    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
     tooltipTexs_[ckey] = TooltipTex{tex, texW, texH};
     // 프로브 단정 지점: 표시명별 텍스처는 1회만 렌더되므로 로그에도 1회만
     // 찍힌다(캐시 적중 재호버는 무로그).
