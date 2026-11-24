@@ -54,6 +54,8 @@ private:
     void MergeRunning();
 
     bool frameDirty_ = true;
+    std::string confirmKey_;        // [2026-11-25] 2단계 확인 키
+    uint64_t confirmUntilMs_ = 0;   // [2026-11-25] 확인 만료
     bool imguiReady_ = false;
     bool koreanFont_ = false;   // Malgun Gothic (한글 폰트, notify 선례)
     int tab_ = 0;               // 활성 탭 — BuildUi의 BeginTabItem이 기록

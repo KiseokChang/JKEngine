@@ -385,6 +385,20 @@ void ClientAgentMgrApp::BuildPermissionsTab() {
                     if (row.effective == kDec[d]) continue;
                     ImGui::PushID((row.tool + kDec[d]).c_str());
                     if (ImGui::SmallButton(kDec[d])) {
+                        // [2026-11-25 감사] 파괴적 조작 2단계 확인 — 같은 버튼을
+                        // 5초 내 재클릭해야 실행(권한 변경은 되돌리기 어렵다).
+                        const std::string ck = "perm:" + row.tool + kDec[d];
+                        const uint64_t nowMs = static_cast<uint64_t>(SDL_GetTicks());
+                        if (confirmKey_ != ck || nowMs > confirmUntilMs_) {
+                            confirmKey_ = ck;
+                            confirmUntilMs_ = nowMs + 5000;
+                            pendingPerm_ = row.tool + " → " + kDec[d] +
+                                           (koreanFont_ ? "  (한 번 더 누르면 적용)"
+                                                        : "  (click again)");
+                            frameDirty_ = true;
+                            continue;
+                        }
+                        confirmKey_.clear();
                         pendingPerm_ = row.tool + " -> " + kDec[d] + " " +
                                       (koreanFont_ ? "(승인 대기)" : "(await)");
                         SendQuery("permission_set",
@@ -467,6 +481,16 @@ void ClientAgentMgrApp::BuildTrustTab() {
             ImGui::PushID(("rv" + row.shortFp).c_str());
             if (ImGui::SmallButton(koreanFont_ ? "해지" : "revoke") &&
                 !row.fp.empty()) {
+                // [2026-11-25 감사] 2단계 확인(5초).
+                const std::string ck = "trust:" + row.fp;
+                const uint64_t nowMs = static_cast<uint64_t>(SDL_GetTicks());
+                if (confirmKey_ != ck || nowMs > confirmUntilMs_) {
+                    confirmKey_ = ck;
+                    confirmUntilMs_ = nowMs + 5000;
+                    frameDirty_ = true;
+                    continue;
+                }
+                confirmKey_.clear();
                 SendQuery("trust_revoke",
                           std::string("{\"fingerprint\":\"") + row.fp +
                               "\"}",
