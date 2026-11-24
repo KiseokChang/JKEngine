@@ -111,9 +111,13 @@ std::string text::ResolveDesktopFontPath() {
     // 가드가 정직 거부. glyf 단면 = OneUISansKR-VF.ttf(00 01 00 00 실측
     // — Samsung UI 한글, VF 기본 인스턴스 래스터)+SECCJK-Regular-Extra.ttf
     // (00 01 glyf) 순. settings 오버라이드가 1순위인 계약 무변조(위).
+    // [2026-11-25 실측 "앱 안 글자 깨짐"] OneUISansKR-**VF**(가변 폰트)를 1순위로
+    // 쓰고 있었는데 stb_truetype은 gvar 축을 이해하지 못해 기본 인스턴스만
+    // 래스터한다 — 자간/굵기가 어긋나 깨져 보이는 원인 후보. 정적(glyf)
+    // SECCJK-Regular-Extra.ttf를 1순위로, VF는 폴백으로 내린다.
     static const char* kAndroidFonts[] = {
-        "/system/fonts/OneUISansKR-VF.ttf",   // PC 검증 조합(AA 91·PASS — jktext_view_probe)
         "/system/fonts/SECCJK-Regular-Extra.ttf",
+        "/system/fonts/OneUISansKR-VF.ttf",
     };
     for (const char* cand : kAndroidFonts) {
         if (FileReadable(cand)) return cand;

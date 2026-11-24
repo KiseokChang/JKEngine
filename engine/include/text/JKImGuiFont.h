@@ -12,6 +12,7 @@
 
 #include <JKTextAtlas.h>   // jk::text::ResolveDesktopFontPath
 
+#include <cstdio>
 #include <string>
 
 namespace jk {
@@ -22,9 +23,17 @@ namespace text {
 inline bool AddImGuiKoreanFont(ImFontAtlas* atlas, float sizePx = 16.0f) {
     if (!atlas) return false;
     const std::string fontPath = ResolveDesktopFontPath();
-    if (fontPath.empty()) return false;
-    return atlas->AddFontFromFileTTF(fontPath.c_str(), sizePx, nullptr,
-                                     atlas->GetGlyphRangesKorean()) != nullptr;
+    if (fontPath.empty()) {
+        // [2026-11-25 진단] 폰에서 앱 내부 한글이 깨질 때 원인 판별용 1줄.
+        std::fprintf(stderr, "[imgui-font] resolve empty -> 기본 글리프\n");
+        return false;
+    }
+    const bool ok =
+        atlas->AddFontFromFileTTF(fontPath.c_str(), sizePx, nullptr,
+                                  atlas->GetGlyphRangesKorean()) != nullptr;
+    std::fprintf(stderr, "[imgui-font] %s -> %s (%.0fpx)\n",
+                 ok ? "loaded" : "FAILED", fontPath.c_str(), sizePx);
+    return ok;
 }
 
 // 커스텀 글리프 범위(예: 브라우저의 ★☆ 북마크 토글) — 범위 계약은 호출자 소관,
