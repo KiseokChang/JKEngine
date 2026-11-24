@@ -42,6 +42,7 @@ private:
     };
 
     void BuildUi(int w, int h);
+    void Rescan();   // [2026-11-25] 카탈로그 재스캔(새로고침)
     void LoadIcons(SDL_Renderer* renderer);   // 카탈로그 ICON → 텍스처 1회
     void PollReplies();                       // AgentQueryReply 소비 — 런치 답신
     uint32_t SendQuery(const char* tool, const std::string& args);
@@ -51,6 +52,7 @@ private:
     int selected_ = -1;
     std::string status_;
     bool frameDirty_ = true;
+    char filterBuf_[64] = {0};   // [2026-11-25] 이름 검색
     bool imguiReady_ = false;
     bool koreanFont_ = false;
     uint32_t nextQueryId_ = 1;

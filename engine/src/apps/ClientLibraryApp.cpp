@@ -69,14 +69,19 @@ void ClientLibraryApp::OnInit() {
     // 스킵(내장 기본 글리프; 하드코딩 malgun은 리눅스 AddFont assert 사망).
     koreanFont_ = jk::text::AddImGuiKoreanFont(io.Fonts);
 
-    // 카탈로그 스캔 — exe-dir 규약은 launch_app 존재 검증
-    // (JKWindowServer.cpp:4420-4426) 본사 복사(뒤 구분자 없음, 추출 실패 빈값).
+    Rescan();
+}
+
+// [2026-11-25] 카탈로그 재스캔 — OnInit과 새로고침 버튼이 공유.
+void ClientLibraryApp::Rescan() {
     const std::string exe = jk::fs::GetExecutablePath();
     std::string basePath;
     if (!exe.empty()) {
         const size_t baseCut = exe.find_last_of("\\/");
         if (baseCut != std::string::npos) basePath = exe.substr(0, baseCut);
     }
+    rows_.clear();
+    iconsLoaded_ = false;
     std::vector<jk::LibraryEntry> entries;
     const int n = jk::LibraryScan(basePath, entries);
     rows_.reserve(rows_.size() + entries.size());
@@ -240,6 +245,18 @@ void ClientLibraryApp::LaunchSelected() {
     if (id) launchId_ = id;
 }
 
+namespace {
+// [2026-11-25] 검색 비교용 소문자화(ASCII + 한글은 그대로).
+std::string TrimLower(const std::string& in) {
+    std::string out;
+    out.reserve(in.size());
+    for (char c : in) {
+        out += (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+    }
+    return out;
+}
+} // namespace
+
 void ClientLibraryApp::BuildUi(int w, int h) {
     // 서버 크롬이 상단 밴드를 먹는다(settings 레슨 8) — 본문은 밴드+여백 6부터
     // (T3 fix r1: 고정 30 → 밴드 산식 진실원; s=1.0 등호 30).
@@ -264,9 +281,37 @@ void ClientLibraryApp::BuildUi(int w, int h) {
         return;
     }
 
+    // [2026-11-25 감사] 새로고침 + 검색 — 시작 시 1회 스캔이라 새로 설치한 앱이
+    // 보이지 않았고, 목록이 길어 찾기 어려웠다.
+    if (ImGui::Button(koreanFont_ ? "새로고침" : "Refresh")) {
+        Rescan();   // 아이콘/메타 재스캔(멱등)
+        frameDirty_ = true;
+    }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::InputTextWithHint("##libfilter",
+                                 koreanFont_ ? "앱 이름 검색" : "search",
+                                 filterBuf_, sizeof(filterBuf_))) {
+        frameDirty_ = true;
+    }
+    ImGui::Separator();
+
+    // 필터 적용 인덱스 목록(표는 이것만 그린다).
+    std::vector<int> shown;
+    shown.reserve(rows_.size());
+    const std::string needle = TrimLower(filterBuf_);
+    for (int i = 0; i < static_cast<int>(rows_.size()); ++i) {
+        if (needle.empty() || TrimLower(rows_[i].cat.appName).find(needle) != std::string::npos ||
+            TrimLower(rows_[i].cat.title).find(needle) != std::string::npos) {
+            shown.push_back(i);
+        }
+    }
+
     if (rows_.empty()) {
         ImGui::TextDisabled(koreanFont_ ? "(설치된 앱이 없습니다)"
                                         : "(no installed apps)");
+    } else if (shown.empty()) {
+        ImGui::TextDisabled(koreanFont_ ? "(검색 결과 없음)" : "(no match)");
     } else if (ImGui::BeginTable("libtable", 5,
                                  ImGuiTableFlags_Borders |
                                      ImGuiTableFlags_RowBg |
@@ -279,7 +324,8 @@ void ClientLibraryApp::BuildUi(int w, int h) {
         ImGui::TableSetupColumn(koreanFont_ ? "능력" : "caps");
         ImGui::TableHeadersRow();
 
-        for (int i = 0; i < static_cast<int>(rows_.size()); ++i) {
+        for (int si = 0; si < static_cast<int>(shown.size()); ++si) {
+            const int i = shown[si];
             const Row& row = rows_[i];
             ImGui::PushID(i);
             ImGui::TableNextRow();
