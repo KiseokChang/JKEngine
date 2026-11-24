@@ -393,11 +393,21 @@ void ClientTaskbarApp::Relayout() {
     // 시작 x를 누락해 겹침 = 52-r px(창 6개@1280 = 시계 앞 36px 가림 실측).
     // 계약 = 실제 커서 x에서 트레이 좌단까지의 폭만 소비 + 배치 클램프.
 
+    // [2026-11-24 감사 봉합] 종전엔 '현재 보이는 버튼'만 세어서, 오버플로로
+    // 숨겨진 버튼은 창이 줄어도 **영원히 숨은 채**였다(창이 사라진 것처럼 보임).
+    // 후보 = 창이 있는 버튼 전부 → 먼저 전부 표시한 뒤 넘치는 것만 숨긴다.
+    for (TaskbarButton* btn : buttons_) {
+        if (btn->HasWindow()) btn->Show();
+    }
     size_t count = 0;
     for (TaskbarButton* btn : buttons_) {
-        if (btn->IsVisible()) ++count;
+        if (btn->HasWindow()) ++count;
     }
-    if (count == 0) { win->Invalidate(); return; }
+    if (count == 0) {
+        for (TaskbarButton* btn : buttons_) btn->Hide();
+        win->Invalidate();
+        return;
+    }
 
     const int avail = trayLeft - kButtonGap - x
                       - kButtonGap * static_cast<int>(count - 1);
@@ -405,7 +415,7 @@ void ClientTaskbarApp::Relayout() {
     btnW = std::max(kButtonMinWidth, std::min(kButtonMaxWidth, btnW));
 
     for (TaskbarButton* btn : buttons_) {
-        if (!btn->IsVisible()) continue;
+        if (!btn->HasWindow()) { btn->Hide(); continue; }
         if (x + btnW > trayLeft - kButtonGap) {   // 클램프 — 트레이 침범 금지
             btn->Hide();                          // 자리 없음 = 정직 숨김
             continue;

@@ -49,6 +49,12 @@ public:
 
 private:
     uint32_t surfaceId_ = 0;
+
+public:
+    // [2026-11-24] 배치 계산이 '창이 있는 버튼'을 기준으로 삼기 위한 접근자.
+    bool HasWindow() const { return surfaceId_ != 0; }
+
+private:
     bool active_ = false;
     bool minimized_ = false;
     bool navMode_ = false;
