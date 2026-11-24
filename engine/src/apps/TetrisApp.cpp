@@ -1,4 +1,8 @@
 #include <apps/TetrisApp.h>
+#include <fs/JKFs.h>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 
 #include <apps/AppUtil.h>
 #include <JKApplication.h>
@@ -388,6 +392,11 @@ void TetrisGrid::RespondMessage(const JKEvent& ev) {
         return;
     }
     if (ev.type == JKEventType::KeyDown) {
+        // [2026-11-25] P = 일시정지 토글(폰/원격에서도 쓸 수 있는 단일 키).
+        if (ev.keyCode == SDLK_p) {
+            if (onPause_) onPause_();
+            return;
+        }
         bool changed = false;
         switch (ev.keyCode) {
             case SDLK_LEFT:  changed = game_.MoveLeft(); break;
@@ -430,6 +439,57 @@ public:
     }
 };
 
+// [2026-11-25 감사] 최고점 영속 — state/games.json {"tetris_best":N}.
+namespace {
+std::string GamesStatePath() {
+    const std::string exe = jk::fs::GetExecutablePath();
+    std::string base;
+    if (!exe.empty()) {
+        const size_t cut = exe.find_last_of("\/");
+        if (cut != std::string::npos) base = exe.substr(0, cut);
+    }
+    return base.empty() ? std::string("state/games.json")
+                        : base + "/state/games.json";
+}
+int LoadBest(const char* key) {
+    std::ifstream in(GamesStatePath());
+    if (!in) return 0;
+    std::stringstream ss;
+    ss << in.rdbuf();
+    const std::string body = ss.str();
+    const std::string k = std::string("\"") + key + "\":";
+    const auto p = body.find(k);
+    return p == std::string::npos ? 0 : std::atoi(body.c_str() + p + k.size());
+}
+void SaveBest(const char* key, int value) {
+    // 단일 키 파일(다른 게임 키 보존 — 최소 파서로 기존 값 유지).
+    std::error_code ec;
+    const std::string path = GamesStatePath();
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+    std::ifstream in(path);
+    std::stringstream ss;
+    if (in) ss << in.rdbuf();
+    std::string body = ss.str();
+    if (body.empty()) body = "{}";
+    const std::string k = std::string("\"") + key + "\"";
+    const auto p = body.find(k);
+    if (p != std::string::npos) {
+        const auto v = body.find(':', p);
+        if (v != std::string::npos) {
+            auto e = body.find_first_of(",}", v);
+            body = body.substr(0, v + 1) + std::to_string(value) + body.substr(e);
+        }
+    } else {
+        auto rb = body.find('}');
+        const std::string entry = std::string("\"") + key + "\":" +
+                                  std::to_string(value);
+        body = body.substr(0, rb) + (body.size() > 2 ? "," : "") + entry + "}";
+    }
+    std::ofstream out(path, std::ios::trunc);
+    if (out) out << body;
+}
+} // namespace
+
 // ---------------------------------------------------------------------------
 // TetrisGameWindow
 // ---------------------------------------------------------------------------
@@ -437,6 +497,8 @@ public:
 class TetrisGameWindow::Impl {
 public:
     TetrisGame game;
+    bool paused = false;          // [2026-11-25] 일시정지(P)
+    int best = 0;                 // [2026-11-25] 최고점(state/games.json)
     TetrisWindow* window = nullptr;
     TetrisGrid* grid = nullptr;
     JKStatic* scoreLabel = nullptr;
@@ -458,6 +520,11 @@ public:
     }
 
     void OnChanged() {
+        // [2026-11-25] 최고점 갱신(게임오버 시) — 표시는 라벨에서.
+        if (game.IsGameOver() && game.GetScore() > best) {
+            best = game.GetScore();
+            SaveBest("tetris_best", best);
+        }
         UpdateLabels();
         if (game.IsGameOver() && !gameOverShown) {
             OnGameOver();
@@ -496,6 +563,7 @@ TetrisGameWindow::TetrisGameWindow() : impl_(std::make_unique<Impl>()) {}
 TetrisGameWindow::~TetrisGameWindow() = default;
 
 void TetrisGameWindow::Build(JKControl* parent, const JKRect& rect) {
+    impl_->best = LoadBest("tetris_best");
     auto win = std::make_unique<TetrisWindow>();
     win->SetWindowRect(rect);
     impl_->window = win.get();
@@ -507,6 +575,7 @@ void TetrisGameWindow::Build(JKControl* parent, const JKRect& rect) {
     g->SetDock(DOCK_FILL);
     g->SetMargins(kMargin, kMargin, kMargin, kMargin);
     impl_->grid = g.get();
+    impl_->grid->SetOnPause([this]() { TogglePause(); });   // [2026-11-25] P 키
     win->AddControl(std::move(g));
 
     auto toolbar = std::make_unique<JKPanel>();
@@ -515,18 +584,23 @@ void TetrisGameWindow::Build(JKControl* parent, const JKRect& rect) {
     toolbar->SetPadding(2, 2, 2, 2);
     toolbar->SetBackColor(210, 210, 210);
 
-    auto newBtn = std::make_unique<JKButton>(JKRect{ 10, kButtonTopY, 50, 26 }, 101);
+    auto newBtn = std::make_unique<JKButton>(JKRect{ 6, kButtonTopY, 52, 26 }, 101);
     newBtn->SetText("New");
     newBtn->SetOnClick([this]() { impl_->NewGame(); });
     toolbar->AddControl(std::move(newBtn));
 
-    auto score = std::make_unique<JKStatic>(JKRect{ 70, kButtonTopY, 90, 24 }, 102);
+    auto pauseBtn = std::make_unique<JKButton>(JKRect{ 62, kButtonTopY, 56, 26 }, 104);
+    pauseBtn->SetText("Pause");
+    pauseBtn->SetOnClick([this]() { TogglePause(); });
+    toolbar->AddControl(std::move(pauseBtn));
+
+    auto score = std::make_unique<JKStatic>(JKRect{ 122, kButtonTopY, 90, 24 }, 102);
     score->SetText("Score: 0");
     score->SetTextColor(0, 0, 0);
     impl_->scoreLabel = score.get();
     toolbar->AddControl(std::move(score));
 
-    auto level = std::make_unique<JKStatic>(JKRect{ 170, kButtonTopY, 70, 24 }, 103);
+    auto level = std::make_unique<JKStatic>(JKRect{ 214, kButtonTopY, 70, 24 }, 103);
     level->SetText("Level: 1");
     level->SetTextColor(0, 0, 0);
     impl_->levelLabel = level.get();
@@ -547,6 +621,13 @@ uint32_t TetrisGameWindow::GetTimerInterval() const {
     return impl_->game.GetTimerInterval();
 }
 
+// [2026-11-25] 일시정지 토글 — 낙하 정지 + 화면 문구.
+void TetrisGameWindow::TogglePause() {
+    if (impl_->game.IsGameOver()) return;
+    impl_->paused = !impl_->paused;
+    if (impl_->grid) impl_->grid->Invalidate();
+}
+
 void TetrisGameWindow::NewGame() {
     impl_->fallAccumulator = 0;
     impl_->NewGame();
@@ -554,6 +635,7 @@ void TetrisGameWindow::NewGame() {
 
 void TetrisGameWindow::OnTimer(uint32_t deltaMs) {
     if (impl_->game.IsGameOver()) return;
+    if (impl_->paused) return;   // [2026-11-25] 일시정지 중 낙하 정지
     impl_->fallAccumulator += deltaMs;
     uint32_t interval = impl_->game.GetTimerInterval();
     bool changed = false;

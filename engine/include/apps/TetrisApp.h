@@ -90,6 +90,8 @@ class TetrisGrid : public JKControl {
 public:
     TetrisGrid(const JKRect& rect, TetrisGame& game,
                std::function<void()> onChanged);
+    // [2026-11-25] P 키 = 일시정지 토글 위임(그리드가 포커스를 쥔다).
+    void SetOnPause(std::function<void()> cb) { onPause_ = std::move(cb); }
 
     void OnPaintClient(JKDC& dc) override;
     void RespondMessage(const JKEvent& ev) override;
@@ -97,6 +99,7 @@ public:
 private:
     TetrisGame& game_;
     std::function<void()> onChanged_;
+    std::function<void()> onPause_;
 
     void DrawBlock(JKDC& dc, const JKRect& cell, uint8_t r, uint8_t g, uint8_t b) const;
     void DrawPiece(JKDC& dc, const TetrisGame::Piece& piece,
@@ -107,6 +110,7 @@ private:
 class TetrisGameWindow {
 public:
     TetrisGameWindow();
+    void TogglePause();   // [2026-11-25] 일시정지 토글(P)
     ~TetrisGameWindow();
 
     // Build the window and add it as a child of `parent`. The window rect
