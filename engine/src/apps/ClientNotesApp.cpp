@@ -201,6 +201,13 @@ void ClientNotesApp::ApplyReply(Query kind, const std::string& json) {
 void ClientNotesApp::OnIdle() {
     // #89 T2 — 응답 폴백의 렌더 분리(응답 도착 시 더티 — 수령 즉시 렌더).
     PollReplies();
+    // [2026-11-24 감사] 창 피커 목록이 시작 시 1회만 조회돼 새 창이 안 보였다 —
+    // 5초마다 list_windows 재조회(응답 수령 시 목록 갱신). 가벼운 단발 질의.
+    const uint64_t now = static_cast<uint64_t>(SDL_GetTicks());
+    if (now - lastWinPollMs_ >= 5000) {
+        lastWinPollMs_ = now;
+        SendQuery("list_windows", "{}", Query::Windows);
+    }
 }
 
 void ClientNotesApp::RenderOverlay(SDL_Renderer* renderer, int w, int h) {
