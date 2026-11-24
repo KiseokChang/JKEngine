@@ -82,8 +82,17 @@ void ClientFilesApp::OnInit() {
     // 스킵(내장 기본 글리프; 하드코딩 malgun은 리눅스 AddFont assert 사망).
     koreanFont_ = jk::text::AddImGuiKoreanFont(io.Fonts);
     // 초기 경로: C 드라이브 루트(스펙 §2.3 — 절대 경로 필수).
-    std::snprintf(pathBuf_, sizeof(pathBuf_), "C:\\");
-    SendQuery("files_list", "{\"path\":\"C:\\\\\"}", Query::List);
+    // [2026-11-25 감사] 초기 경로가 Windows "C:\" 하드코딩이라 폰에서는 빈 목록
+    // 이었다 → 플랫폼별 기본 루트(Android=/sdcard, 그 외=C:\).
+#if defined(__ANDROID__)
+    const char* kRoot = "/sdcard";
+#else
+    const char* kRoot = "C:\\";
+#endif
+    std::snprintf(pathBuf_, sizeof(pathBuf_), "%s", kRoot);
+    SendQuery("files_list",
+              std::string("{\"path\":\"") + EscapeJson(kRoot) + "\"}",
+              Query::List);
     SendQuery("files_audit", "{}", Query::Audit);
 }
 
