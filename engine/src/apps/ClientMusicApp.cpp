@@ -455,6 +455,12 @@ void ClientMusicApp::OnInit() {
 }
 
 void ClientMusicApp::OnClose() {
+    // [2026-11-24] 창을 닫아도 폴백 음악이 계속되던 결함 — 닫을 때 정지.
+    {
+        auto& sm = JKSoundManager::GetInstance();
+        sm.StopBGM();
+        fallbackBgmId_.clear();
+    }
 #ifdef JK_MUSIC_SPATIAL_LEG
     // spatial leg 즉시 절단 — 소멸자(unique_ptr 멤버, ~ClientMusicApp)가 실제
     // 철거를 소유하지만 소리는 창이 닫히는 이 프레임에 끊는다(vplayer
@@ -1102,13 +1108,24 @@ bool ClientMusicApp::SpatialStart(const music::Track& t) {
     // (SDLAudioBackend→Java MediaPlayer)로 폴백 재생한다. 실패는 정직 표기.
     {
         auto& sm = JKSoundManager::GetInstance();
-        static const std::string kFallbackId = "music_fallback";
-        if (!sm.LoadBGM(kFallbackId, t.full)) {
+        // [2026-11-24 감사 봉합] 고정 id 재사용은 JKSoundManager::LoadBGM 캐시
+        // 조기반환(src/JKSoundManager.cpp:148) 때문에 **두 번째 곡이 안 바뀐다**.
+        // 곡마다 고유 id를 쓰고 이전 것을 정지·언로드한다.
+        sm.StopBGM();
+        if (!fallbackBgmId_.empty()) {
+            sm.UnloadBGM(fallbackBgmId_);
+            fallbackBgmId_.clear();
+        }
+        fallbackBgmId_ = "music_fb:" + t.full;
+        if (!sm.LoadBGM(fallbackBgmId_, t.full)) {
             status_ = "[!] 재생 실패 — " + t.rel;
             frameDirty_ = true;
             return false;
         }
-        sm.PlayBGM(kFallbackId, -1);
+        sm.PlayBGM(fallbackBgmId_, 0);   // 폴백은 1회 재생(무한반복 금지)
+        // leg 상태도 '활성'으로 표기 — 종전엔 DeviceFailed로 남아 UI [정지]가
+        // 비활성이었고 도구 status가 거짓(stop 불가)을 보고했다(감사 지적).
+        legState_ = music::leg::Apply(legState_, music::leg::LegEvent::Start);
         status_ = "재생 중(폴백): " + t.rel;
         frameDirty_ = true;
         return true;
@@ -1187,6 +1204,15 @@ bool ClientMusicApp::SpatialStart(const music::Track& t) {
 }
 
 void ClientMusicApp::SpatialStop() {
+    // [2026-11-24] 폴백 재생 정지 — leg 설정 여부와 무관하게 항상 시도(멱등).
+    {
+        auto& sm = JKSoundManager::GetInstance();
+        sm.StopBGM();
+        if (!fallbackBgmId_.empty()) {
+            sm.UnloadBGM(fallbackBgmId_);
+            fallbackBgmId_.clear();
+        }
+    }
 #ifndef JK_MUSIC_SPATIAL_LEG
     // 폴백 재생 정지(안드로이드/leg 미설정 빌드).
     JKSoundManager::GetInstance().StopBGM();

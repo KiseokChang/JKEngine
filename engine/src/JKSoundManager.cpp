@@ -145,6 +145,19 @@ void JKSoundManager::PlaySFX(const std::string& id, const std::string& busId, in
     backend_->PlaySFX(it->second, loops, masterVolume_, busVolume);
 }
 
+void JKSoundManager::UnloadBGM(const std::string& id) {
+    auto it = bgmHandles_.find(id);
+    if (it == bgmHandles_.end()) return;
+    if (commandMode_) {
+        AudioCommand cmd;
+        cmd.type = AudioCommand::Type::StopBGM;   // [근사] 정지 후 매핑 제거
+        PostAudioCommand(cmd);
+    } else if (backend_ && backend_->IsReady()) {
+        backend_->UnloadBGM(it->second);
+    }
+    bgmHandles_.erase(it);
+}
+
 bool JKSoundManager::LoadBGM(const std::string& id, const std::string& filepath) {
     if (bgmHandles_.find(id) != bgmHandles_.end()) return true;
 

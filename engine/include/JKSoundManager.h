@@ -48,6 +48,9 @@ public:
 
     // 배경음악(BGM) 로드/재생.
     bool LoadBGM(const std::string& id, const std::string& filepath);
+    // [2026-11-24] id 단위 언로드 — 같은 id 재사용 시 캐시 조기반환
+    // (LoadBGM :148) 때문에 곡 교체가 안 되는 결함의 출구.
+    void UnloadBGM(const std::string& id);
     void PlayBGM(const std::string& id, int loops = -1);
     void StopBGM();
     void PauseBGM();

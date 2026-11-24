@@ -266,6 +266,7 @@ private:
                                        //   동형(재정렬·파생 없음 — 2m-f 계약)
     char filterBuf_[128] = {0};        // 이름 필터(MatchFilter — 타이핑 더티는
                                        //   입력 이벤트 자연 귀결, 조작 없음)
+    std::string fallbackBgmId_;        // [2026-11-24] 폴백 재생 id(곡별 고유)
 
     // ---- 폴더 관리 패널 상태 (T2) ----
     // 목록은 UserDirs(T1 스캐너 — 사용자 dirs만; 기본 폴더는 리졸버가 자동
