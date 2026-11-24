@@ -12,6 +12,9 @@
 
 #include <cstdio>
 #include <ctime>
+#include <chrono>
+#include <algorithm>
+#include <JKSoundManager.h>
 
 namespace jk {
 namespace {
@@ -77,6 +80,16 @@ void ClientClockApp::BuildUi(int w, int h) {
         return;
     }
 
+    // [2026-11-25] 탭 3종 — 시계/타이머/스톱워치.
+    if (ImGui::Button(tab_ == 0 ? "[시계]" : "시계")) { tab_ = 0; frameDirty_ = true; }
+    ImGui::SameLine();
+    if (ImGui::Button(tab_ == 1 ? "[타이머]" : "타이머")) { tab_ = 1; frameDirty_ = true; }
+    ImGui::SameLine();
+    if (ImGui::Button(tab_ == 2 ? "[스톱워치]" : "스톱워치")) { tab_ = 2; frameDirty_ = true; }
+    ImGui::Separator();
+    if (tab_ == 1) { BuildTimerTab(w); ImGui::End(); return; }
+    if (tab_ == 2) { BuildStopwatchTab(w); ImGui::End(); return; }
+
     time_t now = time(nullptr);
     tm lt{};
 #ifdef _WIN32
@@ -117,6 +130,94 @@ void ClientClockApp::BuildUi(int w, int h) {
 
     ImGui::PopFont();
     ImGui::End();
+}
+
+namespace {
+long long NowEpochMs() {
+    return static_cast<long long>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch())
+            .count());
+}
+std::string FmtMmSs(long long ms) {
+    if (ms < 0) ms = 0;
+    const long long total = ms / 1000;
+    char b[16];
+    std::snprintf(b, sizeof(b), "%02lld:%02lld", total / 60, total % 60);
+    return std::string(b);
+}
+} // namespace
+
+// 타이머 — 분 설정 + 시작/일시정지/초기화, 0이 되면 안내(삑).
+void ClientClockApp::BuildTimerTab(int w) {
+    ImGui::PushFont(nullptr);
+    ImGui::SetWindowFontScale(2.0f);
+    long long remain;
+    if (timerRunning_) {
+        remain = timerEndMs_ - NowEpochMs();
+        if (remain <= 0) {                 // 종료
+            timerRunning_ = false;
+            remain = 0;
+            timerRemainMs_ = 0;
+            JKSoundManager::GetInstance().PlaySFX("button_click");
+            ImGui::TextUnformatted("시간 종료!");
+        } else {
+            ImGui::TextUnformatted(FmtMmSs(remain).c_str());
+        }
+    } else {
+        remain = timerRemainMs_ > 0 ? timerRemainMs_ : timerMin_ * 60000LL;
+        ImGui::TextUnformatted(FmtMmSs(remain).c_str());
+    }
+    ImGui::SetWindowFontScale(1.0f);
+    ImGui::PopFont();
+
+    if (!timerRunning_) {
+        if (ImGui::Button("-5분")) { timerMin_ = std::max(1, timerMin_ - 5); timerRemainMs_ = 0; }
+        ImGui::SameLine();
+        if (ImGui::Button("+5분")) { timerMin_ = std::min(60, timerMin_ + 5); timerRemainMs_ = 0; }
+        ImGui::SameLine();
+        if (ImGui::Button("시작")) {
+            const long long base = timerRemainMs_ > 0 ? timerRemainMs_ : timerMin_ * 60000LL;
+            timerEndMs_ = NowEpochMs() + base;
+            timerRunning_ = true;
+        }
+        if (timerRemainMs_ > 0) {
+            ImGui::SameLine();
+            if (ImGui::Button("초기화")) timerRemainMs_ = 0;
+        }
+    } else {
+        if (ImGui::Button("일시정지")) {
+            timerRemainMs_ = std::max<long long>(0, timerEndMs_ - NowEpochMs());
+            timerRunning_ = false;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("취소")) { timerRunning_ = false; timerRemainMs_ = 0; }
+    }
+}
+
+// 스톱워치 — 시작/일시정지/초기화, 0.1초 표기.
+void ClientClockApp::BuildStopwatchTab(int w) {
+    long long elapsed = swAccumMs_;
+    if (swRunning_) elapsed += NowEpochMs() - swStartMs_;
+    char b[32];
+    std::snprintf(b, sizeof(b), "%02lld:%02lld.%lld", elapsed / 60000,
+                  (elapsed / 1000) % 60, (elapsed / 100) % 10);
+    ImGui::PushFont(nullptr);
+    ImGui::SetWindowFontScale(2.0f);
+    ImGui::TextUnformatted(b);
+    ImGui::SetWindowFontScale(1.0f);
+    ImGui::PopFont();
+    if (ImGui::Button(swRunning_ ? "일시정지" : "시작")) {
+        if (swRunning_) {
+            swAccumMs_ += NowEpochMs() - swStartMs_;
+            swRunning_ = false;
+        } else {
+            swStartMs_ = NowEpochMs();
+            swRunning_ = true;
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("초기화")) { swRunning_ = false; swAccumMs_ = 0; }
 }
 
 void ClientClockApp::RenderOverlay(SDL_Renderer* renderer, int w, int h) {

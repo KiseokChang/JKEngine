@@ -9,6 +9,7 @@
 // IsFrameDirty를 세운다(정지 화면에서 프레임 낭비 없음).
 
 #include <client/JKClientApplication.h>
+#include <cstdint>
 
 namespace jk {
 
@@ -28,6 +29,18 @@ protected:
 
 private:
     void BuildUi(int w, int h);
+    void BuildTimerTab(int w);
+    void BuildStopwatchTab(int w);
+
+    // [2026-11-25 감사] 시계 앱이 표시 전용이었다 → 탭 3종(시계/타이머/스톱워치).
+    int tab_ = 0;                 // 0=시계 1=타이머 2=스톱워치
+    int timerMin_ = 5;            // 타이머 분 설정(1..60)
+    bool timerRunning_ = false;
+    long long timerEndMs_ = 0;    // epoch ms — 0이면 미가동
+    long long timerRemainMs_ = 0; // 일시정지 시 잔량
+    bool swRunning_ = false;
+    long long swAccumMs_ = 0;     // 누적(일시정지 포함)
+    long long swStartMs_ = 0;     // 마지막 시작 시각
 
     bool imguiReady_ = false;
     bool frameDirty_ = true;
