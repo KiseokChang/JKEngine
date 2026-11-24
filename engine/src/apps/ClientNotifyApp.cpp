@@ -160,7 +160,21 @@ void ClientNotifyApp::BuildUi(int w, int h) {
                     // 의도적 잔존 — 의미색 (P2 테마 스왑 제외)
                     ImGui::PushStyleColor(ImGuiCol_Text,
                                           ImVec4(1.0f, 0.85f, 0.5f, 1.0f));
+                // [2026-11-24 감사] 개별 읽음 — 행 클릭으로 그 항목만 읽음 처리
+                // (종전엔 '모두 읽음'뿐이었다). 클릭 시 배지·영속 갱신.
+                ImGui::PushID(i);
                 ImGui::TextWrapped("%s", FormatEntry(e).c_str());
+                if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(0) &&
+                    !history_[i].read) {
+                    history_[i].read = true;
+                    unread_ = 0;
+                    for (const NotifyEntry& n : history_)
+                        if (!n.read) ++unread_;
+                    SaveHistory();
+                    UpdateBadge();
+                    frameDirty_ = true;
+                }
+                ImGui::PopID();
                 if (!e.read) ImGui::PopStyleColor();
             }
         }
