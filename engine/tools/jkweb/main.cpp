@@ -725,6 +725,20 @@ void HandleConn(jk::net::Socket conn) {
 
     if (method == "GET" && target == "/") {
         HttpReply(conn, 200, kChatPage, "text/html; charset=utf-8");
+    } else if (method == "POST" && target == "/shot") {
+        // [2026-11-26] 화면 캡처 HTTP 출구 — 실기기 화면 검증용(adb screencap이
+        // DeX 표면에서 막혀 있어 엔진 합성 프레임을 서버 도구로 찍는다).
+        // 응답 = capture_region 회신 그대로({"ok":true,"path":"..."}).
+        std::string shotReply;
+        const bool sentOk = SendServerQuery(
+            "capture_region", "{\"x\":0,\"y\":0,\"w\":4000,\"h\":4000}",
+            shotReply);
+        HttpReply(conn, 200,
+                  sentOk ? shotReply
+                         : std::string("{\"ok\":false,\"error\":\"send_failed\"}"),
+                  "application/json");
+        jk::net::Close(conn);
+        return;
     } else if (method == "POST" && target == "/voice") {
         // #126 in-process 전용 엔드포인트 — SpeechRecognizer 세션 개시
         // (jksrv jkvoice_bridge.cpp의 JNI begin). 독립 빌드 = weak 스텁(아래)
