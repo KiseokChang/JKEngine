@@ -491,6 +491,23 @@ void JKDesktopShell::Init(const ShellHost& host) {
         if (!icon.texture && hasDedicated) {
             icon.texture = LoadTextureScaled("assets/icons/launcher_tetris");
         }
+        // [2026-11-27] 한글 라벨 PNG — 셸 텍스트 스택이 폰에서 한글을 못 그리는
+        // 문제(docs/118)의 우회 정본. 없으면 종전 텍스트 경로로 폴백.
+        {
+            char lblBase[256];
+            std::snprintf(lblBase, sizeof(lblBase), "assets/icons/label_%s",
+                          icon.appName.c_str());
+            icon.labelPng = LoadTextureScaled(lblBase);
+            if (icon.labelPng) {
+                int lw = 0;
+                int lh = 0;
+                SDL_QueryTexture(icon.labelPng, nullptr, nullptr, &lw, &lh);
+                icon.labelPngW = lw;
+                icon.labelPngH = lh;
+                std::fprintf(stderr, "JKWindowServer: label '%s' loaded (%dx%d)\n",
+                             lblBase, lw, lh);
+            }
+        }
         if (icon.texture) {
             std::fprintf(stderr, "JKWindowServer: launcher icon '%s' loaded\n", base);
         }
@@ -1107,9 +1124,23 @@ void JKDesktopShell::Draw(SDL_Renderer* renderer) {
             SDL_RenderDrawRect(renderer, &rc);
         }
 
+        // [2026-11-27] 라벨 PNG(한글) 우선 — 셸 텍스트 스택이 폰에서 한글을
+        // 그리지 못하는 문제(docs/118)의 우회 정본. 없으면 종전 텍스트 경로.
+        if (icon.labelPng && icon.labelPngW > 0) {
+            const int cellW = static_cast<int>(icon.rect.w * s);
+            int lw = static_cast<int>(icon.labelPngW * s);
+            int lh = static_cast<int>(icon.labelPngH * s);
+            if (lw > cellW) {
+                lh = static_cast<int>(static_cast<long long>(lh) * cellW / lw);
+                lw = cellW;
+            }
+            SDL_Rect dst{ rc.x + (cellW - lw) / 2,
+                          rc.y + static_cast<int>(100 * s), lw, lh };
+            SDL_RenderCopy(renderer, icon.labelPng, nullptr, &dst);
+        }
         // [셸 2.0 S1 — 라벨] 아이콘 아래 제목 텍스처(표기명 — 1회 렌더 캐시).
         const std::string& label = !icon.title.empty() ? icon.title : icon.appName;
-        if (!label.empty()) {
+        if (!icon.labelPng && !label.empty()) {   // [2026-11-27] PNG 라벨이 있으면 텍스트 경로 생략
             if (!icon.labelTex) {
                 int lw = 0;
                 int lh = 0;

@@ -116,6 +116,12 @@ private:
         std::string consoleCmd;
         std::string consoleDir;
         SDL_Texture* texture = nullptr;
+        // [2026-11-27] 한글 라벨 PNG(빌드 산출물) — 셸 텍스트 스택이 폰에서
+        // 한글을 못 그려(텍스처/비트맵/벡터 3경로 실패, docs/118) 라벨을
+        // **이미지로 굽는다**. 아이콘과 같은 텍스처 경로라 렌더가 보장된다.
+        SDL_Texture* labelPng = nullptr;
+        int labelPngW = 0;
+        int labelPngH = 0;
         // [셸 2.0 S1 — 라벨 텍스처] 제목 텍스트 1회 렌더 캐시(표시명별 —
         // TooltipTex 기계 재용·박스 없는 변형).
         SDL_Texture* labelTex = nullptr;
