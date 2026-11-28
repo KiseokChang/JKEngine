@@ -691,6 +691,8 @@ git commit -m "feat(media): server media service wiring (query/mutate/subscribe)
 - Create: `engine/src/apps/GalleryTimeline.cpp`
 - Modify: `engine/include/apps/ClientGalleryApp.h`
 - Modify: `engine/src/apps/ClientGalleryApp.cpp`
+- Modify: `engine/src/apps/JKAppModule_gallery.cpp` (meta 720×560)
+- Modify: `engine/include/server/JKMediaService.h` / `engine/src/server/JKMediaService.cpp` (`reload_sources`/`rescan` ops, source list for include_sources)
 - Modify: `engine/CMakeLists.txt` (jkapp_gallery 소스에 `GalleryTimeline.cpp`)
 - Modify: `engine/src/tests/JKSelfTest.cpp`
 
@@ -730,10 +732,15 @@ Step 2 명령. Expected: 빌드 실패/FAIL.
 
 - `BuildTimeline`: `captured_at`을 로컬 날짜로 내림해 그룹, 최신 날짜 먼저.
 - `ClientGalleryApp`: 기존 `ResolveDirs/AddGalleryDir/RefreshFiles/FillThumbSlot/ThumbSlot/LRU` 삭제.
-  `Surface()`(JKClientApplication 공개 접근자)로 연결 직후 `SendMediaQuery` +
+  `Surface()`(JKClientApplication 공개 접근자)로 연결 직후 `SendMediaQuery`(`include_sources=true`) +
   `SendMediaEventSubscribe`, 프레임 루프에서 `PollMediaReply`/`DrainMediaEvents`/
-  `PollMediaThumbReady`. 매 프레임 보이는 셀 id 집합을 `SendMediaThumbWanted`로 한 번 보낸다
-  (개별 요청 금지).
+  `PollMediaThumbReady`. 매 프레임 보이는 셀 id 집합을 **id 오름차순 고정 순서**로
+  `SendMediaThumbWanted` 한 번 보낸다(순서가 흔들리면 Task 5의 배치 교체가 라이벌크).
+- 폴더 추가/제거: settings.json `gallery.dirs`를 갱신한 뒤 `MediaMutate{op:"reload_sources"}`를 보내
+  서버가 `BuildMediaSources`를 다시 실행하고 재스캔하게 한다. [새로고침]은 `op:"rescan"`.
+  (Task 7 v1은 소스를 Start에서만 읽으므로 이 op가 없으면 앱에서 폴더를 추가해도 재시작 전까지 반영되지 않는다.)
+- 스캔 중 표시: `scanning`이면 "스캔 중 n"(total_hint=0인 v1 한계) — m을 가장하지 않는다.
+- 메타 크기 720×560.
 - UI: **스펙 §13 디자인 계약을 그대로 따른다** — 창 720×560, 상단 칩(32 높이·히트 44),
   셀 120×90 + 18px 라벨, 날짜 헤더 20sp, 영상 배지, 빈 상태 4종, 전체 보기 레이아웃,
   테마 토큰만 사용(리터럴 색 금지), 모션은 배너 페이드만.
@@ -750,7 +757,7 @@ Step 2 명령 + `--target jkapp_gallery` 빌드. Expected: `0 failure(s)`, RC=0.
 - [ ] **Step 5: 커밋**
 
 ```bash
-git add engine/include/apps/GalleryTimeline.h engine/src/apps/GalleryTimeline.cpp engine/include/apps/ClientGalleryApp.h engine/src/apps/ClientGalleryApp.cpp engine/CMakeLists.txt engine/src/tests/JKSelfTest.cpp
+git add engine/include/apps/GalleryTimeline.h engine/src/apps/GalleryTimeline.cpp engine/include/apps/ClientGalleryApp.h engine/src/apps/ClientGalleryApp.cpp engine/src/apps/JKAppModule_gallery.cpp engine/include/server/JKMediaService.h engine/src/server/JKMediaService.cpp engine/CMakeLists.txt engine/src/tests/JKSelfTest.cpp
 git commit -m "feat(gallery): timeline view over media index (no app-side scan/decode)"
 ```
 
