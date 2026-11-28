@@ -75,7 +75,9 @@ struct ThumbReady {
 // 서버 측 썸네일 생성기. 수명: Start() → SetWanted/PollReady 반복 → Stop().
 // Stop은 워커를 조인한다(진행 중 1건은 끝낸 뒤 합류). Start 재호출은 기존
 // 워커를 먼저 조인한다. SetWanted는 최신 배치로 대체하며, 이전 배치의
-// 진행 중 결과는 세대 비교로 폐기한다.
+// 진행 중 결과는 세대 비교로 폐기한다. 현재 배치와 내용이 같으면 세대를
+// 올리지 않고 즉시 반환한다 — UI가 매 프레임 같은 배치를 재게시해도 진행
+// 결과가 stale로 폐기되지 않는다.
 class ThumbService {
 public:
     ThumbService() = default;

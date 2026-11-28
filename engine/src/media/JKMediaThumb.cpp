@@ -63,6 +63,31 @@ bool JpegExifTiff(const std::uint8_t* d, std::size_t n, std::size_t* off,
     return false;
 }
 
+// UTF-8 경로를 와이드 경로로 열어 파일 전체를 읽는다. stb의 narrow fopen이
+// ACP로 해석해 한글 경로를 놓치는 문제를 우회하는 유일한 개방 지점 — 디코드는
+// 호출자가 LoadImageMemory로 한다(브리프 계약 유지).
+bool ReadAllBytes(const std::string& path, std::vector<std::uint8_t>* out) {
+    if (out == nullptr) return false;
+#if defined(_WIN32)
+    const std::wstring wide = jk::text::Utf8ToUtf16(path);
+    if (wide.empty()) return false;
+    std::FILE* f = _wfopen(wide.c_str(), L"rb");
+#else
+    std::FILE* f = std::fopen(path.c_str(), "rb");
+#endif
+    if (f == nullptr) return false;
+    std::vector<std::uint8_t> bytes;
+    std::uint8_t chunk[64 * 1024];
+    std::size_t got = 0;
+    while ((got = std::fread(chunk, 1, sizeof chunk, f)) > 0)
+        bytes.insert(bytes.end(), chunk, chunk + got);
+    const bool ok = std::ferror(f) == 0;
+    std::fclose(f);
+    if (!ok) return false;
+    *out = std::move(bytes);
+    return true;
+}
+
 // UTF-8 경로를 열어 머리 kHeadCap 바이트를 읽는다. 실패 = 0바이트.
 std::size_t ReadHead(const std::string& path, std::uint8_t* buf,
                      std::size_t cap) {
@@ -125,6 +150,21 @@ bool DownscaleRgba(const std::vector<std::uint8_t>& src, int sw, int sh,
             d[2] = static_cast<std::uint8_t>((b + n / 2) / n);
             d[3] = static_cast<std::uint8_t>((a + n / 2) / n);
         }
+    }
+    return true;
+}
+
+// 같은 요청/배치인가. SetWanted의 재게시 단락(short-circuit) 판정에 쓴다.
+bool SameRequest(const ThumbRequest& a, const ThumbRequest& b) {
+    return a.id == b.id && a.path == b.path && a.stamp == b.stamp &&
+           a.cls == b.cls && a.w == b.w && a.h == b.h;
+}
+
+bool SameBatch(const std::vector<ThumbRequest>& a,
+               const std::vector<ThumbRequest>& b) {
+    if (a.size() != b.size()) return false;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        if (!SameRequest(a[i], b[i])) return false;
     }
     return true;
 }
@@ -263,6 +303,10 @@ void ThumbService::Stop() {
 void ThumbService::SetWanted(const std::vector<ThumbRequest>& wanted) {
     {
         std::lock_guard<std::mutex> lk(mu_);
+        // UI가 매 프레임 같은 배치를 재게시해도 세대를 올리지 않는다 — 올리면
+        // 워커의 진행/완료 결과가 전부 stale로 폐기돼 썸네일이 영영 도착하지
+        // 않는다(리뷰 라운드 1 Important). 내용이 다를 때만 교체한다.
+        if (SameBatch(wanted_, wanted)) return;
         wanted_ = wanted;  // 최신 배치로 대체 — 이전 배치 잔여는 폐기
         next_index_ = 0;
         ++generation_;
@@ -324,8 +368,13 @@ ThumbReady ThumbService::Produce(const ThumbRequest& req) const {
         // 계약과 무관).
     }
 
+    // 원본은 와이드 경로로 전체 바이트를 읽어 메모리 디코드한다(UTF-8 경로
+    // 보존). stbi_load(path)의 ACP 해석은 한글 파일명에서 항상 실패한다.
+    std::vector<std::uint8_t> bytes;
+    if (!ReadAllBytes(req.path, &bytes) || bytes.empty())
+        return out;  // ok=false — 서비스 재시도 금지
     jk::LoadedImage img;
-    if (!jk::LoadImageFile(req.path, img)) return out;  // ok=false — 재시도 금지
+    if (!jk::LoadImageMemory(bytes.data(), bytes.size(), img)) return out;
 
     const std::uint8_t orientation = OrientationOfFile(req.path);
     if (orientation != 0) ApplyOrientation(&img.rgba, &img.w, &img.h, orientation);

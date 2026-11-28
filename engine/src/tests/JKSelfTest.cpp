@@ -112,6 +112,7 @@ extern "C" __declspec(dllimport) int __stdcall closesocket(
 #include <JKPlatform.h>
 #include <JKJkxFile.h>
 #include <JKLibraryCatalog.h>  // selftest 1m — 라이브러리 카탈로그 3원 스캔
+#include <JKImageLoader.h>  // selftest media-5h/5i — LoadedImage·LoadImageMemory·SaveImageFile 직링크(GalleryModel 간접 의존 해소)
 #include <apps/ChatRouter.h>   // selftest 1n — 채팅 명령 라우터(스펙 §1.3)
 #include <apps/ChatSessionLog.h>  // selftest 3c — 대화 세션 기록(스펙 2026-11-01-chat-session-log-design)
 #include <apps/GalleryModel.h>  // selftest 2g — 갤러리 순수 부품(스펙 2026-10-09-gallery-design)
@@ -10642,6 +10643,9 @@ int RunAppSelfTest() {
         rq.cls = "cell";
         rq.w = 8;
         rq.h = 8;
+        // 같은 배치 재게시(UI 매 프레임)는 세대를 올리지 않아야 한다 —
+        // 두 번 연속 호출해도 결과가 도착하는지 단정(리뷰 라운드 1 Important).
+        svc.SetWanted({ rq });
         svc.SetWanted({ rq });
         std::vector<ThumbReady> done;
         const auto waitUntil = [&done, &svc](int seconds) {
@@ -10671,6 +10675,26 @@ int RunAppSelfTest() {
         waitUntil(10);
         check(done.size() == 1 && !done[0].ok,
               "media-5h: decode failure reports ok=false");
+
+        // media-5i: 한글 파일명 — 소스는 와이드 경로로 읽어 메모리 디코드하고,
+        // 캐시 경로(state/media/thumbs, ASCII)는 그대로 저장한다.
+        const fs::path korean = root / "state" / "src" / "사진 한글.png";
+        fs::copy_file(srcPath, korean, fs::copy_options::overwrite_existing, ec);
+        ThumbRequest krq = rq;
+        krq.id = 9;
+        krq.path = korean.generic_string();
+        krq.stamp = MediaStamp(300, 400);
+        svc.SetWanted({ krq });
+        done.clear();
+        waitUntil(10);
+        bool koreanOk = false;
+        if (done.size() == 1) {
+            const std::string kexpect =
+                ThumbPath((root / "state").string(), 9, "cell", krq.stamp);
+            koreanOk = done[0].ok && done[0].w == 8 && done[0].h == 8 &&
+                       fs::exists(kexpect, ec);
+        }
+        check(koreanOk, "media-5i: korean source path decodes");
         svc.Stop();
         fs::remove_all(root, ec);
     }
