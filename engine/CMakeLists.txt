@@ -367,6 +367,8 @@ add_library(jkserver STATIC
     src/media/JKMediaScanner.cpp
     # [스펙 §4.6] 썸네일 키·핏·방향·워커 서비스
     src/media/JKMediaThumb.cpp
+    # [스펙 §4.4] 쿼리/응답 JSON 계약 — 와이어 본문·앱 API 공용
+    src/media/JKMediaJson.cpp
 )
 target_link_libraries(jkserver PUBLIC jkcore)
 

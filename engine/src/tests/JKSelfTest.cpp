@@ -63,6 +63,7 @@ extern "C" __declspec(dllimport) int __stdcall closesocket(
 #include <media/JKMediaMeta.h>  // selftest media-4a1~4a3 — EXIF/MP4 촬영시각 파서(스펙 §4.3)
 #include <media/JKMediaScanner.h>  // selftest media-4a~4d — 스캐너 열거·제외·깊이·취소(스펙 §4.3)
 #include <media/JKMediaThumb.h>  // selftest media-5a~5f — 썸네일 키·렌디션·방향(스펙 §4.6)
+#include <media/JKMediaJson.h>   // selftest media-6a~6c — 쿼리/응답 JSON 계약(스펙 §4.4)
 
 #include <client/JKActivityGate.h>  // selftest 2i — 클라 활동 게이트 순수 부품(#89 T1)
 #include <client/JKClientSurface.h>
@@ -10697,6 +10698,36 @@ int RunAppSelfTest() {
         check(koreanOk, "media-5i: korean source path decodes");
         svc.Stop();
         fs::remove_all(root, ec);
+    }
+
+    // [스펙 2026-11-28-media-index-gallery-design §4.4] 쿼리/응답 JSON 계약 —
+    // 와이어 본문과 앱 API가 같은 왕복을 쓴다. 64비트 항목 값은 스냅샷 선례
+    // (JKMediaSnapshot.cpp)대로 문자열, UTF-8 경로는 이스케이프 왕복.
+    {
+        using namespace jk::media;
+        MediaQuery q; q.kinds = { MediaKind::Image, MediaKind::Video };
+        q.source_ids = { 1, 2 }; q.sort = MediaQuery::Sort::CapturedAsc; q.limit = 50;
+        MediaQuery back;
+        check(MediaQueryFromJson(MediaQueryToJson(q), &back) &&
+                  back.limit == 50 && back.source_ids.size() == 2 &&
+                  back.sort == MediaQuery::Sort::CapturedAsc,
+              "media-6a: query JSON roundtrip");
+        MediaQueryResult r; MediaItem it; it.id = 4; it.path = "가 나.png";
+        it.kind = MediaKind::Image; it.captured_at = 77; r.items.push_back(it);
+        r.generation = 3; r.next_cursor = 1;
+        MediaQueryResult r2;
+        check(MediaItemsFromJson(MediaItemsToJson(r), &r2) && r2.items.size() == 1 &&
+                  r2.items[0].path == "가 나.png" && r2.generation == 3,
+              "media-6b: items JSON roundtrip (UTF-8 path)");
+        // ids 직접 조회 + limit 미지정 = min(500, ids.size()) — 기본 200으로
+        // 이벤트 보강 배치가 잘리지 않게(Task 2 캐리).
+        MediaQuery idq; idq.ids = { 1, 2, 3 };
+        MediaQuery idback;
+        check(MediaQueryFromJson(MediaQueryToJson(idq), &idback) &&
+                  idback.limit == 3 && idback.ids.size() == 3,
+              "media-6c: ids query bumps default limit");
+        check(!MediaQueryFromJson("not json", &idback),
+              "media-6c: malformed query rejected");
     }
 
     std::printf("AppSelfTest: %d failure(s)\n", failures);

@@ -37,7 +37,13 @@ enum class JKEventType : uint16_t {
     // Agent channel (M2a): the server pushed an AgentReply or AgentEvent on
     // the window connection. Pull with PollAgentReply / DrainAgentEvents.
     AgentReply,
-    User
+    User,
+    // Media index (스펙 2026-11-28-media-index-gallery-design §4.4): 서버가
+    // MediaReply/MediaEvent/MediaThumbReady를 밀어 넣었다. 각각
+    // PollMediaReply / DrainMediaEvents / PollMediaThumbReady로 가져온다.
+    // append-only — User 뒤에 붙여 기존 값의 번호를 바꾸지 않는다(docs/65).
+    MediaReply,
+    MediaThumbReady
 };
 
 struct JKEvent {

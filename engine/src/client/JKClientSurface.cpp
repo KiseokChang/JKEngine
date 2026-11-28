@@ -383,6 +383,57 @@ void JKClientSurface::ReadLoop() {
                 }
                 QueueInputEvent(ev);
             }
+        } else if (msg.type == ipc::MsgType::MediaReply ||
+                   msg.type == ipc::MsgType::MediaEvent ||
+                   msg.type == ipc::MsgType::MediaThumbReady) {
+            // 미디어 인덱스 (스펙 §4.4): Agent 채널과 같은 큐 + light-event.
+            // MediaReply만 응답 대기용이고 MediaEvent/MediaThumbReady는 푸시다.
+            if (msg.type == ipc::MsgType::MediaThumbReady) {
+                uint64_t id = 0; bool ok = false; int w = 0, h = 0;
+                std::string cls, path;
+                if (ipc::ReadMediaThumbReady(msg, id, ok, w, h, cls, path)) {
+                    MediaThumbReadyMsg ready;
+                    ready.id = id;
+                    ready.cls = std::move(cls);
+                    ready.cachePath = std::move(path);
+                    ready.w = w;
+                    ready.h = h;
+                    ready.ok = ok;
+                    std::lock_guard<std::mutex> lock(mediaThumbMutex_);
+                    if (pendingMediaThumbs_.size() >= 256) {
+                        pendingMediaThumbs_.pop_front();
+                    }
+                    pendingMediaThumbs_.push_back(std::move(ready));
+                    JKEvent ev{};
+                    ev.type = JKEventType::MediaThumbReady;
+                    // keyCode = id의 하위 32비트 — 기상 힌트일 뿐, 진짜 id는
+                    // PollMediaThumbReady가 돌려준다.
+                    ev.keyCode = static_cast<uint32_t>(id);
+                    QueueInputEvent(ev);
+                }
+            } else {
+                uint32_t queryId = 0; bool ok = false; std::string json;
+                if (ipc::ReadMediaJson(msg, queryId, ok, json)) {
+                    JKEvent ev{};
+                    ev.type = JKEventType::MediaReply;
+                    if (msg.type == ipc::MsgType::MediaReply) {
+                        MediaReplyMsg reply{ queryId, ok, std::move(json) };
+                        std::lock_guard<std::mutex> lock(mediaReplyMutex_);
+                        if (pendingMediaReplies_.size() >= 64) {
+                            pendingMediaReplies_.pop_front();
+                        }
+                        pendingMediaReplies_.push_back(std::move(reply));
+                        ev.keyCode = queryId;  // 기상 이벤트가 쿼리 id를 나른다
+                    } else {
+                        std::lock_guard<std::mutex> lock(mediaEventMutex_);
+                        if (pendingMediaEvents_.size() >= 256) {
+                            pendingMediaEvents_.pop_front();
+                        }
+                        pendingMediaEvents_.push_back(std::move(json));
+                    }
+                    QueueInputEvent(ev);
+                }
+            }
         } else if (msg.type == ipc::MsgType::AgentToolCall) {
             // 앱 도구 허브 (스펙 2026-09-19-app-tool-hub §8.2): 서버 중계 호출.
             // ReadLoop는 큐에 적재만 하고(짧은 lock_guard — 메인 스레드 폴링과
@@ -540,6 +591,55 @@ size_t JKClientSurface::DrainAgentEvents(std::vector<std::string>& out) {
     while (!pendingAgentEvents_.empty()) {
         out.push_back(std::move(pendingAgentEvents_.front()));
         pendingAgentEvents_.pop_front();
+    }
+    return out.size();
+}
+
+// --- 미디어 인덱스 (스펙 §4.4) ----------------------------------------------
+bool JKClientSurface::SendMediaQuery(uint32_t queryId, const std::string& json) {
+    if (!IsConnected()) return false;
+    return ipc::WriteMediaJson(*transport_, ipc::MsgType::MediaQuery, queryId,
+                               json);
+}
+
+bool JKClientSurface::SendMediaEventSubscribe(bool subscribe) {
+    if (!IsConnected()) return false;
+    return ipc::WriteMediaEventSubscribe(*transport_, subscribe);
+}
+
+bool JKClientSurface::SendMediaMutate(uint32_t reqId, const std::string& json) {
+    if (!IsConnected()) return false;
+    return ipc::WriteMediaJson(*transport_, ipc::MsgType::MediaMutate, reqId,
+                               json);
+}
+
+bool JKClientSurface::SendMediaThumbWanted(const std::string& json) {
+    if (!IsConnected()) return false;
+    return ipc::WriteMediaThumbWanted(*transport_, json);
+}
+
+bool JKClientSurface::PollMediaReply(MediaReplyMsg& out) {
+    std::lock_guard<std::mutex> lock(mediaReplyMutex_);
+    if (pendingMediaReplies_.empty()) return false;
+    out = std::move(pendingMediaReplies_.front());
+    pendingMediaReplies_.pop_front();
+    return true;
+}
+
+bool JKClientSurface::PollMediaThumbReady(MediaThumbReadyMsg& out) {
+    std::lock_guard<std::mutex> lock(mediaThumbMutex_);
+    if (pendingMediaThumbs_.empty()) return false;
+    out = std::move(pendingMediaThumbs_.front());
+    pendingMediaThumbs_.pop_front();
+    return true;
+}
+
+size_t JKClientSurface::DrainMediaEvents(std::vector<std::string>& out) {
+    std::lock_guard<std::mutex> lock(mediaEventMutex_);
+    out.clear();
+    while (!pendingMediaEvents_.empty()) {
+        out.push_back(std::move(pendingMediaEvents_.front()));
+        pendingMediaEvents_.pop_front();
     }
     return out.size();
 }

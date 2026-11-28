@@ -1,7 +1,9 @@
 #ifndef JKWIREPROTOCOL_H
 #define JKWIREPROTOCOL_H
 
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 #include <string>
 
@@ -65,7 +67,17 @@ enum class MsgType : uint32_t {
     // 이 안의 MouseDown은 크롬 그랩(이동/더블클릭 최대화)을 시작하지 않고 클라로
     // 전달된다. 서버가 수신 시 리사이즈 링·닫기/최대화 박스를 잘라낸다(fail-closed).
     // 레거시 enum 호환(docs/65 교훈) — 끝에만 추가.
-    TitlePassthrough  = 25
+    TitlePassthrough  = 25,
+    // 미디어 인덱스 (스펙 2026-11-28-media-index-gallery-design §4.4) — 역시
+    // 레거시 enum 호환을 위해 끝에 추가. 본문 JSON 계약은
+    // include/media/JKMediaJson.h, 페이로드 레이아웃은 아래 Media*Header.
+    MediaQuery          = 26, // C -> S: {queryId, jsonLen} + 쿼리 JSON
+    MediaReply          = 27, // S -> C: {queryId, ok, jsonLen} + 응답 JSON
+    MediaEventSubscribe = 28, // C -> S: {subscribe}
+    MediaEvent          = 29, // S -> C: {jsonLen} + 이벤트 JSON
+    MediaMutate         = 30, // C -> S: {reqId, jsonLen} + op JSON
+    MediaThumbWanted    = 31, // C -> S: {jsonLen} + 배치 JSON(ids/class/gen)
+    MediaThumbReady     = 32  // S -> C: {id, ok, w, h, clsLen, pathLen} + cls + path
 };
 
 #pragma pack(push, 1)
@@ -230,6 +242,43 @@ struct TitlePassthroughPayload {
     int32_t h = 0;
 };
 
+// --- 미디어 인덱스 (스펙 2026-11-28-media-index-gallery-design §4.4) --------
+// 모든 페이로드 = 고정 헤더 + 본문 바이트. 본문 JSON 계약은
+// include/media/JKMediaJson.h. MediaThumbReady만 JSON이 아니라 cls/path
+// 두 문자열을 길이로 이어 붙인다(캐시 경로는 UTF-8, cls는 ASCII).
+#pragma pack(push, 1)
+struct MediaQueryHeader {
+    uint32_t queryId = 0;
+    uint32_t jsonLen = 0;
+};
+struct MediaReplyHeader {
+    uint32_t queryId = 0;
+    uint32_t ok = 0;  // 1 = 성공, 0 = 실패(본문 JSON이 사유를 들 수 있음)
+    uint32_t jsonLen = 0;
+};
+struct MediaEventSubscribeHeader {
+    uint32_t subscribe = 0;
+};
+struct MediaEventHeader {
+    uint32_t jsonLen = 0;
+};
+struct MediaMutateHeader {
+    uint32_t reqId = 0;  // 서버 채번 아님 — 클라 채번, MediaReply가 에코
+    uint32_t jsonLen = 0;
+};
+struct MediaThumbWantedHeader {
+    uint32_t jsonLen = 0;
+};
+struct MediaThumbReadyHeader {
+    uint64_t id = 0;
+    uint32_t ok = 0;
+    uint32_t w = 0;
+    uint32_t h = 0;
+    uint32_t clsLen = 0;
+    uint32_t pathLen = 0;
+};
+#pragma pack(pop)
+
 enum class InputEventType : uint32_t {
     None       = 0,
     MouseMove  = 1,
@@ -339,6 +388,181 @@ bool ReadAgentToolRegister(const Message& msg, std::string& json);
 bool WriteAgentToolCall(IWireTransport& transport, uint32_t reqId,
                         const std::string& json);
 bool ReadAgentToolCall(const Message& msg, uint32_t& reqId, std::string& json);
+
+// --- 미디어 인덱스 와이어 헬퍼 (스펙 §4.4) ----------------------------------
+// 헤더 인라인인 이유: JKWireProtocol.cpp는 jkcore 소속이고 Task 6은 클라
+// 표면까지만 소유한다. Task 7의 서버 수신 분기가 같은 헬퍼를 그대로 쓴다.
+namespace media_wire_detail {
+// 본문 길이 상한과 "정확히 헤더 + 본문" 불변식(ReadAgentJson과 같은 엄격도).
+inline bool PayloadShapeOk(const std::vector<uint8_t>& payload,
+                           std::size_t headerLen, uint32_t bodyLen) {
+    return bodyLen <= kMaxWirePayload &&
+           payload.size() == headerLen + static_cast<std::size_t>(bodyLen);
+}
+}  // namespace media_wire_detail
+
+// C -> S: MediaQuery(queryId) / MediaMutate(reqId). 반환 = false면 미전송.
+inline bool WriteMediaJson(IWireTransport& transport, MsgType type, uint32_t id,
+                           const std::string& json) {
+    if (type != MsgType::MediaQuery && type != MsgType::MediaMutate) return false;
+    const std::size_t headerLen = (type == MsgType::MediaQuery)
+                                      ? sizeof(MediaQueryHeader)
+                                      : sizeof(MediaMutateHeader);
+    if (json.size() > kMaxWirePayload - headerLen) return false;
+    const uint32_t jsonLen = static_cast<uint32_t>(json.size());
+    std::vector<uint8_t> payload(headerLen + jsonLen);
+    if (type == MsgType::MediaQuery) {
+        MediaQueryHeader h{id, jsonLen};
+        std::memcpy(payload.data(), &h, sizeof(h));
+    } else {
+        MediaMutateHeader h{id, jsonLen};
+        std::memcpy(payload.data(), &h, sizeof(h));
+    }
+    if (jsonLen)
+        std::memcpy(payload.data() + headerLen, json.data(), jsonLen);
+    return WriteMessage(transport, type, payload);
+}
+
+// S -> C: MediaReply.
+inline bool WriteMediaReply(IWireTransport& transport, uint32_t queryId,
+                            bool ok, const std::string& json) {
+    const std::size_t headerLen = sizeof(MediaReplyHeader);
+    if (json.size() > kMaxWirePayload - headerLen) return false;
+    const uint32_t jsonLen = static_cast<uint32_t>(json.size());
+    std::vector<uint8_t> payload(headerLen + jsonLen);
+    MediaReplyHeader h{queryId, ok ? 1u : 0u, jsonLen};
+    std::memcpy(payload.data(), &h, sizeof(h));
+    if (jsonLen) std::memcpy(payload.data() + headerLen, json.data(), jsonLen);
+    return WriteMessage(transport, MsgType::MediaReply, payload);
+}
+
+inline bool WriteMediaEventSubscribe(IWireTransport& transport, bool subscribe) {
+    MediaEventSubscribeHeader h{subscribe ? 1u : 0u};
+    return WriteMessage(transport, MsgType::MediaEventSubscribe, &h, sizeof(h));
+}
+
+// S -> C: MediaEvent.
+inline bool WriteMediaEvent(IWireTransport& transport, const std::string& json) {
+    const std::size_t headerLen = sizeof(MediaEventHeader);
+    if (json.size() > kMaxWirePayload - headerLen) return false;
+    const uint32_t jsonLen = static_cast<uint32_t>(json.size());
+    std::vector<uint8_t> payload(headerLen + jsonLen);
+    MediaEventHeader h{jsonLen};
+    std::memcpy(payload.data(), &h, sizeof(h));
+    if (jsonLen) std::memcpy(payload.data() + headerLen, json.data(), jsonLen);
+    return WriteMessage(transport, MsgType::MediaEvent, payload);
+}
+
+// C -> S: MediaThumbWanted (배치 JSON).
+inline bool WriteMediaThumbWanted(IWireTransport& transport,
+                                  const std::string& json) {
+    const std::size_t headerLen = sizeof(MediaThumbWantedHeader);
+    if (json.size() > kMaxWirePayload - headerLen) return false;
+    const uint32_t jsonLen = static_cast<uint32_t>(json.size());
+    std::vector<uint8_t> payload(headerLen + jsonLen);
+    MediaThumbWantedHeader h{jsonLen};
+    std::memcpy(payload.data(), &h, sizeof(h));
+    if (jsonLen) std::memcpy(payload.data() + headerLen, json.data(), jsonLen);
+    return WriteMessage(transport, MsgType::MediaThumbWanted, payload);
+}
+
+// S -> C: MediaThumbReady. w/h < 0는 0으로 보낸다(성공 응답만 실수).
+inline bool WriteMediaThumbReady(IWireTransport& transport, uint64_t id, bool ok,
+                                 int w, int h, const std::string& cls,
+                                 const std::string& path) {
+    const std::size_t headerLen = sizeof(MediaThumbReadyHeader);
+    if (cls.size() + path.size() > kMaxWirePayload - headerLen) return false;
+    MediaThumbReadyHeader hdr{};
+    hdr.id = id;
+    hdr.ok = ok ? 1u : 0u;
+    hdr.w = w > 0 ? static_cast<uint32_t>(w) : 0u;
+    hdr.h = h > 0 ? static_cast<uint32_t>(h) : 0u;
+    hdr.clsLen = static_cast<uint32_t>(cls.size());
+    hdr.pathLen = static_cast<uint32_t>(path.size());
+    std::vector<uint8_t> payload(headerLen + cls.size() + path.size());
+    std::memcpy(payload.data(), &hdr, sizeof(hdr));
+    if (!cls.empty())
+        std::memcpy(payload.data() + headerLen, cls.data(), cls.size());
+    if (!path.empty())
+        std::memcpy(payload.data() + headerLen + cls.size(), path.data(),
+                    path.size());
+    return WriteMessage(transport, MsgType::MediaThumbReady, payload);
+}
+
+// 판독기 — 실패 시 출력은 "없음"으로 초기화한다(부분 판독 없음).
+inline bool ReadMediaJson(const Message& msg, uint32_t& id, bool& ok,
+                          std::string& json) {
+    id = 0; ok = false; json.clear();
+    std::size_t headerLen = 0;
+    uint32_t jsonLen = 0;
+    if (msg.type == MsgType::MediaQuery) {
+        if (msg.payload.size() < sizeof(MediaQueryHeader)) return false;
+        MediaQueryHeader h; std::memcpy(&h, msg.payload.data(), sizeof(h));
+        id = h.queryId; jsonLen = h.jsonLen;
+        headerLen = sizeof(h);
+    } else if (msg.type == MsgType::MediaMutate) {
+        if (msg.payload.size() < sizeof(MediaMutateHeader)) return false;
+        MediaMutateHeader h; std::memcpy(&h, msg.payload.data(), sizeof(h));
+        id = h.reqId; jsonLen = h.jsonLen;
+        headerLen = sizeof(h);
+    } else if (msg.type == MsgType::MediaReply) {
+        if (msg.payload.size() < sizeof(MediaReplyHeader)) return false;
+        MediaReplyHeader h; std::memcpy(&h, msg.payload.data(), sizeof(h));
+        id = h.queryId; ok = (h.ok != 0); jsonLen = h.jsonLen;
+        headerLen = sizeof(h);
+    } else if (msg.type == MsgType::MediaEvent) {
+        if (msg.payload.size() < sizeof(MediaEventHeader)) return false;
+        MediaEventHeader h; std::memcpy(&h, msg.payload.data(), sizeof(h));
+        jsonLen = h.jsonLen;
+        headerLen = sizeof(h);
+    } else if (msg.type == MsgType::MediaThumbWanted) {
+        if (msg.payload.size() < sizeof(MediaThumbWantedHeader)) return false;
+        MediaThumbWantedHeader h; std::memcpy(&h, msg.payload.data(), sizeof(h));
+        jsonLen = h.jsonLen;
+        headerLen = sizeof(h);
+    } else {
+        return false;
+    }
+    if (!media_wire_detail::PayloadShapeOk(msg.payload, headerLen, jsonLen))
+        return false;
+    json.assign(reinterpret_cast<const char*>(msg.payload.data()) + headerLen,
+                jsonLen);
+    return true;
+}
+
+// convenience: MediaEventSubscribe.
+inline bool ReadMediaEventSubscribe(const Message& msg, bool& subscribe) {
+    subscribe = false;
+    if (msg.type != MsgType::MediaEventSubscribe ||
+        msg.payload.size() != sizeof(MediaEventSubscribeHeader))
+        return false;
+    MediaEventSubscribeHeader h; std::memcpy(&h, msg.payload.data(), sizeof(h));
+    subscribe = (h.subscribe != 0);
+    return true;
+}
+
+// MediaThumbReady 판독.
+inline bool ReadMediaThumbReady(const Message& msg, uint64_t& id, bool& ok,
+                                int& w, int& h, std::string& cls,
+                                std::string& path) {
+    id = 0; ok = false; w = 0; h = 0; cls.clear(); path.clear();
+    if (msg.type != MsgType::MediaThumbReady) return false;
+    if (msg.payload.size() < sizeof(MediaThumbReadyHeader)) return false;
+    MediaThumbReadyHeader hh; std::memcpy(&hh, msg.payload.data(), sizeof(hh));
+    const std::size_t headerLen = sizeof(hh);
+    if (msg.payload.size() != headerLen + static_cast<std::size_t>(hh.clsLen) +
+                                   static_cast<std::size_t>(hh.pathLen))
+        return false;
+    id = hh.id;
+    ok = (hh.ok != 0);
+    w = static_cast<int>(hh.w);
+    h = static_cast<int>(hh.h);
+    const char* body =
+        reinterpret_cast<const char*>(msg.payload.data()) + headerLen;
+    cls.assign(body, hh.clsLen);
+    path.assign(body + hh.clsLen, hh.pathLen);
+    return true;
+}
 
 } // namespace ipc
 } // namespace jk

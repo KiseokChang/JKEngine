@@ -37,6 +37,23 @@ struct AgentReply {
     std::string json;
 };
 
+// 미디어 인덱스 (스펙 2026-11-28-media-index-gallery-design §4.4): 서버가
+// 밀어 넣은 MediaReply / MediaThumbReady를 프레임 루프에서 폴링한다.
+// 본문 JSON 계약은 media/JKMediaJson.h.
+struct MediaReplyMsg {
+    uint32_t queryId = 0;
+    bool ok = false;
+    std::string json;
+};
+struct MediaThumbReadyMsg {
+    uint64_t id = 0;
+    std::string cls;        // "cell" | "view"
+    std::string cachePath;  // 디스크 캐시 PNG 경로(UTF-8)
+    int w = 0;
+    int h = 0;
+    bool ok = false;
+};
+
 // Client-side view of a surface managed by the window server.
 // The surface pixels live in shared memory; this class owns the named-pipe
 // connection used to synchronize creation and commits with the server.
@@ -143,6 +160,18 @@ public:
     bool PollToolCall(AgentToolCallMsg& out);
     bool SendAgentToolResult(uint32_t reqId, bool ok, const std::string& resultJson);
 
+    // 미디어 인덱스 (스펙 §4.4): 쿼리/변경/구독/썸네일 배치를 보내고, 서버
+    // 푸시(MediaReply/MediaEvent/MediaThumbReady)를 폴링한다. json 본문은
+    // media/JKMediaJson.h의 계약을 따른다(MediaThumbWanted는 {ids,class,gen}).
+    bool SendMediaQuery(uint32_t queryId, const std::string& json);
+    bool SendMediaEventSubscribe(bool subscribe);
+    bool SendMediaMutate(uint32_t reqId, const std::string& json);
+    bool SendMediaThumbWanted(const std::string& json);
+    bool PollMediaReply(MediaReplyMsg& out);
+    bool PollMediaThumbReady(MediaThumbReadyMsg& out);
+    // 큐에 쌓인 미디어 이벤트(원문 JSON) 전부를 꺼낸다. 반환 = 개수.
+    size_t DrainMediaEvents(std::vector<std::string>& out);
+
 private:
     void StartReadThread();
     void StopReadThread();
@@ -195,6 +224,14 @@ private:
     // 앱 도구 허브: ReadLoop가 적재, 메인 스레드가 PollToolCall로 소비.
     std::deque<AgentToolCallMsg> pendingToolCalls_;
     std::mutex agentToolMutex_;
+
+    // 미디어 채널: Agent 채널과 같은 큐 + light-event 패턴(bounded).
+    std::deque<MediaReplyMsg> pendingMediaReplies_;
+    std::mutex mediaReplyMutex_;
+    std::deque<std::string> pendingMediaEvents_;
+    std::mutex mediaEventMutex_;
+    std::deque<MediaThumbReadyMsg> pendingMediaThumbs_;
+    std::mutex mediaThumbMutex_;
 
     static std::string ShmNameFromSurfaceId(uint32_t id);
 };
