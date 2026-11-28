@@ -2,6 +2,7 @@
 #include <json/JKJson.h>  // JSON 이스케이프 정본(docs/106 §2-5)
 #include <server/JKServerState.h>
 #include <server/JKAgentPermissions.h>  // docs/108 3단계 — 도구·게이트 표
+#include <server/JKMediaService.h>  // Task 7 — 미디어 인덱스 배선(쿼리/변경/썸네일)
 #include <jkhooks_android.h>  // JNI 훅 단일 ABI(docs/106 §4)
 
 namespace state = jk::server::state;  // [P1 — docs/108 1단계] 네임스페이스 알리아스
@@ -644,6 +645,11 @@ bool JKWindowServer::StartAcceptor(const std::string& pipeName) {
     }
     pipeName_ = pipeName;
     InitAudio();
+    // 미디어 인덱스 (스펙 2026-11-28-media-index-gallery-design §4.4, Task 7):
+    // 소스 발견 + 스냅샷 로드 + 스캔/썸네일 워커 시작. 쿼리는 스캔을 기다리지
+    // 않는다(MediaService 헤더의 복제-교체 계약).
+    if (!media_) media_ = std::make_unique<MediaService>();
+    media_->Start(StateDir());
     running_ = true;
     acceptorThread_ = std::thread([this] { AcceptorLoop(); });
 
@@ -1178,6 +1184,27 @@ void JKWindowServer::Run() {
             }
         }
 
+        // 미디어 썸네일 완료분 송신 (Task 7): 워커가 만든 렌디션을 꺼내
+        // MediaThumbWanted를 보낸 연결에만 MediaThumbReady로 보낸다. 완료가
+        // 있으면 이번 이터레이션을 활동으로 표시해 화면이 갱신되게 한다.
+        if (media_) {
+            std::vector<media::ThumbReady> thumbReady;
+            media_->PollThumbReady(&thumbReady);
+            if (!thumbReady.empty()) {
+                std::lock_guard<std::mutex> lock(clientsMutex_);
+                for (auto& c : clients_) {
+                    if (!c || c->IsDisconnected()) continue;
+                    if (mediaThumbClients_.count(c->Id()) == 0) continue;
+                    for (const media::ThumbReady& r : thumbReady) {
+                        ipc::WriteMediaThumbReady(c->Transport(), r.id, r.ok,
+                                                  r.w, r.h, r.cls,
+                                                  r.cache_path);
+                    }
+                }
+                activity = true;
+            }
+        }
+
         // 활동 게이트: 이번 이터레이션에 SDL 이벤트·클라 메시지·신규 접수가
         // 있었거나 마지막 합성에서 watchdog 5s 가 지났을 때만 합성. 서버 화면의
         // 모든 실변화는 클라 메시지(workTick_)나 SDL 이벤트로 도달한다 — 폴백은
@@ -1243,6 +1270,12 @@ void JKWindowServer::Stop() {
 
     if (acceptorThread_.joinable()) {
         acceptorThread_.join();
+    }
+
+    // 미디어 인덱스 서비스 종료 — 스캔/썸네일 워커 join + 스냅샷 저장.
+    if (media_) {
+        media_->Stop();
+        media_.reset();
     }
 
     if (audioThread_) {
@@ -2969,6 +3002,47 @@ void JKWindowServer::ProcessClientMessage(JKClientConnection& client, const ipc:
             HandleToolRegister(client, json);
     } else if (msg.type == ipc::MsgType::AgentToolResult) {
         HandleToolResult(client, msg);
+    } else if (msg.type == ipc::MsgType::MediaQuery) {
+        // 미디어 인덱스 쿼리 (스펙 2026-11-28-media-index-gallery-design §4.4,
+        // Task 7). HandleQuery는 스캔을 기다리지 않는다 — 이전 스냅샷 기준
+        // 응답 + scanning/진행 카운터. 빈 응답 = 파스 불가 → ok=0.
+        uint32_t queryId = 0;
+        bool ok = false;
+        std::string json;
+        if (ipc::ReadMediaJson(msg, queryId, ok, json)) {
+            std::string reply;
+            if (media_) media_->HandleQuery(json, &reply);
+            ipc::WriteMediaReply(client.Transport(), queryId, !reply.empty(),
+                                 reply);
+        }
+    } else if (msg.type == ipc::MsgType::MediaMutate) {
+        uint32_t reqId = 0;
+        bool ok = false;
+        std::string json;
+        if (ipc::ReadMediaJson(msg, reqId, ok, json)) {
+            std::string reply;
+            if (media_) media_->HandleMutate(json, &reply);
+            ipc::WriteMediaReply(client.Transport(), reqId, !reply.empty(),
+                                 reply);
+        }
+    } else if (msg.type == ipc::MsgType::MediaEventSubscribe) {
+        bool subscribe = false;
+        if (ipc::ReadMediaEventSubscribe(msg, subscribe)) {
+            if (subscribe)
+                mediaEventSubscribers_.insert(client.Id());
+            else
+                mediaEventSubscribers_.erase(client.Id());
+        }
+    } else if (msg.type == ipc::MsgType::MediaThumbWanted) {
+        // 썸네일 배치 — 서버 전체 최신 배치 교체(v1 한 갤러리 가정). 요청한
+        // 연결만 완료분 수신 대상으로 등록한다.
+        uint32_t id = 0;
+        bool ok = false;
+        std::string json;
+        if (ipc::ReadMediaJson(msg, id, ok, json)) {
+            mediaThumbClients_.insert(client.Id());
+            if (media_) media_->HandleThumbWanted(json);
+        }
     }
 }
 
@@ -5838,6 +5912,11 @@ void JKWindowServer::CleanupDisconnectedClients() {
                 if (focusedClientId_ == client->Id()) {
                     focusedClientId_ = 0;
                 }
+                // 미디어 구독/썸네일 요청 집합도 연결 수명에 묶는다 — 죽은
+                // id가 남아도 송신 루프가 clients_를 순회하므로 안전하지만,
+                // 재사용 surface id가 이전 구독을 물려받지 않게 즉시 지운다.
+                mediaEventSubscribers_.erase(client->Id());
+                mediaThumbClients_.erase(client->Id());
                 if (capturedClientId_ == client->Id()) {
                     capturedClientId_ = 0;
                 }

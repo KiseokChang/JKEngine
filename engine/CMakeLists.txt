@@ -369,6 +369,10 @@ add_library(jkserver STATIC
     src/media/JKMediaThumb.cpp
     # [스펙 §4.4] 쿼리/응답 JSON 계약 — 와이어 본문·앱 API 공용
     src/media/JKMediaJson.cpp
+    # [스펙 §4.3/§4.7] 서버 미디어 서비스 — 소스 발견 + 스캔 워커/쿼리/변경/
+    # 썸네일 배선 (Task 7)
+    src/server/JKMediaSources.cpp
+    src/server/JKMediaService.cpp
 )
 target_link_libraries(jkserver PUBLIC jkcore)
 

@@ -64,6 +64,8 @@ extern "C" __declspec(dllimport) int __stdcall closesocket(
 #include <media/JKMediaScanner.h>  // selftest media-4a~4d — 스캐너 열거·제외·깊이·취소(스펙 §4.3)
 #include <media/JKMediaThumb.h>  // selftest media-5a~5f — 썸네일 키·렌디션·방향(스펙 §4.6)
 #include <media/JKMediaJson.h>   // selftest media-6a~6c — 쿼리/응답 JSON 계약(스펙 §4.4)
+#include <server/JKMediaService.h>   // selftest media-7a — 서버 미디어 서비스 쿼리 경로
+#include <server/JKMediaSources.h>   // selftest media-7b — 소스 발견(gallery.dirs + 안정 id)
 
 #include <client/JKActivityGate.h>  // selftest 2i — 클라 활동 게이트 순수 부품(#89 T1)
 #include <client/JKClientSurface.h>
@@ -10737,6 +10739,44 @@ int RunAppSelfTest() {
               "media-6c: ids query bumps default limit");
         check(!MediaQueryFromJson("not json", &idback),
               "media-6c: malformed query rejected");
+    }
+
+    // [스펙 2026-11-28-media-index-gallery-design §4.4/§4.7] 서버 미디어 서비스
+    // (Task 7) — 상태 없는 쿼리 경로 + 소스 발견(gallery.dirs 평면 키, 안정 id).
+    {
+        jk::media::MediaStore st;
+        jk::media::MediaItem it;
+        it.id = st.NextId();
+        it.path = "x.png";
+        it.kind = jk::media::MediaKind::Image;
+        it.captured_at = 5;
+        st.Upsert(it);
+        std::string reply;
+        jk::server::MediaService svc;  // 상태 없는 쿼리 경로만 단정
+        svc.SetStoreForTest(&st);
+        svc.HandleQuery("{\"limit\":10}", &reply);
+        jk::media::MediaQueryResult r;
+        check(jk::media::MediaItemsFromJson(reply, &r) && r.items.size() == 1,
+              "media-7a: service query returns item");
+    }
+    {
+        namespace fs = std::filesystem;
+        const std::string dir = "test_media_sources";
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+        fs::create_directories(dir, ec);
+        std::FILE* f = std::fopen((dir + "/settings.json").c_str(), "wb");
+        std::fputs("{\"gallery.dirs\":[\"X:/pics_a\",\"X:/pics_b\"]}", f);
+        std::fclose(f);
+        auto src = jk::server::BuildMediaSources(dir);
+        int found = 0;
+        for (const auto& s : src)
+            if (s.path == "X:/pics_a" || s.path == "X:/pics_b") ++found;
+        check(found == 2, "media-7b: gallery.dirs become sources");
+        auto src2 = jk::server::BuildMediaSources(dir);
+        check(src.size() == src2.size() && src[0].id == src2[0].id,
+              "media-7b: source ids deterministic");
+        fs::remove_all(dir, ec);
     }
 
     std::printf("AppSelfTest: %d failure(s)\n", failures);

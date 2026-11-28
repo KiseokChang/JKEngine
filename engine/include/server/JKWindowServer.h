@@ -17,6 +17,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -37,6 +38,11 @@ struct LoadedImage;
 
 
 namespace server {
+
+// 서버 미디어 서비스 (스펙 2026-11-28-media-index-gallery-design §4.4, Task 7).
+// 전체 정의는 server/JKMediaService.h — 여기서는 unique_ptr 멤버의 전방선언만
+// (소멸자는 TU 밖 정의라 완전형 불필요).
+class MediaService;
 
 // M2 chat: what the server-side permission gate says about a tool.
 // Ask = park the query until the chat window's inline approval resolves it.
@@ -406,6 +412,17 @@ private:
     std::unique_ptr<JKMessageBus> messageBus_;
     std::unique_ptr<JKAudioThread> audioThread_;
     std::unique_ptr<JKCompositor> compositor_;
+    // 미디어 인덱스 서비스 (스펙 2026-11-28-media-index-gallery-design §4.4,
+    // Task 7) — StartAcceptor에서 Start(StateDir()), Stop에서 Stop. 쿼리/
+    // 변경/썸네일 요청은 ProcessClientMessage, 썸네일 완료 송신은 Run 루프.
+    std::unique_ptr<MediaService> media_;
+
+    // 미디어 구독/썸네일 요청 연결 (clientsMutex_ 보유 경로 전용):
+    //  - mediaEventSubscribers_ = MediaEventSubscribe를 true로 보낸 연결 id.
+    //  - mediaThumbClients_     = MediaThumbWanted를 보낸 연결 id — 완료
+    //    썸네일은 이 연결들에만 송신한다(다른 앱에 무관 트래픽 금지).
+    std::set<uint32_t> mediaEventSubscribers_;
+    std::set<uint32_t> mediaThumbClients_;
 
     std::string pipeName_;
     std::atomic<bool> running_{false};
