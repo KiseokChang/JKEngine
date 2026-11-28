@@ -736,9 +736,10 @@ Step 2 명령. Expected: 빌드 실패/FAIL.
   `SendMediaEventSubscribe`, 프레임 루프에서 `PollMediaReply`/`DrainMediaEvents`/
   `PollMediaThumbReady`. 매 프레임 보이는 셀 id 집합을 **id 오름차순 고정 순서**로
   `SendMediaThumbWanted` 한 번 보낸다(순서가 흔들리면 Task 5의 배치 교체가 라이벌크).
-- 폴더 추가/제거: settings.json `gallery.dirs`를 갱신한 뒤 `MediaMutate{op:"reload_sources"}`를 보내
-  서버가 `BuildMediaSources`를 다시 실행하고 재스캔하게 한다. [새로고침]은 `op:"rescan"`.
-  (Task 7 v1은 소스를 Start에서만 읽으므로 이 op가 없으면 앱에서 폴더를 추가해도 재시작 전까지 반영되지 않는다.)
+- 폴더 추가/제거: 앱은 settings.json을 직접 고치지 않는다(설계 §4.3/§5.3).
+  `MediaMutate{op:"add_source"|"remove_source", path}`를 보내면 **서버가** `gallery.dirs`를
+  원자적으로 갱신하고 `BuildMediaSources`를 다시 실행한 뒤 재스캔한다. [새로고침]은 `op:"rescan"`.
+  (Task 7 v1은 소스를 Start에서만 읽으므로 이 op가 없으면 재시작 전까지 반영되지 않는다.)
 - 스캔 중 표시: `scanning`이면 "스캔 중 n"(total_hint=0인 v1 한계) — m을 가장하지 않는다.
 - 메타 크기 720×560.
 - UI: **스펙 §13 디자인 계약을 그대로 따른다** — 창 720×560, 상단 칩(32 높이·히트 44),
