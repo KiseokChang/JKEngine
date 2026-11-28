@@ -45,6 +45,7 @@
   - `enum class MediaKind : uint8_t { Image=0, Video=1, Audio=2 };`
   - `enum class CapturedSrc : uint8_t { Exif=0, Container=1, Birth=2, Mtime=3 };`
   - `struct MediaItem { uint64_t id; MediaKind kind; std::string path; uint32_t source_id; uint64_t size; int64_t mtime; int64_t captured_at; CapturedSrc captured_src; int32_t width, height, duration_ms; uint8_t orientation; bool is_trashed; int64_t trashed_at, expires_at; bool is_pending; std::string poster_key; };`
+  - `struct MediaSource { uint32_t id; std::string path; bool user; bool enabled; enum class Status : uint8_t { Ok, Scanning, PermissionDenied, Offline, Degraded, Error } status; std::string last_error; uint32_t item_count; uint64_t generation; int64_t last_scan; };`
   - `bool ClassifyMediaPath(const std::string& path, MediaKind* kind, bool* decodable);`
   - `bool IsIgnoredDirName(const std::string& name);`
   - `bool IsIgnoredPath(const std::string& normalizedPath);`
@@ -127,8 +128,8 @@ git commit -m "feat(media): media model + classification/ignore/captured-at rule
 **Interfaces:**
 - Consumes: `jk::media::MediaItem` (Task 1).
 - Produces:
-  - `struct MediaQuery { std::vector<MediaKind> kinds; std::vector<uint32_t> source_ids; std::vector<uint64_t> ids; bool include_trashed=false; bool resync=false; enum class Sort { CapturedDesc, CapturedAsc, NameAsc } sort=Sort::CapturedDesc; uint64_t cursor=0; uint32_t limit=200; };`
-  - `struct MediaQueryResult { std::vector<MediaItem> items; uint64_t next_cursor=0; uint32_t total_estimate=0; uint64_t generation=0; bool scanning=false; uint32_t scanned=0, total_hint=0; };`
+  - `struct MediaQuery { std::vector<MediaKind> kinds; std::vector<uint32_t> source_ids; std::vector<uint64_t> ids; bool include_trashed=false; bool resync=false; bool include_sources=false; enum class Sort { CapturedDesc, CapturedAsc, NameAsc } sort=Sort::CapturedDesc; uint64_t cursor=0; uint32_t limit=200; };`
+  - `struct MediaQueryResult { std::vector<MediaItem> items; uint64_t next_cursor=0; uint32_t total_estimate=0; uint64_t generation=0; bool scanning=false; uint32_t scanned=0, total_hint=0; std::vector<MediaSource> sources; };`
   - `struct MediaDiff { uint64_t generation=0; std::vector<uint64_t> added, updated, removed; };`
   - `class MediaStore { public: MediaItem* Upsert(MediaItem item); const MediaItem* Get(uint64_t id) const; size_t Size() const; bool SetTrashed(uint64_t id, bool trashed, int64_t now); bool Remove(uint64_t id); MediaQueryResult Query(const MediaQuery& q) const; MediaDiff Since(uint64_t generation) const; uint64_t generation() const; void BumpGeneration(); void SetItemId(MediaItem* item, uint64_t id); uint64_t NextId(); };`
 
@@ -375,9 +376,9 @@ git commit -m "feat(media): exif/mp4 capture-time parsers"
     for (auto& it : r.items) { sawPng |= it.path.find("a.png") != std::string::npos;
                                sawMp4 |= it.path.find("b.mp4") != std::string::npos; }
     check(sawPng && sawMp4, "media-4b: nested media found");
-    check(!MediaScanner::ScanRoot(root.string(), 1, 0, st, &stats, nullptr, &err) ||
-              st.Size() == 2,
-          "media-4c: depth 0 does not recurse");
+    MediaStore st0;
+    MediaScanner::ScanRoot(root.string(), 1, 0, st0, &stats, nullptr, &err);
+    check(st0.Size() == 1, "media-4c: depth 0 indexes root files only");
     int calls = 0;
     MediaScanner::ScanRoot(root.string(), 1, 16, st, &stats, [&calls] { return ++calls > 0; }, &err);
     check(calls > 0, "media-4d: cancel callback consulted");
@@ -429,6 +430,10 @@ git commit -m "feat(media): scanner with ignore rules, depth, identity and cance
   - `ThumbFit FitView(int srcW, int srcH, int capLong = 2560);`
   - `std::string ThumbPath(const std::string& stateDir, uint64_t id, const char* cls, uint64_t stamp);`
   - `uint64_t MediaStamp(uint64_t size, int64_t mtime);`
+  - `struct ThumbRequest { uint64_t id; std::string path; uint64_t stamp; std::string cls; int w, h; };`
+  - `struct ThumbReady { uint64_t id; std::string cls; std::string cache_path; int w, h; bool ok; };`
+  - `class ThumbService { public: void Start(const std::string& stateDir, int workers = 1); void Stop(); void SetWanted(const std::vector<ThumbRequest>&); void PollReady(std::vector<ThumbReady>*); };`
+    (`SetWanted` = 최신 배치로 대체. 이전 배치 잔여는 폐기.)
 
 - [ ] **Step 1: 실패하는 셀프테스트를 추가한다**
 
@@ -455,6 +460,10 @@ Step 2 명령. Expected: FAIL/빌드 실패.
 - `FitCell`/`FitView`: 비율 유지, `FitView`는 긴 변만 상한, 업스케일 없음, 정수 내림.
 - `ThumbPath`: `stateDir + "/media/thumbs/" + id + "_" + cls + "_" + stamp + ".png"`.
 - `MediaStamp`: FNV-1a(size, mtime) — 기존 `ThumbKey` 선례.
+- `ThumbService`: 워커 스레드가 `SetWanted` 최신 배치를 소비. 배치에 없는 진행 요청은 버린다.
+  캐시 파일이 있으면 재생성 생략. 없으면 `LoadImageFile(path)` → orientation 적용 →
+  `FitCell`/`FitView` 축소 → `jk::SaveImageFile(cachePath)` → `ThumbReady`.
+  디코드 실패 = `ok=false`(1회 재시도 금지 — 서비스 수준에서 금지, 앱은 기본 타일).
 
 - [ ] **Step 4: 통과를 확인한다**
 
@@ -488,9 +497,11 @@ git commit -m "feat(media): thumbnail keys, cell/view fit and stamp"
   - `bool MediaQueryFromJson(const std::string&, MediaQuery*);`
   - `std::string MediaItemsToJson(const MediaQueryResult&);`
   - `bool MediaItemsFromJson(const std::string&, MediaQueryResult*);`
-  - `MsgType::MediaQuery=26`(C→S), `MediaReply=27`(S→C), `MediaEventSubscribe=28`(C→S), `MediaEvent=29`(S→C), `MediaMutate=30`(C→S).
-  - `JKClientSurface::SendMediaQuery(uint32_t queryId, const std::string& json)`, `SendMediaEventSubscribe(bool)`, `SendMediaMutate(uint32_t reqId, const std::string& json)`, `PollMediaReply(MediaReplyMsg&)`, `DrainMediaEvents(std::vector<std::string>&)`.
-  - `JKEventType::MediaReply`.
+  - `MsgType::MediaQuery=26`(C→S), `MediaReply=27`(S→C), `MediaEventSubscribe=28`(C→S), `MediaEvent=29`(S→C), `MediaMutate=30`(C→S), `MediaThumbWanted=31`(C→S), `MediaThumbReady=32`(S→C).
+  - `struct MediaReplyMsg { uint32_t queryId; bool ok; std::string json; };`
+  - `struct MediaThumbReadyMsg { uint64_t id; std::string cls; std::string cachePath; int w, h; bool ok; };`
+  - `JKClientSurface::SendMediaQuery(uint32_t queryId, const std::string& json)`, `SendMediaEventSubscribe(bool)`, `SendMediaMutate(uint32_t reqId, const std::string& json)`, `SendMediaThumbWanted(const std::string& json)`, `PollMediaReply(MediaReplyMsg&)`, `PollMediaThumbReady(MediaThumbReadyMsg&)`, `DrainMediaEvents(std::vector<std::string>&)`.
+  - `JKEventType::MediaReply`, `JKEventType::MediaThumbReady`.
 
 - [ ] **Step 1: 실패하는 셀프테스트를 추가한다**
 
@@ -520,12 +531,14 @@ Step 2 명령. Expected: 빌드 실패/FAIL.
 
 - [ ] **Step 3: 구현한다**
 
-- JSON은 `JKJson` 4계약(이스케이프) 사용. 필드명은 스펙 그대로(`kinds`, `source_ids`, `ids`, `include_trashed`, `resync`, `sort`, `cursor`, `limit`).
+- JSON은 `JKJson` 4계약(이스케이프) 사용. 필드명은 스펙 그대로(`kinds`, `source_ids`, `ids`, `include_trashed`, `resync`, `include_sources`, `sort`, `cursor`, `limit`). 응답에는 요청 시 `sources` 배열을 포함.
 - 와이어 페이로드: `MediaQueryHeader { uint32_t queryId; uint32_t jsonLen; }` + 본문.
   `MediaReplyHeader { uint32_t queryId; uint32_t ok; uint32_t jsonLen; }` + 본문.
   `MediaEventSubscribeHeader { uint32_t subscribe; }`.
   `MediaEvent { uint32_t jsonLen; }` + 본문.
   `MediaMutateHeader { uint32_t reqId; uint32_t jsonLen; }` + 본문.
+  `MediaThumbWantedHeader { uint32_t jsonLen; }` + 본문(ids/class/gen).
+  `MediaThumbReadyHeader { uint64_t id; uint32_t ok; uint32_t w, h; uint32_t clsLen; uint32_t pathLen; }` + cls + path.
 - `JKClientSurface` read loop: `MediaReply` → `JKEventType::MediaReply` 큐, `MediaEvent` → 문자열 큐(AgentEvent 선례).
 - 서버 수신 분기는 Task 7에서 연결(이 태스크는 프로토콜/클라 표면까지).
 
@@ -554,7 +567,7 @@ git commit -m "feat(media): query/items JSON + wire messages + client surface AP
 **Interfaces:**
 - Consumes: `MediaStore`, `MediaScanner`, `JKMediaSnapshot`, `JKClientSurface` 와이어 타입 (Task 2-6).
 - Produces:
-  - `class MediaService { public: void Start(const std::string& stateDir); void Stop(); void HandleQuery(const std::string& json, std::string* reply); void HandleMutate(const std::string& json, std::string* reply); bool NotifyWritten(const std::string& path); void SetStoreForTest(MediaStore* store); };`
+  - `class MediaService { public: void Start(const std::string& stateDir); void Stop(); void HandleQuery(const std::string& json, std::string* reply); void HandleMutate(const std::string& json, std::string* reply); void HandleThumbWanted(const std::string& json); void PollThumbReady(std::vector<ThumbReady>* out); bool NotifyWritten(const std::string& path); void SetStoreForTest(MediaStore* store); };`
   - `JKWindowServer::media_` 멤버(`std::unique_ptr<MediaService>`).
 
 - [ ] **Step 1: 실패하는 셀프테스트를 추가한다**
@@ -589,6 +602,8 @@ Step 2 명령. Expected: 빌드 실패/FAIL.
   - `MediaQuery` → `media_->HandleQuery` → `MediaReply` 송신.
   - `MediaMutate` → `HandleMutate` → `MediaReply`(op 결과).
   - `MediaEventSubscribe` → 서브스크라이버 집합 등록(연결 id).
+  - `MediaThumbWanted` → `media_->HandleThumbWanted(json)` (최신 배치 교체).
+  - 서버 프레임/주기마다 `media_->PollThumbReady(&v)` → 각 항목을 `MediaThumbReady`로 송신.
 - 서버 종료/시작은 `jkdesktop`/`jkwinserver` 양쪽에서 동작해야 한다.
 
 - [ ] **Step 4: 통과를 확인한다**
@@ -649,7 +664,11 @@ Step 2 명령. Expected: 빌드 실패/FAIL.
 - [ ] **Step 3: 구현한다**
 
 - `BuildTimeline`: `captured_at`을 로컬 날짜로 내림해 그룹, 최신 날짜 먼저.
-- `ClientGalleryApp`: 기존 `ResolveDirs/AddGalleryDir/RefreshFiles/FillThumbSlot/ThumbSlot/LRU` 삭제. 연결 직후 `SendMediaQuery` + `SendMediaEventSubscribe`, 프레임 루프에서 `PollMediaReply`/`DrainMediaEvents`.
+- `ClientGalleryApp`: 기존 `ResolveDirs/AddGalleryDir/RefreshFiles/FillThumbSlot/ThumbSlot/LRU` 삭제.
+  `Surface()`(JKClientApplication 공개 접근자)로 연결 직후 `SendMediaQuery` +
+  `SendMediaEventSubscribe`, 프레임 루프에서 `PollMediaReply`/`DrainMediaEvents`/
+  `PollMediaThumbReady`. 매 프레임 보이는 셀 id 집합을 `SendMediaThumbWanted`로 한 번 보낸다
+  (개별 요청 금지).
 - UI: **스펙 §13 디자인 계약을 그대로 따른다** — 창 720×560, 상단 칩(32 높이·히트 44),
   셀 120×90 + 18px 라벨, 날짜 헤더 20sp, 영상 배지, 빈 상태 4종, 전체 보기 레이아웃,
   테마 토큰만 사용(리터럴 색 금지), 모션은 배너 페이드만.
