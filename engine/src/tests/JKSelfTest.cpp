@@ -59,6 +59,7 @@ extern "C" __declspec(dllimport) int __stdcall closesocket(
 #include <fs/JKFs.h>
 #include <media/JKMediaModel.h>  // selftest media-1a~1e — 미디어 모델 순수 규칙(스펙 2026-11-28-media-index-gallery-design §4.3)
 #include <media/JKMediaStore.h>  // selftest media-2a~2e — 인메모리 저장소·쿼리·세대/diff
+#include <media/JKMediaSnapshot.h>  // selftest media-3a~3c — 스냅샷 영속성·손상/스키마 복구
 
 #include <client/JKActivityGate.h>  // selftest 2i — 클라 활동 게이트 순수 부품(#89 T1)
 #include <client/JKClientSurface.h>
@@ -10339,6 +10340,36 @@ int RunAppSelfTest() {
         MediaQueryResult ri = byId.Query(qi);
         check(ri.items.size() == 1 && ri.items[0].id == v.id,
               "media-2h: ids query ignores kinds/sort");
+    }
+
+    // [스펙 2026-11-28-media-index-gallery-design §4.5] 스냅샷 영속성 —
+    // 원자적 저장(.tmp+rename), UTF-8 경로 왕복, 손상(파스 실패)/미지 스키마
+    // 거부(corrupt/schema). 64비트 항목 값은 JSON 문자열로 기록한다
+    // (AgentJson에 배열 int64 접근자가 없음 — 계획 정정).
+    {
+        using namespace jk::media;
+        const std::string p = "test_media_snapshot.json";
+        std::remove(p.c_str());
+        MediaSnapshot s; s.generation = 5; s.next_id = 9;
+        MediaItem it; it.id = 3; it.path = "사진 1.png"; it.kind = MediaKind::Image;
+        it.captured_at = 123; it.size = 7;
+        s.items.push_back(it);
+        std::string err;
+        check(SaveMediaSnapshot(s, p, &err), "media-3a: snapshot save");
+        MediaSnapshot out;
+        check(LoadMediaSnapshot(p, &out, &err) && out.generation == 5 &&
+                  out.items.size() == 1 && out.items[0].path == "사진 1.png" &&
+                  out.next_id == 9,
+              "media-3a: snapshot roundtrip (UTF-8 path)");
+        { std::FILE* f = std::fopen(p.c_str(), "wb"); std::fputs("{broken", f); std::fclose(f); }
+        check(!LoadMediaSnapshot(p, &out, &err) && err == "corrupt",
+              "media-3b: corrupt snapshot rejected");
+        std::FILE* f2 = std::fopen(p.c_str(), "wb");
+        std::fputs("{\"schema\":99,\"epoch\":0,\"generation\":0,\"items\":[],\"next_id\":1}", f2);
+        std::fclose(f2);
+        check(!LoadMediaSnapshot(p, &out, &err) && err == "schema",
+              "media-3c: unknown schema rejected");
+        std::remove(p.c_str());
     }
 
     std::printf("AppSelfTest: %d failure(s)\n", failures);
