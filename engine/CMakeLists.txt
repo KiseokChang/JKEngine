@@ -357,6 +357,8 @@ add_library(jkserver STATIC
     src/server/JKCompositor.cpp
     src/server/JKCompositorOutput.cpp
     src/server/JKFrameDirty.cpp
+    # [스펙 2026-11-28-media-index-gallery-design §4.4] 미디어 인덱스 저장소
+    src/media/JKMediaStore.cpp
 )
 target_link_libraries(jkserver PUBLIC jkcore)
 

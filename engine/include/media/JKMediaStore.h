@@ -1,0 +1,118 @@
+#ifndef JKMEDIASTORE_H
+#define JKMEDIASTORE_H
+
+// jk::media::MediaStore — 서버 측 인메모리 미디어 인덱스 (스펙
+// 2026-11-28-media-index-gallery-design §4.4). 단일 작성자(single-writer):
+// 스캐너/핸들러가 한 스레드에서 호출하고 락을 두지 않는다. 저장소는 항목·
+// 소스 상태를 단독 소유하며, 정렬/필터/페이지는 여기 안에서 수행한다(앱은
+// 보이는 구간만 요청).
+//
+// 세대(generation) 규칙: BumpGeneration()이 스캔 패스 경계다. 그 사이의
+// 추가/갱신/삭제 id를 누적했다가 BumpGeneration에서 last_diff_ 스냅샷으로
+// 옮기고 세대를 1 올린다. Since(gen)은 v1 단순형 — gen >= 현재 세대면 빈
+// diff, 그보다 과거면 마지막 스냅샷을 돌려준다(여러 세대를 거슬러 올라가는
+// 이력 추적은 하지 않는다; 클라이언트는 resync로 복구한다).
+//
+// 포인터 수명: Upsert가 돌려주는 MediaItem* / Get의 포인터는 다음 변경
+// (Upsert/Remove) 전까지만 유효하다 — 내부 vector 재할당·swap-remove 때문.
+
+#include <cstddef>
+#include <cstdint>
+#include <unordered_map>
+#include <vector>
+
+#include <media/JKMediaModel.h>
+
+namespace jk::media {
+
+// §4.4 Query 계약. kinds/source_ids/ids가 빈 배열이면 "전체"(필터 없음).
+struct MediaQuery {
+    std::vector<MediaKind> kinds;
+    std::vector<std::uint32_t> source_ids;
+    std::vector<std::uint64_t> ids;
+    bool include_trashed = false;
+    bool resync = false;      // v1: 전체 스냅샷 요청 표식(서버 쿼리는 무상태)
+    bool include_sources = false;
+    enum class Sort { CapturedDesc, CapturedAsc, NameAsc };
+    Sort sort = Sort::CapturedDesc;
+    std::uint64_t cursor = 0;  // offset(0부터)
+    std::uint32_t limit = 200; // 0 = 무제한(v1 확장; 기본 200)
+};
+
+struct MediaQueryResult {
+    std::vector<MediaItem> items;
+    std::uint64_t next_cursor = 0;  // 0 = 마지막 페이지
+    std::uint32_t total_estimate = 0;  // 필터 후 전체 수(페이지 무관)
+    std::uint64_t generation = 0;
+    bool scanning = false;
+    std::uint32_t scanned = 0;
+    std::uint32_t total_hint = 0;
+    std::vector<MediaSource> sources;  // include_sources일 때만 채운다
+};
+
+// 세대 간 증분. removed에 있는 id는 더 이상 Get되지 않는다.
+struct MediaDiff {
+    std::uint64_t generation = 0;
+    std::vector<std::uint64_t> added;
+    std::vector<std::uint64_t> updated;
+    std::vector<std::uint64_t> removed;
+};
+
+class MediaStore {
+public:
+    // id==0이면 NextId()를 배정한다. 기존 id면 교체(updated), 새 id면
+    // 추가(added). next_id_는 어떤 경우에도 id+1 이상을 유지한다.
+    MediaItem* Upsert(MediaItem item);
+    const MediaItem* Get(std::uint64_t id) const;
+    std::size_t Size() const;  // 휴지통 포함 저장 항목 수
+
+    // 휴지통 표시. trashed=true면 trashed_at=now, expires_at=TrashExpiresAt(now).
+    // 해제하면 두 시각을 0으로 되돌린다. 없는 id면 false.
+    bool SetTrashed(std::uint64_t id, bool trashed, std::int64_t now);
+
+    // 제거(휴지통 비우기/소스 소실). swap-remove 후 인덱스를 보정한다.
+    bool Remove(std::uint64_t id);
+
+    // 정렬: captured_desc(동률 id asc) / captured_asc(동률 id asc) /
+    // name_asc(path, 동률 id asc). cursor는 필터·정렬 후 offset.
+    MediaQueryResult Query(const MediaQuery& q) const;
+
+    // 요청 세대 이후의 변경 스냅샷(위 세대 규칙 참조).
+    MediaDiff Since(std::uint64_t generation) const;
+
+    std::uint64_t generation() const;
+    void BumpGeneration();
+
+    // 항목 id 지정. item이 저장소 내부 항목이면 인덱스 키도 함께 옮긴다.
+    void SetItemId(MediaItem* item, std::uint64_t id);
+    std::uint64_t NextId();  // 1부터 단조 증가
+
+    // §4.4 Sources() — 소스(루트) 상태의 단일 소유자. 브리프 필수 목록 밖의
+    // 최소 등록 경로지만, QueryResult::sources/include_sources가 의미를
+    // 가지려면 필요하다(스캐너가 스캔 시작/종료 시 갱신).
+    void SetSources(std::vector<MediaSource> sources);
+    const std::vector<MediaSource>& Sources() const;
+
+private:
+    void MarkAdded(std::uint64_t id);
+    void MarkUpdated(std::uint64_t id);
+    void MarkRemoved(std::uint64_t id);
+    static bool Contains(const std::vector<std::uint64_t>& v, std::uint64_t id);
+    static void Erase(std::vector<std::uint64_t>& v, std::uint64_t id);
+
+    std::vector<MediaItem> items_;
+    std::unordered_map<std::uint64_t, std::size_t> index_;
+    std::vector<MediaSource> sources_;
+
+    std::uint64_t generation_ = 0;
+    std::uint64_t next_id_ = 1;
+
+    MediaDiff last_diff_;  // 가장 최근 BumpGeneration 시점의 변경 스냅샷
+    std::vector<std::uint64_t> pending_added_;
+    std::vector<std::uint64_t> pending_updated_;
+    std::vector<std::uint64_t> pending_removed_;
+};
+
+}  // namespace jk::media
+
+#endif  // JKMEDIASTORE_H

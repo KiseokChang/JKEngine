@@ -58,6 +58,7 @@ extern "C" __declspec(dllimport) int __stdcall closesocket(
 #include <JKWindow.h>
 #include <fs/JKFs.h>
 #include <media/JKMediaModel.h>  // selftest media-1a~1e — 미디어 모델 순수 규칙(스펙 2026-11-28-media-index-gallery-design §4.3)
+#include <media/JKMediaStore.h>  // selftest media-2a~2e — 인메모리 저장소·쿼리·세대/diff
 
 #include <client/JKActivityGate.h>  // selftest 2i — 클라 활동 게이트 순수 부품(#89 T1)
 #include <client/JKClientSurface.h>
@@ -10255,6 +10256,38 @@ int RunAppSelfTest() {
               "media-1d: class separates keys");
         check(TrashExpiresAt(1000) == 1000 + 30LL * 24 * 3600,
               "media-1e: 30-day trash expiry");
+    }
+
+    // [스펙 2026-11-28-media-index-gallery-design §4.4] 인메모리 저장소 —
+    // 정렬(captured_at desc/asc, 동률 id asc)·페이지 커서·trashed 필터·
+    // 세대 증가와 diff 스냅샷.
+    {
+        using namespace jk::media;
+        MediaStore st;
+        MediaItem a; a.path = "b.png"; a.kind = MediaKind::Image; a.captured_at = 20; a.size = 1;
+        a.id = st.NextId(); st.Upsert(a);
+        MediaItem b = a; b.path = "a.png"; b.captured_at = 10; b.id = st.NextId(); st.Upsert(b);
+        MediaQuery q;
+        MediaQueryResult r = st.Query(q);
+        check(r.items.size() == 2 && r.items[0].path == "b.png" &&
+                  r.items[1].path == "a.png",
+              "media-2a: captured desc, id tie");
+        q.limit = 1;
+        r = st.Query(q);
+        check(r.items.size() == 1 && r.next_cursor != 0, "media-2b: page limit + cursor");
+        q = MediaQuery{}; q.ids = { b.id };
+        r = st.Query(q);
+        check(r.items.size() == 1 && r.items[0].id == b.id, "media-2c: id query");
+        q = MediaQuery{}; q.include_trashed = false;
+        st.SetTrashed(b.id, true, 1000);
+        check(st.Query(q).items.size() == 1, "media-2d: trashed hidden by default");
+        q.include_trashed = true;
+        check(st.Query(q).items.size() == 2, "media-2d: trashed shown when asked");
+        const uint64_t g0 = st.generation();
+        st.BumpGeneration();
+        MediaDiff d = st.Since(g0);
+        check(d.generation == st.generation() && d.removed.empty(),
+              "media-2e: generation monotonic");
     }
 
     std::printf("AppSelfTest: %d failure(s)\n", failures);

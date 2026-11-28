@@ -1,0 +1,236 @@
+// jk::media::MediaStore 구현 — 스펙 2026-11-28-media-index-gallery-design
+// §4.4. 헤더의 계약 주석이 단일 진실; 여기서는 세대/diff 누적과
+// vector + id→index 맵의 동작만 담는다. 플랫폼 I/O·스레드 없음.
+
+#include <media/JKMediaStore.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <limits>
+#include <utility>
+
+namespace jk::media {
+namespace {
+
+bool IsKindIn(const std::vector<MediaKind>& kinds, MediaKind k) {
+    for (MediaKind v : kinds) {
+        if (v == k) return true;
+    }
+    return false;
+}
+
+bool IsIdIn(const std::vector<std::uint32_t>& ids, std::uint32_t id) {
+    for (std::uint32_t v : ids) {
+        if (v == id) return true;
+    }
+    return false;
+}
+
+bool IsIdIn(const std::vector<std::uint64_t>& ids, std::uint64_t id) {
+    for (std::uint64_t v : ids) {
+        if (v == id) return true;
+    }
+    return false;
+}
+
+// 정렬 규칙(브리프 Step 3): captured_at desc/asc, 동률 id asc, NameAsc는 path.
+bool ItemLess(const MediaItem& a, const MediaItem& b, MediaQuery::Sort sort) {
+    switch (sort) {
+        case MediaQuery::Sort::NameAsc:
+            if (a.path != b.path) return a.path < b.path;
+            return a.id < b.id;
+        case MediaQuery::Sort::CapturedAsc:
+            if (a.captured_at != b.captured_at) return a.captured_at < b.captured_at;
+            return a.id < b.id;
+        case MediaQuery::Sort::CapturedDesc:
+        default:
+            if (a.captured_at != b.captured_at) return a.captured_at > b.captured_at;
+            return a.id < b.id;
+    }
+}
+
+}  // namespace
+
+MediaItem* MediaStore::Upsert(MediaItem item) {
+    if (item.id == 0) item.id = NextId();
+    const std::uint64_t id = item.id;
+    auto found = index_.find(id);
+    if (found != index_.end()) {
+        const std::size_t pos = found->second;
+        items_[pos] = std::move(item);
+        MarkUpdated(id);
+        return &items_[pos];
+    }
+    items_.push_back(std::move(item));
+    index_[id] = items_.size() - 1;
+    if (id >= next_id_) next_id_ = id + 1;
+    MarkAdded(id);
+    return &items_.back();
+}
+
+const MediaItem* MediaStore::Get(std::uint64_t id) const {
+    auto found = index_.find(id);
+    return found == index_.end() ? nullptr : &items_[found->second];
+}
+
+std::size_t MediaStore::Size() const { return items_.size(); }
+
+bool MediaStore::SetTrashed(std::uint64_t id, bool trashed, std::int64_t now) {
+    auto found = index_.find(id);
+    if (found == index_.end()) return false;
+    MediaItem& m = items_[found->second];
+    if (trashed) {
+        m.is_trashed = true;
+        m.trashed_at = now;
+        m.expires_at = TrashExpiresAt(now);
+    } else {
+        m.is_trashed = false;
+        m.trashed_at = 0;
+        m.expires_at = 0;
+    }
+    MarkUpdated(id);
+    return true;
+}
+
+bool MediaStore::Remove(std::uint64_t id) {
+    auto found = index_.find(id);
+    if (found == index_.end()) return false;
+    const std::size_t pos = found->second;
+    const std::size_t last = items_.size() - 1;
+    index_.erase(found);
+    if (pos != last) {
+        items_[pos] = std::move(items_[last]);
+        index_[items_[pos].id] = pos;
+    }
+    items_.pop_back();
+    MarkRemoved(id);
+    return true;
+}
+
+MediaQueryResult MediaStore::Query(const MediaQuery& q) const {
+    MediaQueryResult out;
+    out.generation = generation_;
+
+    std::vector<const MediaItem*> picked;
+    picked.reserve(items_.size());
+    for (const MediaItem& m : items_) {
+        if (!q.include_trashed && m.is_trashed) continue;
+        if (!q.kinds.empty() && !IsKindIn(q.kinds, m.kind)) continue;
+        if (!q.source_ids.empty() && !IsIdIn(q.source_ids, m.source_id)) continue;
+        if (!q.ids.empty() && !IsIdIn(q.ids, m.id)) continue;
+        picked.push_back(&m);
+    }
+
+    const std::uint64_t total = static_cast<std::uint64_t>(picked.size());
+    out.total_estimate =
+        picked.size() > std::numeric_limits<std::uint32_t>::max()
+            ? std::numeric_limits<std::uint32_t>::max()
+            : static_cast<std::uint32_t>(picked.size());
+
+    std::sort(picked.begin(), picked.end(), [&q](const MediaItem* a, const MediaItem* b) {
+        return ItemLess(*a, *b, q.sort);
+    });
+
+    // cursor = 필터·정렬 후 offset. limit=0은 v1 확장으로 "무제한".
+    const std::uint64_t start = std::min(q.cursor, total);
+    std::uint64_t take = 0;
+    if (start < total) {
+        const std::uint64_t avail = total - start;
+        take = (q.limit == 0) ? avail
+                              : std::min<std::uint64_t>(avail, q.limit);
+    }
+    out.items.reserve(static_cast<std::size_t>(take));
+    for (std::uint64_t i = 0; i < take; ++i) {
+        out.items.push_back(*picked[static_cast<std::size_t>(start + i)]);
+    }
+    out.next_cursor = (start + take >= total) ? 0 : start + take;
+
+    if (q.include_sources) out.sources = sources_;
+    return out;
+}
+
+MediaDiff MediaStore::Since(std::uint64_t generation) const {
+    if (generation >= generation_) {
+        MediaDiff up_to_date;
+        up_to_date.generation = generation_;
+        return up_to_date;
+    }
+    MediaDiff diff = last_diff_;
+    diff.generation = generation_;
+    return diff;
+}
+
+std::uint64_t MediaStore::generation() const { return generation_; }
+
+void MediaStore::BumpGeneration() {
+    ++generation_;
+    last_diff_.generation = generation_;
+    last_diff_.added = std::move(pending_added_);
+    last_diff_.updated = std::move(pending_updated_);
+    last_diff_.removed = std::move(pending_removed_);
+    pending_added_.clear();
+    pending_updated_.clear();
+    pending_removed_.clear();
+}
+
+void MediaStore::SetItemId(MediaItem* item, std::uint64_t id) {
+    if (item == nullptr) return;
+    if (!items_.empty()) {
+        // 소속 판정은 정수 주소로 한다 — 서로 무관한 포인터의 관계 비교는
+        // 표준상 정의되지 않으므로(스택 항목이 들어올 수 있다) uintptr_t 사용.
+        const std::uintptr_t raw = reinterpret_cast<std::uintptr_t>(item);
+        const std::uintptr_t begin = reinterpret_cast<std::uintptr_t>(items_.data());
+        const std::uintptr_t end =
+            begin + items_.size() * sizeof(MediaItem);
+        if (raw >= begin && raw < end &&
+            (raw - begin) % sizeof(MediaItem) == 0) {
+            const std::size_t pos = static_cast<std::size_t>((raw - begin) / sizeof(MediaItem));
+            const std::uint64_t old_id = item->id;
+            item->id = id;
+            if (old_id != id) {
+                index_.erase(old_id);
+                index_[id] = pos;
+                if (id >= next_id_) next_id_ = id + 1;
+            }
+            return;
+        }
+    }
+    item->id = id;
+    if (id >= next_id_) next_id_ = id + 1;
+}
+
+std::uint64_t MediaStore::NextId() { return next_id_++; }
+
+void MediaStore::SetSources(std::vector<MediaSource> sources) {
+    sources_ = std::move(sources);
+}
+
+const std::vector<MediaSource>& MediaStore::Sources() const { return sources_; }
+
+void MediaStore::MarkAdded(std::uint64_t id) {
+    // 같은 세대 창에서 remove 후 다시 추가되면 removed 표시를 지운다.
+    Erase(pending_removed_, id);
+    if (!Contains(pending_added_, id)) pending_added_.push_back(id);
+    Erase(pending_updated_, id);  // added가 updated를 이긴다
+}
+
+void MediaStore::MarkUpdated(std::uint64_t id) {
+    if (Contains(pending_added_, id)) return;  // 이 창에서는 여전히 "새 항목"
+    if (!Contains(pending_updated_, id)) pending_updated_.push_back(id);
+}
+
+void MediaStore::MarkRemoved(std::uint64_t id) {
+    Erase(pending_added_, id);
+    Erase(pending_updated_, id);
+    if (!Contains(pending_removed_, id)) pending_removed_.push_back(id);
+}
+
+bool MediaStore::Contains(const std::vector<std::uint64_t>& v, std::uint64_t id) {
+    return std::find(v.begin(), v.end(), id) != v.end();
+}
+
+void MediaStore::Erase(std::vector<std::uint64_t>& v, std::uint64_t id) {
+    v.erase(std::remove(v.begin(), v.end(), id), v.end());
+}
+
+}  // namespace jk::media
