@@ -61,6 +61,7 @@ extern "C" __declspec(dllimport) int __stdcall closesocket(
 #include <media/JKMediaStore.h>  // selftest media-2a~2e — 인메모리 저장소·쿼리·세대/diff
 #include <media/JKMediaSnapshot.h>  // selftest media-3a~3c — 스냅샷 영속성·손상/스키마 복구
 #include <media/JKMediaMeta.h>  // selftest media-4a1~4a3 — EXIF/MP4 촬영시각 파서(스펙 §4.3)
+#include <media/JKMediaScanner.h>  // selftest media-4a~4d — 스캐너 열거·제외·깊이·취소(스펙 §4.3)
 
 #include <client/JKActivityGate.h>  // selftest 2i — 클라 활동 게이트 순수 부품(#89 T1)
 #include <client/JKClientSurface.h>
@@ -10420,6 +10421,41 @@ int RunAppSelfTest() {
         check(ParseMp4CreationTime(mp4, sizeof mp4, &t) && t == 1700000000,
               "media-4a3: mp4 mvhd creation_time");
         check(!ParseMp4CreationTime(bad, sizeof bad, &t), "media-4a3: mp4 garbage rejected");
+    }
+
+    // [스펙 2026-11-28-media-index-gallery-design §4.3] 스캐너 — 재귀 열거,
+    // 무시 디렉터리 스킵, 깊이 상한(0 = 루트 파일만), 취소 콜백. 임시 트리는
+    // 끝에서 지운다(셀프테스트 반복 실행 무부산).
+    {
+        using namespace jk::media;
+        namespace fs = std::filesystem;
+        const fs::path root = "test_media_scan";
+        std::error_code ec;
+        fs::remove_all(root, ec);
+        fs::create_directories(root / "sub" / "node_modules", ec);
+        fs::create_directories(root / "deep", ec);
+        auto touch = [](const fs::path& p) { std::FILE* f = std::fopen(p.string().c_str(), "wb");
+            if (f) { std::fputs("x", f); std::fclose(f); } };
+        touch(root / "a.png");
+        touch(root / "note.txt");
+        touch(root / "sub" / "b.mp4");
+        touch(root / "sub" / "node_modules" / "c.png");
+        MediaStore st; ScanStats stats; std::string err;
+        check(MediaScanner::ScanRoot(root.string(), 1, 16, st, &stats, nullptr, &err),
+              "media-4a: scan returns true");
+        check(st.Size() == 2, "media-4b: only media outside ignore list");
+        MediaQuery q; MediaQueryResult r = st.Query(q);
+        bool sawPng = false, sawMp4 = false;
+        for (auto& it : r.items) { sawPng |= it.path.find("a.png") != std::string::npos;
+                                   sawMp4 |= it.path.find("b.mp4") != std::string::npos; }
+        check(sawPng && sawMp4, "media-4b: nested media found");
+        MediaStore st0;
+        MediaScanner::ScanRoot(root.string(), 1, 0, st0, &stats, nullptr, &err);
+        check(st0.Size() == 1, "media-4c: depth 0 indexes root files only");
+        int calls = 0;
+        MediaScanner::ScanRoot(root.string(), 1, 16, st, &stats, [&calls] { return ++calls > 0; }, &err);
+        check(calls > 0, "media-4d: cancel callback consulted");
+        fs::remove_all(root, ec);
     }
 
     std::printf("AppSelfTest: %d failure(s)\n", failures);

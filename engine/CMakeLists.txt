@@ -363,6 +363,8 @@ add_library(jkserver STATIC
     src/media/JKMediaSnapshot.cpp
     # [스펙 §4.3] 촬영시각 파서 — EXIF DateTimeOriginal / MP4 mvhd (순수)
     src/media/JKMediaMeta.cpp
+    # [스펙 §4.3] 스캐너 — 재귀 열거·제외·깊이·정체성·pending
+    src/media/JKMediaScanner.cpp
 )
 target_link_libraries(jkserver PUBLIC jkcore)
 
