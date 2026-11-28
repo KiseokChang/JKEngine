@@ -2,10 +2,12 @@
 # 2026-11-28-media-index-gallery-v1, task 10). ASCII-only PS5.1, UTF-8 BOM,
 # poll-only (no fixed settle sleeps).
 #
-# What it proves: the gallery is an index viewer, not a folder walker.
+# What it proves: the gallery renders the server media index through its
+# query/thumbnail path (v1 is fed by the index; it does not walk folders).
 #   1. a registered source with 5 known solid-color PNGs (3 different local
-#      days) is listed by the index.
-#   2. agentctl launch_app gallery creates a 720x560 surface (spec section 13.1).
+#      days) is listed by the index (files created through the watcher path).
+#   2. agentctl launch_app gallery creates a 720x560 surface (spec section 13.1),
+#      cross-checked with the freshly spawned client pid or its title.
 #   3. the rendered gallery window contains at least 3 of the 5 probe colors,
 #      i.e. timeline cells + thumbnails actually drew.
 #   4. the colored cells sit on at least 2 date rows (captured_at grouping).
@@ -60,11 +62,33 @@ function Invoke-Agentctl([string]$json) {
     $psi.Arguments = 'agentctl "' + ($json -replace '"', '\"') + '"'
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
     $psi.CreateNoWindow = $true
+    # Engine stdout is UTF-8 (Korean surface titles included). Force UTF-8:
+    # the PS5.1 default OEM decode can eat adjacent JSON bytes.
+    $psi.StandardOutputEncoding = New-Object System.Text.UTF8Encoding($false)
+    $psi.StandardErrorEncoding = New-Object System.Text.UTF8Encoding($false)
     $p = [System.Diagnostics.Process]::Start($psi)
-    $out = $p.StandardOutput.ReadToEnd()
-    $p.WaitForExit(15000) | Out-Null
+    # Async reads + explicit timeout (ReadToEnd can block forever); stderr drained.
+    $outTask = $p.StandardOutput.ReadToEndAsync()
+    $errTask = $p.StandardError.ReadToEndAsync()
+    if (-not $p.WaitForExit(15000)) {
+        try { $p.Kill() } catch {}
+        try { $p.WaitForExit(2000) | Out-Null } catch {}
+        return "<agentctl-timeout>"
+    }
+    $out = $outTask.Result
+    $err = $errTask.Result
+    if ($out -eq $null) { $out = "" }
+    if ($err -ne $null) { [void]$err.Length }  # drained
     return ($out -replace '(?m)^\[theme\][^\r\n]*[\r\n]*', '')
+}
+function Get-JkPids {
+    $out = @()
+    foreach ($p in @(Get-Process jkdesktop -ErrorAction SilentlyContinue)) {
+        try { $out += $p.Id } catch {}
+    }
+    return $out
 }
 
 Add-Type -TypeDefinition @"
@@ -325,8 +349,12 @@ function Analyze-Bitmap($bmp) {
     $bytes = New-Object byte[] ($bd.Stride * $bd.Height)
     [System.Runtime.InteropServices.Marshal]::Copy($bd.Scan0, $bytes, 0, $bytes.Length)
     $bmp.UnlockBits($bd)
-    $fam = @{ red = 0; green = 0; blue = 0; yellow = 0; magenta = 0 }
-    $ysum = @{ red = 0.0; green = 0.0; blue = 0.0; yellow = 0.0; magenta = 0.0 }
+    # Distinctive off-primary colors: the user's state/screenshots are also
+    # colorful (approval test-pattern captures), so pure RGB primaries would
+    # let those tiles satisfy the check. These five ranges do not overlap the
+    # primary/cyan bars.
+    $fam = @{ teal = 0; crimson = 0; violet = 0; ochre = 0; azure = 0 }
+    $ysum = @{ teal = 0.0; crimson = 0.0; violet = 0.0; ochre = 0.0; azure = 0.0 }
     $total = 0
     $nonBlack = 0
     for ($y = 0; $y -lt $bmp.Height; $y += 2) {
@@ -336,15 +364,21 @@ function Analyze-Bitmap($bmp) {
             $b = $bytes[$i]; $g = $bytes[$i + 1]; $r = $bytes[$i + 2]
             $total++
             if (($r + $g + $b) -gt 45) { $nonBlack++ }
-            if ($r -gt 170 -and $g -lt 110 -and $b -lt 110) { $fam.red++; $ysum.red += $y }
-            elseif ($g -gt 140 -and $r -lt 110 -and $b -lt 130) { $fam.green++; $ysum.green += $y }
-            elseif ($b -gt 160 -and $r -lt 110 -and $g -lt 140) { $fam.blue++; $ysum.blue += $y }
-            elseif ($r -gt 160 -and $g -gt 140 -and $b -lt 110) { $fam.yellow++; $ysum.yellow += $y }
-            elseif ($r -gt 150 -and $b -gt 130 -and $g -lt 130) { $fam.magenta++; $ysum.magenta += $y }
+            if ($r -lt 60 -and $g -ge 175 -and $g -le 225 -and $b -ge 125 -and $b -le 175) {
+                $fam.teal++; $ysum.teal += $y
+            } elseif ($r -ge 175 -and $r -le 225 -and $g -lt 50 -and $b -ge 65 -and $b -le 115) {
+                $fam.crimson++; $ysum.crimson += $y
+            } elseif ($r -ge 70 -and $r -le 115 -and $g -lt 50 -and $b -ge 175 -and $b -le 225) {
+                $fam.violet++; $ysum.violet += $y
+            } elseif ($r -ge 175 -and $r -le 225 -and $g -ge 125 -and $g -le 175 -and $b -lt 50) {
+                $fam.ochre++; $ysum.ochre += $y
+            } elseif ($r -lt 50 -and $g -ge 70 -and $g -le 115 -and $b -ge 175 -and $b -le 225) {
+                $fam.azure++; $ysum.azure += $y
+            }
         }
     }
     $cent = @{}
-    foreach ($k in @("red", "green", "blue", "yellow", "magenta")) {
+    foreach ($k in @("teal", "crimson", "violet", "ochre", "azure")) {
         if ($fam[$k] -gt 0) { $cent[$k] = $ysum[$k] / $fam[$k] } else { $cent[$k] = -1 }
     }
     $ratio = 0.0
@@ -369,7 +403,7 @@ function Cleanup {
         try { $script:serverProc.Kill() } catch {}
         try { $script:serverProc.WaitForExit(5000) | Out-Null } catch {}
     }
-    Start-Sleep -Milliseconds 200
+    # WaitForExit above is the restore boundary - no fixed sleep.
     if ($hadSettings) { Copy-Item $settingsBak $settingsPath -Force -ErrorAction SilentlyContinue }
     else { Remove-Item $settingsPath -Force -ErrorAction SilentlyContinue }
     if ($hadSnap) { Copy-Item $snapBak $snapPath -Force -ErrorAction SilentlyContinue }
@@ -427,11 +461,11 @@ try {
     Check "setup-add-source" ($add -ne $null -and $add.ok -ne 0) $addDetail
     $settled = Wait-ScanSettled $srcNorm 20000
     Check "setup-source-settled" $settled "initial full scan + src last_scan (bounded 20s)"
-    New-ColorPng (Join-Path $srcDir "red.png") 220 40 40 0
-    New-ColorPng (Join-Path $srcDir "green.png") 40 180 60 0
-    New-ColorPng (Join-Path $srcDir "blue.png") 40 80 220 1
-    New-ColorPng (Join-Path $srcDir "yellow.png") 220 200 40 1
-    New-ColorPng (Join-Path $srcDir "magenta.png") 200 50 180 2
+    New-ColorPng (Join-Path $srcDir "teal.png") 16 200 150 0
+    New-ColorPng (Join-Path $srcDir "crimson.png") 200 16 90 0
+    New-ColorPng (Join-Path $srcDir "violet.png") 90 16 200 1
+    New-ColorPng (Join-Path $srcDir "ochre.png") 200 150 16 1
+    New-ColorPng (Join-Path $srcDir "azure.png") 16 90 200 2
     $wi = Wait-ItemsUnder $srcNorm 5 15000
     Check "1-index-has-5" $wi.ok ("count=" + $wi.count + " (bounded 15s, watcher path)")
 
@@ -450,22 +484,30 @@ try {
     $dayCount = $days.Count
 
     # --- launch gallery and wait for the 720x560 surface -------------------
+    $launchPidsBefore = Get-JkPids
     Invoke-Agentctl '{"tool":"launch_app","args":{"app":"gallery"}}' | Out-Null
+    $galTitle = [string][char]0xAC24 + [string][char]0xB7EC + [string][char]0xB9AC
     $gx = 0; $gy = 0; $gw = 0; $gh = 0
+    $galleryPid = 0
     $galleryUp = $false
     $swG = [System.Diagnostics.Stopwatch]::StartNew()
     while ($swG.ElapsedMilliseconds -lt 15000) {
         $lw = Invoke-Agentctl '{"tool":"list_windows","args":{}}'
-        # Do NOT ConvertFrom-Json here: the Korean surface title is UTF-8 on
-        # the wire but PS5.1 decodes child stdout as the OEM code page, which
-        # can mangle/consume adjacent bytes. The window geometry fields are
-        # ASCII and stay intact - match them with a regex instead.
+        # stdout is forced to UTF-8 in Invoke-Agentctl, so the Korean title is
+        # intact. Identify the surface by size AND a second key (the freshly
+        # spawned client pid, or the title) - never by size alone.
+        $launchNewPids = @(Get-JkPids | Where-Object {
+            -not ($launchPidsBefore -contains $_) -and $_ -ne $script:serverProc.Id })
         $ms = [regex]::Matches($lw, '"pid":(\d+),"x":(-?\d+),"y":(-?\d+),"w":(\d+),"h":(\d+)')
         foreach ($m in $ms) {
+            $wpid = [int]$m.Groups[1].Value
             $w = [int]$m.Groups[4].Value; $h = [int]$m.Groups[5].Value
-            if ($w -eq 720 -and $h -eq 560) {
+            $titleMatch = ($lw.Contains('"title":"' + $galTitle + '"'))
+            if ($w -eq 720 -and $h -eq 560 -and
+                (($launchNewPids -contains $wpid) -or $titleMatch)) {
                 $gx = [int]$m.Groups[2].Value; $gy = [int]$m.Groups[3].Value
                 $gw = $w; $gh = $h
+                $galleryPid = $wpid
                 $galleryUp = $true
                 break
             }
@@ -473,8 +515,9 @@ try {
         if ($galleryUp) { break }
         Start-Sleep -Milliseconds 200
     }
-    Check "2-gallery-720x560" $galleryUp ("rect=" + $gx + "," + $gy + " " + $gw + "x" + $gh)
-    $nowPids = @(Get-Process jkdesktop -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+    Check "2-gallery-720x560" $galleryUp `
+        ("rect=" + $gx + "," + $gy + " " + $gw + "x" + $gh + " pid=" + $galleryPid + " (pid/title cross-check)")
+    $nowPids = Get-JkPids
     foreach ($id in $nowPids) {
         if (-not ($script:prePids -contains $id) -and $id -ne $script:serverProc.Id) {
             $script:ourExtraPids += $id
@@ -493,7 +536,7 @@ try {
             $analysis = Analyze-Bitmap $bmp
             $bmp.Dispose()
             $hits = 0
-            foreach ($k in @("red", "green", "blue", "yellow", "magenta")) {
+            foreach ($k in @("teal", "crimson", "violet", "ochre", "azure")) {
                 if ($analysis.families[$k] -ge 50) { $hits++ }
             }
             if ($hits -ge 3) { break }
@@ -515,7 +558,7 @@ try {
     if ($analysis -ne $null) {
         $hits = 0
         $summ = @()
-        foreach ($k in @("red", "green", "blue", "yellow", "magenta")) {
+        foreach ($k in @("teal", "crimson", "violet", "ochre", "azure")) {
             $c = $analysis.families[$k]
             if ($c -ge 50) { $hits++ }
             $summ += ($k + "=" + $c)
@@ -525,7 +568,7 @@ try {
         # at least 2 distinct captured days. Single-day data -> SKIP.
         if ($dayCount -ge 2) {
             $minY = 1e9; $maxY = -1e9; $nRows = 0
-            foreach ($k in @("red", "green", "blue", "yellow", "magenta")) {
+            foreach ($k in @("teal", "crimson", "violet", "ochre", "azure")) {
                 if ($analysis.families[$k] -ge 50) {
                     $nRows++
                     $cy = $analysis.centroids[$k]
@@ -553,6 +596,7 @@ try {
     Check "teardown-remove-source" ($rm -ne $null -and $rm.ok -ne 0) $rmDetail
 } catch {
     Write-Host ("FAIL: exception -- " + $_.Exception.Message)
+    Write-Host ("  at " + $_.ScriptStackTrace)
     $script:fail++
 } finally {
     Cleanup

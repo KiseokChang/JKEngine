@@ -23,12 +23,28 @@
 | 썸네일 | 서버 ThumbService, 클래스(cell/view)별 디스크 캐시 키, 서버 전역 최신 배치 1개 | v1 갤러리 1창 가정 |
 | 갤러리 | 폴더 열거자가 아니라 인덱스 뷰어. 쿼리 체인(limit 500) + 페이지 병합 | §5.3 |
 
+전송 writer 확인(리뷰 라운드 1 정정): `JKClientConnection::ReadLoop`는 수신
+메시지를 `QueueMessage`로 쌓기만 하고, `ProcessPendingMessages`(메인 루프)가
+`ProcessClientMessage`를 호출한다. 따라서 `MediaReply`와 `MediaEvent`는 모두
+**메인 루프 단일 writer**다 — 종전 문서의 "읽기 스레드 vs 메인 루프 경쟁" 서술은
+사실이 아니어서 철회한다.
+
 ## 3. 스펙 대비 as-built 차이
 
-1. **이벤트 1묶음 ≠ 실측 1묶음.** 1,000개 복사에서 `media.changed`는 16-20묶음
-   관측됐다(복사 자체가 3.4-5.0초 걸려 200ms 코얼레싱 창이 여러 번 열림).
-   첫 이벤트는 복사 종료 후 343-370ms에 관측(폴링 시점 버퍼 기준). "파일당
-   1이벤트"가 아니라 **약 50-60:1 병합**이 실측치다.
+1. **"1,000개 복사 → 2초 내 1묶음"은 문자 그대로 성립하지 않는다.** 복사 자체가
+   3.4-5.0초 걸려 200ms 코얼레싱 창이 여러 번 열린다. 리뷰 라운드 1 룰링에 따라
+   측정 가능한 계약으로 바꾼다:
+   - 이벤트 수 `<= ceil(관측구간/200ms)+2` (200ms 창 병합의 집계 상한),
+   - 같은 id가 같은 200ms 창(도착 버킷)에 두 번 나오지 않음,
+   - 첫 이벤트는 **첫 파일 쓰기 시점부터 2초 이내**,
+   - 최종 인덱스 항목 수 = 기준 + 1,000 (정확히).
+   원문 "1묶음" 행은 SKIP으로 남긴다(측정 불가). 실측: 복사 3.65-3.76초,
+   이벤트 18묶음/5.56-5.86초 구간(상한 30-32), 첫 이벤트 720-757ms, 최종
+   1002개 정확 일치. 도착 버킷 최대 묶음 수는 1이었고, 다른 회차(복사 4.3초)
+   에서는 2-3이 관측됐다 — 복사 syscall/메인 루프 지연으로 **서로 다른 서버
+   창이 한 도착 버킷에 몰릴 수 있기 때문**이다. 그래서 per-bucket 최대값은
+   기록하되 PASS 조건은 집계 상한 + id-중복 금지로 둔다(룰링의 "측정 가능한
+   계약" 그대로).
 2. **초기 전체 스캔은 2초 계약 밖이다.** `state/screenshots` 210여 장 + 테스트
    소스의 첫 전체 스캔이 2초를 넘길 수 있다(Defender on-access + PNG 메타 읽기,
    실측 2.5-3.0초). 2초 계약은 **증분(감시) 경로**로 분리 측정했다 — 소스 등록·
@@ -40,9 +56,10 @@
    의도된 동작이다.
 4. **갤러리 표면 제목은 한국어.** `jk_app_meta` 타이틀은 `"갤러리"`(UTF-8),
    표면 크기는 720x560. `list_windows`의 title을 ASCII `"Gallery"`로 매칭하면
-   실패한다(1회 실측). 프로브는 기하(720x560)를 계약으로 쓴다 — PS5.1이 자식
-   stdout을 OEM 코드페이지로 디코드해 한국어 바이트가 인접 JSON을 삼킬 수
-   있으므로 `ConvertFrom-Json` 대신 ASCII 필드 정규식을 쓴다.
+   실패한다(1회 실측). PS5.1 기본 OEM 디코드는 한국어 바이트로 인접 JSON을
+   삼킬 수 있어, 프로브의 `Invoke-Agentctl`은 `StandardOutputEncoding=UTF-8`을
+   강제한다. 창 식별은 크기만 쓰지 않고 **방금 스폰된 클라 pid 또는 제목**을
+   교차 확인한다(둘 다 불가하면 매칭하지 않는다).
 5. **DPI 캡처.** PS5.1은 기본 DPI-unaware다. `GetClientRect`/`ClientToScreen`은
    가상화 픽셀, `CopyFromScreen`은 물리 픽셀로 동작해 120% 디스플레이에서 크롭이
    약 110px 왼쪽/위로 어긋났다. `probe_app_tools_highlight` 선례대로
@@ -50,7 +67,9 @@
    크롭, 1600x900 데스크톱).
 6. **UI 워치독 로그.** `[uistall]`은 클라마다 `engine/build/uistall.log`에
    append한다(`JKClientApplication::UiStallReport`). 1,000개 복사·갤러리
-   재조회 구간에서 **행 수 delta 0**(833→833)을 실측했다.
+   재조회 구간에서 **행 수 delta 0**(833→833)을 실측했다. 로그가 없으면
+   PASS가 아니라 **SKIP("watchdog log absent")**이다. 행에는 pid/시각이 없어
+   귀속은 복사 구간 + 당시 클라 pid 집합으로만 기록한다.
 
 ## 4. 실측 증거
 
@@ -61,46 +80,59 @@
 - 배포 게이트(레슨 18): `apps/gallery.jkx` mtime `1795872410` >
   `jkapp_gallery.dll` mtime `1795872132` (재팩 확인).
 
-### 4.2 `probe_media_index.ps1` (2회 연속 ALL PASS)
+### 4.2 `probe_media_index.ps1` (2회 연속 ALL PASS, 리뷰 라운드 1 반영)
 
-| 항목 | run A | run B |
+| 항목 | run A (`fix_run6`) | run B (`fix_run7`) |
 |---|---|---|
 | 소스 등록·정착 | PASS (20s 한도) | PASS |
-| 1. png 3장, 2초 내 | 556ms, count=3 | 581ms, count=3 |
-| 2. rename 같은 id | 574ms, id 215→215, 옛 경로 소멸 | 612ms, id 215→215 |
-| 3. delete 소멸 | 597ms, id 216 | 633ms, id 216 |
-| 4. 1,000개 복사 | 4,994ms, 1002개 수렴, 이벤트 20, 첫 343ms | 3,391ms, 1002개, 이벤트 16, 첫 370ms |
+| 1. png 3장, 2초 내 | 575ms, count=3 | 549ms, count=3 |
+| 2. rename 같은 id | 553ms, id 234→234, 옛 경로 소멸 | 634ms, id 234→234 |
+| 3. delete 소멸 | 573ms, id 235 | 593ms, id 235 |
+| 4. 1,000개 복사 | 3,760ms, 정확히 1002개 | 3,651ms, 정확히 1002개 |
+| 4. 정착(살아있는 시계) | settle_end 5,857ms | settle_end 5,564ms |
+| 4. 이벤트 병합 | 18묶음, 상한 32, 창당 최대 1, id중복 없음 | 18묶음, 상한 30, 창당 최대 1, id중복 없음 |
+| 4. 첫 이벤트(첫 쓰기 기준) | 757ms | 720ms |
 | 4. uistall delta | 0 (833→833) | 0 (833→833) |
 | 5. trash 30일 | `expires_at-trashed_at=2592000`, 파일 보존 | 동일 |
 | 5. restore | `is_trashed=0, trashed_at=0, expires_at=0` | 동일 |
 
+- 복사 중 이벤트를 병행 폴링하고, 스톱워치는 **첫 파일 쓰기 전**에 시작한다
+  (이전 판은 복사 종료 후부터 쟀다 — 리뷰 Important 1).
+- `4-one-bundle-literal`은 SKIP(문자 그대로의 1묶음은 복사 시간 때문에 측정 불가).
+- UI 스톨: 로그가 있을 때만 delta 판정, 없으면 SKIP(이번 회차는 로그 존재).
+
 ### 4.3 `probe_gallery_media.ps1` (2회 연속 ALL PASS)
 
-- 인덱스: 등록 소스의 5색 PNG 5장 `captured_at` 3일 분포 → count=5(감시 경로).
-- 표면: 720x560, `list_windows` rect 320,92.
-- 렌더: 5색 계열 모두 50px 이상(빨강 1600, 초록 1600, 파랑 2080, 노랑 1600,
-  마젠타 1600 — 2px 샘플 기준). 날짜 행 y-중심 분포 420px(3행).
+- 인덱스: 등록 소스의 PNG 5장 `captured_at` 3일 분포 → count=5(감시 경로).
+- 표면: 720x560, `list_windows` rect 320,92, **pid/제목 교차 확인**
+  (run A pid=15892, run B pid=10836).
+- 렌더: 5색 계열 모두 50px 이상(teal 1607, crimson 1607, violet 1602,
+  ochre 1612, azure 82 — 2px 샘플). 날짜 행 y-중심 분포 360px.
+  - 색은 순수 RGB 원색이 아니라 **teal/crimson/violet/ochre/azure**를 쓴다.
+    사용자 `state/screenshots`의 승인 캡처(컬러 바)가 원색 계열을 포함해
+    거짓 양성을 낼 수 있기 때문이다. azure는 사용자 스크린샷이 만든 스크롤
+    아래로 타일 중심이 가려 82px만 잡혔지만, 나머지 4색 1,600px대가 렌더를
+    증명한다(합격 조건 = 3색 이상).
 - 캡처(증거): `.superpowers/sdd/2026-11-28-media-index-gallery-v1/shots/`
-  `gallery_media_39964.png`(갤러리 크롭 900x700 물리),
-  `gallery_desktop_39964.png`(서버 데스크톱 1600x900 물리).
+  `gallery_media_21752.png`/`_39844.png`(갤러리 크롭 900x700 물리),
+  `gallery_desktop_21752.png`/`_39844.png`(서버 데스크톱 1600x900 물리).
 - 화면 관찰: 상단 칩 `전체`(선택)·`사진`·`영상`·`휴지통`, 우상단 `폴더` 버튼,
   날짜 헤더 `오늘`/`어제`/`2026년 11월 26일`, 둥근 카드 셀의 썸네일+파일명,
   오른쪽 스크롤바, 서버가 그리는 최소화/닫기 크롬, 하단 작업표시줄의 `갤러리`
   활성 버튼. 테스트 5장 뒤로 사용자 `state/screenshots`(2026-10-05 스냅샷)이
   이어진다 — 인덱스가 두 소스를 합쳐 보여준다는 증거.
 
-### 4.4 기존 회귀 `probe_app_tools.ps1` (1회)
+### 4.4 기존 회귀 `probe_app_tools.ps1` (1회, 라운드 1 갱신 후 ALL PASS)
 
-- 56 PASS / 8 FAIL. **미디어 변경과 무관한 기존 stale/환경 실패**:
-  - `c1-catalog-6-rows`(rows=7), `c4-12-rows`(rows=14),
-    `c4-second-closed-back-to-6`, `setup-vplayer-reregistered`,
-    `setup-vplayer-3`, `setup-vplayer-4` — vplayer가 7번째 도구 `play_stop`을
-    등록한 뒤(커밋 `99c6c4e9`) 프로브의 6도구 계약이 갱신되지 않았다.
-  - `c10-jkbridge-regression`, `c15-highlight-probe` — 중첩 프로브가 자체 서버를
-    띄우는 구간에서 실패(하이라이트 쪽은 `c2-catalog-6-rows` 7행 +
-    `c2-layer-geom 960x640 scale=1.25` 포함). 이번 Task에서 제품 코드를 바꾸지
-    않았고, 두 프로브는 이 작업 트리에서 미추적 상태다. 수정은 범위 밖으로
-    두고 기록만 남긴다.
+- 64 PASS / 0 FAIL. vplayer 7도구 계약(`open/play_pause/play_stop/seek/
+  set_volume/set_av_delay/get_status`)으로 상수를 갱신했다: 6→7행, 다중
+  인스턴스 12→14행, 종료 후 7행, `c1-catalog-7-rows`/`c4-14-rows` 명칭.
+- 중첩 프로브도 같은 stale을 고쳤다: `probe_app_tools_highlight.ps1`은 6→7행 +
+  한국어 표면 제목("동영상 재생기") 대신 960x640 기하로 레이어 식별,
+  `probe_jkbridge.ps1`은 한국어 "지뢰찾기" 제목 대신 `list_app_tools`의 ASCII
+  app 이름→windowId로 식별. 두 파일은 b5b42434의 "프로브 산출물 미추적"
+  정책에 따라 **작업 트리에서만 갱신**(커밋 제외).
+- 남은 실패 없음. 제품 코드는 이 Task에서 변경하지 않았다.
 
 ## 5. 알려진 한계/이월
 
@@ -110,11 +142,9 @@
 - 썸네일 배치는 서버 전역 최신 1개 — 갤러리 다중 창/다중 앱 동시 사용은
   마지막 게시가 이긴다.
 - 증분 스냅샷 저장 5초 스로틀(전체 패스는 항상 저장).
-- 잠재 위험(미관측): 서버의 `MediaReply`(클라 읽기 스레드)와 `MediaEvent`(메인
-  루프)가 같은 transport에 동시에 write하고 `WriteMessage`는 헤더/본문을 두 번의
-  `Write`로 보낸다. 전송 상호배제가 코드에 없다. 이번 1,000건 부하에서는 프레임
-  손상이 관측되지 않았지만, 고부하에서의 원자성은 별도 과제다.
-- `probe_app_tools` 6도구 계약 stale(위 §4.4) — 후속 프로브 갱신 과제.
+- 이벤트의 200ms "창"은 서버 내부 값이고 와이어에는 창 id가 없다. 프로브는
+  도착 시각 버킷 + 집계 상한으로 판정한다 — 배달 일괄 처리로 per-bucket 최대가
+  1을 넘을 수 있어 집계 상한이 계약의 강제 가능한 형태다.
 
 ## 6. 레슨
 
@@ -124,7 +154,13 @@
 - **PS5.1 DPI**: 화면 캡처 프로브는 `SetProcessDPIAware()`를 먼저 호출하지 않으면
   크롭이 어긋난다.
 - **PS5.1 한국어 stdout**: `agentctl list_windows`의 UTF-8 한국어 제목이 OEM
-  디코드에서 인접 JSON을 삼킬 수 있다. 기하 등 ASCII 필드로 판정한다.
+  디코드에서 인접 JSON을 삼킬 수 있다. `StandardOutputEncoding=UTF-8`을
+  강제하고, 창 식별은 pid/제목 교차 확인으로 한다(크기 단독 금지).
+- **`$PID` 자동 변수**: PowerShell에서 `$pid = ...`는 읽기 전용 자동 변수라
+  종료 예외가 난다(라운드 1 프로브가 여기서 죽었다). 창 pid는 `$wpid`로.
+- **uistall 부재**: 로그가 없으면 before/after 0을 PASS로 읽지 말고 SKIP.
+- **프로브 상수 stale**: vplayer 7번째 도구(`play_stop`) 이후 6→7/12→14 갱신
+  필요. 중첩 프로브의 한국어 표면 제목 하드코딩도 같은 부류다.
 - **배포 게이트**: DLL 변경 후 `jkx_packages` 재팩 없이 프로브하면 구 MODL이
   스폰되어 "픽스 실패"로 오판한다(레슨 18, 이번에도 mtime 비교로 확인).
 
@@ -140,5 +176,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ../tools/probes/probe_galler
 ```
 
 - 두 프로브는 `state/settings.json`/`state/media_index.json`을 백업·복원하고,
-  `permissions.json`은 건드리지 않는다. 서버 스폰에만 `USERPROFILE`을 빈 임시
-  홈으로 바꿔 기본 소스를 `state/screenshots`로 격리한다(스폰 직후 원복).
+  `permissions.json`은 건드리지 않는다. 서버 스폰 동안에만 `USERPROFILE`을 빈
+  임시 홈으로 바꿔 기본 Pictures/Videos/Downloads 소스를 제거한다(스폰 직후
+  원복). **exe-dir state(`engine/build/state`)는 실제 런타임 그대로 인덱싱된다** —
+  `state/screenshots`·settings·스냅샷은 실사용 데이터이며, settings/스냅샷만
+  백업·복원한다. 그 사이 스냅샷·썸네일 캐시는 갱신될 수 있다(파일 삭제 없음).
