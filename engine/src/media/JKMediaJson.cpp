@@ -295,7 +295,7 @@ std::string MediaQueryToJson(const MediaQuery& q) {
     out += ",\"sort\":";
     out += jk::json::Quote(SortName(q.sort));
     out += ",\"cursor\":";
-    out += std::to_string(q.cursor);
+    out += jk::json::Quote(std::to_string(q.cursor));  // 64비트 = 문자열
     out += ",\"limit\":";
     out += std::to_string(q.limit);
     out += '}';
@@ -369,11 +369,11 @@ std::string MediaItemsToJson(const MediaQueryResult& r) {
         AppendItem(out, r.items[i]);
     }
     out += "],\"next_cursor\":";
-    out += std::to_string(r.next_cursor);
+    out += jk::json::Quote(std::to_string(r.next_cursor));  // 64비트 = 문자열
     out += ",\"total_estimate\":";
     out += std::to_string(r.total_estimate);
     out += ",\"generation\":";
-    out += std::to_string(r.generation);
+    out += jk::json::Quote(std::to_string(r.generation));  // 64비트 = 문자열
     out += ",\"scanning\":";
     out += r.scanning ? "true" : "false";
     out += ",\"scanned\":";

@@ -259,7 +259,7 @@ struct MediaReplyHeader {
 struct MediaEventSubscribeHeader {
     uint32_t subscribe = 0;
 };
-struct MediaEventHeader {
+struct MediaEvent {
     uint32_t jsonLen = 0;
 };
 struct MediaMutateHeader {
@@ -443,11 +443,11 @@ inline bool WriteMediaEventSubscribe(IWireTransport& transport, bool subscribe) 
 
 // S -> C: MediaEvent.
 inline bool WriteMediaEvent(IWireTransport& transport, const std::string& json) {
-    const std::size_t headerLen = sizeof(MediaEventHeader);
+    const std::size_t headerLen = sizeof(MediaEvent);
     if (json.size() > kMaxWirePayload - headerLen) return false;
     const uint32_t jsonLen = static_cast<uint32_t>(json.size());
     std::vector<uint8_t> payload(headerLen + jsonLen);
-    MediaEventHeader h{jsonLen};
+    MediaEvent h{jsonLen};
     std::memcpy(payload.data(), &h, sizeof(h));
     if (jsonLen) std::memcpy(payload.data() + headerLen, json.data(), jsonLen);
     return WriteMessage(transport, MsgType::MediaEvent, payload);
@@ -511,8 +511,8 @@ inline bool ReadMediaJson(const Message& msg, uint32_t& id, bool& ok,
         id = h.queryId; ok = (h.ok != 0); jsonLen = h.jsonLen;
         headerLen = sizeof(h);
     } else if (msg.type == MsgType::MediaEvent) {
-        if (msg.payload.size() < sizeof(MediaEventHeader)) return false;
-        MediaEventHeader h; std::memcpy(&h, msg.payload.data(), sizeof(h));
+        if (msg.payload.size() < sizeof(MediaEvent)) return false;
+        MediaEvent h; std::memcpy(&h, msg.payload.data(), sizeof(h));
         jsonLen = h.jsonLen;
         headerLen = sizeof(h);
     } else if (msg.type == MsgType::MediaThumbWanted) {

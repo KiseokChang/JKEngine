@@ -10708,17 +10708,26 @@ int RunAppSelfTest() {
         MediaQuery q; q.kinds = { MediaKind::Image, MediaKind::Video };
         q.source_ids = { 1, 2 }; q.sort = MediaQuery::Sort::CapturedAsc; q.limit = 50;
         MediaQuery back;
-        check(MediaQueryFromJson(MediaQueryToJson(q), &back) &&
+        const std::string qjson = MediaQueryToJson(q);
+        check(MediaQueryFromJson(qjson, &back) &&
                   back.limit == 50 && back.source_ids.size() == 2 &&
                   back.sort == MediaQuery::Sort::CapturedAsc,
               "media-6a: query JSON roundtrip");
+        // 64비트 cursor는 writer에서도 문자열(전역 계약).
+        check(qjson.find("\"cursor\":\"") != std::string::npos,
+              "media-6a: 64-bit query cursor quoted as string");
         MediaQueryResult r; MediaItem it; it.id = 4; it.path = "가 나.png";
         it.kind = MediaKind::Image; it.captured_at = 77; r.items.push_back(it);
         r.generation = 3; r.next_cursor = 1;
         MediaQueryResult r2;
-        check(MediaItemsFromJson(MediaItemsToJson(r), &r2) && r2.items.size() == 1 &&
+        const std::string rjson = MediaItemsToJson(r);
+        check(MediaItemsFromJson(rjson, &r2) && r2.items.size() == 1 &&
                   r2.items[0].path == "가 나.png" && r2.generation == 3,
               "media-6b: items JSON roundtrip (UTF-8 path)");
+        // 응답의 64비트 최상위 값도 인용된 문자열이어야 한다(bare number 금지).
+        check(rjson.find("\"next_cursor\":\"") != std::string::npos &&
+                  rjson.find("\"generation\":\"") != std::string::npos,
+              "media-6b: 64-bit response fields quoted as strings");
         // ids 직접 조회 + limit 미지정 = min(500, ids.size()) — 기본 200으로
         // 이벤트 보강 배치가 잘리지 않게(Task 2 캐리).
         MediaQuery idq; idq.ids = { 1, 2, 3 };

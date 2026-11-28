@@ -14,12 +14,13 @@
 //    scanned, total_hint. sources[]는 호출자가 include_sources로 요청해
 //    MediaQueryResult.sources가 채워졌을 때만 실는다(비어 있으면 생략 —
 //    진행 원장의 "include_sources일 때만" 판정).
-//  - 64비트 값은 **배열 원소 객체 안에서 JSON 문자열**로 쓴다(MediaItem
-//    64비트 필드·MediaSource.generation/last_scan). 스냅샷 선례
-//    (JKMediaSnapshot.cpp)와 같은 이유 — 서버 판독기 AgentJson에는 배열
-//    int64 접근자가 없고 QuickJS 수는 2^53 위에서 정밀도를 잃는다.
-//    최상위 스칼라(next_cursor/generation 등)는 수로 쓴다: GetInt64가
-//    수치 문자열도 수용하므로 양쪽 표기를 읽는다.
+//  - **모든 64비트 값은 JSON 문자열**로 쓴다: MediaItem 64비트 필드,
+//    MediaSource.generation/last_scan, 그리고 최상위 query cursor /
+//    응답 next_cursor·generation. 전역 계약("64비트 JSON 숫자는 문자열")은
+//    writer에 무조건 적용된다(QuickJS 수는 2^53 위에서 정밀도를 잃고,
+//    서버 판독기 AgentJson에는 배열 int64 접근자가 없다). 판독은
+//    GetInt64가 수치 문자열을 ToNumber로 수용하므로 양쪽 표기를 읽는다 —
+//    숫자로 쓴 구버전/외부 생산자와 호환.
 //  - 스칼라 배열(kinds/source_ids/ids)의 원소도 문자열로 쓴다. AgentJson의
 //    유일한 원소 접근자 GetArrValStr가 문자열만 돌려주기 때문이다. 판독은
 //    fail-closed — 배열 길이와 판독 개수가 다르면(예: 원소가 숫자) false.
