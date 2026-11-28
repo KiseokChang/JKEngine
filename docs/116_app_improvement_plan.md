@@ -188,6 +188,7 @@ Focus(리모컨): 2px 링, 방향키 이동, Enter=활성
 - 공통 **결과 배너(D1)** 부품 신설 + 갤러리 적용(성공/실패 통지).
 - 갤러리 폴더 추가 UI, 지뢰찾기 최고 기록, 알림/노트 2단계 확인.
 - 검증 도구 `POST /shot`.
+- 미디어 인덱스+갤러리 v1 as-built·e2e 프로브 완결 — `probe_media_index`/`probe_gallery_media` 2회 연속 ALL PASS, 셀프테스트 0 failure, 실측·한계는 docs/119.
 
 **막힌 항목(근거 기록)**
 - 작업표시줄 네비 한글 라벨: dc 스프라이트·RenderOverlay 두 경로 모두 폰 미표시
