@@ -14,9 +14,11 @@
 //   OnInit        → SendMediaQuery(include_sources=true) + MediaEventSubscribe
 //   OnIdle(매 루프) → MediaReply/MediaEvent/MediaThumbReady 폴링, 필요 시 재쿼리
 //   RenderOverlay → BuildUi(보이는 셀 id 수집) → id 오름차순 ThumbWanted 배치
-//   ThumbReady    → cachePath PNG를 LoadImageFile로 텍스처 업로드(앱 소유)
-//   폴더 추가/제거 → settings.json "gallery.dirs" 수정 + MediaMutate reload_sources
-//   [새로고침]     → MediaMutate rescan
+//   ThumbReady    → cachePath PNG를 LoadImageFile로 텍스처 업로드(앱 소유,
+//                   프레임당 디코드 예산으로 UI 블록 상한 — §3 비차단)
+//   폴더 추가/제거 → MediaMutate{op:add_source|remove_source, path} (설정 JSON은
+//                   서버가 원자적으로 소유·갱신 — §4.3/§5.3)
+//   [새로고침]     → MediaMutate{op:rescan}
 //
 // UI 계약(§13): 창 720×560, 칩 32(히트 44), 셀 120×90+18 라벨, 날짜 헤더
 // 20sp, 영상 길이 배지, 빈 상태 4종, 전체 보기는 인덱스 view 렌디션. 색은
@@ -96,11 +98,8 @@ private:
     const MediaTexture* FindTexture(std::uint64_t id) const;
     const media::MediaItem* FindItem(std::uint64_t id) const;
 
-    // 폴더 관리(settings.json gallery.dirs + reload_sources) --------------
-    static std::string SettingsPath();
-    bool AddGalleryDir(const std::string& path);
-    bool RemoveGalleryDir(const std::string& path);
-    void SendMutate(const char* op);
+    // 폴더 관리 — 앱은 인덱스 API만 호출한다(설정 JSON 직접 편집 금지, §4.3).
+    void SendMutate(const char* op, const std::string& path = std::string());
 
     // UI -----------------------------------------------------------------
     void BuildUi(int w, int h);
@@ -135,8 +134,15 @@ private:
     bool replyHasSources_ = false;  // 현재 OnMediaReply에 소스가 실렸나
     std::unordered_map<std::uint32_t, QueryMeta> queryMeta_;
 
+    // 썸네일 디코드 예산 — 한 프레임에 UI를 붙잡지 않는다(§3 "UI 비차단").
+    // 셀(작은 PNG)이 view(장변 2560)보다 먼저 소비된다; 남은 작업은 다음
+    // 프레임으로 이월되고 OnFrameCommitted가 더티를 유지한다.
+    static constexpr int kThumbDecodePerFrame = 2;
+    static constexpr int kThumbDecodeBudgetMs = 8;
+
     std::unordered_map<std::uint64_t, MediaTexture> textures_;
     std::deque<ThumbJob> thumbJobs_;
+    std::unordered_map<std::uint32_t, std::string> mutateOps_;  // 요청 id→op
     std::vector<std::uint64_t> visibleIds_;   // 이번 프레임 보이는 셀
     std::vector<std::uint64_t> lastThumbBatch_;
     std::string lastThumbClass_;
@@ -150,7 +156,6 @@ private:
     // 폴더 팝업 -----------------------------------------------------------
     bool openFolderPopup_ = false;
     char dirBuf_[512] = {0};
-    std::string statusLine_;
     jk::ui::Banner banner_;
 
     bool frameDirty_ = true;

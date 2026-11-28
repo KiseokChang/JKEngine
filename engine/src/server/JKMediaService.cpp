@@ -10,6 +10,7 @@
 #include <media/JKMediaJson.h>
 #include <media/JKMediaScanner.h>
 #include <media/JKMediaSnapshot.h>
+#include <port/JKCrtShim.h>
 #include <server/JKMediaSources.h>
 #include <text/JKTextConv.h>
 
@@ -105,6 +106,115 @@ std::string SnapshotPath(const std::string& stateDir) {
     while (!dir.empty() && (dir.back() == '/' || dir.back() == '\\'))
         dir.pop_back();
     return dir + "/media_index.json";
+}
+
+// 소스 관리(Task 8) — settings.json은 서버(인덱스)가 단일 소유자다. 앱은
+// MediaMutate{op:add_source|remove_source,path}만 보내고, 여기서 flat
+// "gallery.dirs" 배열을 원자적으로 갱신한다(설계 §4.3/§5.3).
+std::string SettingsPath(const std::string& stateDir) {
+    if (stateDir.empty()) return std::string();
+    std::string dir = stateDir;
+    while (!dir.empty() && (dir.back() == '/' || dir.back() == '\\'))
+        dir.pop_back();
+    return dir + "/settings.json";
+}
+
+std::string ReadAllText(const std::string& path) {
+    std::FILE* f = nullptr;
+    if (jk::crt::FopenS(&f, path.c_str(), "rb") != 0 || f == nullptr)
+        return std::string();
+    std::string text;
+    char chunk[4096];
+    std::size_t n = 0;
+    while ((n = std::fread(chunk, 1, sizeof(chunk), f)) > 0) {
+        text.append(chunk, n);
+        if (text.size() > 1024 * 1024) break;  // 설정 폭주 방어
+    }
+    const bool ok = std::ferror(f) == 0;
+    std::fclose(f);
+    return ok ? text : std::string();
+}
+
+// 원자적 쓰기 — JKMediaSnapshot::WriteAtomic과 같은 .tmp→rename(.bak 사다리)
+// 계약. 설정 파일은 인덱스가 단일 writer이므로 이 경로만 갱신한다.
+bool WriteAtomicSettings(const std::string& path, const std::string& data) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    if (fs::is_directory(path, ec) && !ec) return false;
+    const std::string tmp = path + ".tmp";
+    const std::string bak = path + ".bak";
+    std::FILE* f = nullptr;
+    if (jk::crt::FopenS(&f, tmp.c_str(), "wb") != 0 || f == nullptr) return false;
+    const std::size_t written = std::fwrite(data.data(), 1, data.size(), f);
+    const int closeRc = std::fclose(f);
+    if (written != data.size() || closeRc != 0) {
+        std::remove(tmp.c_str());
+        return false;
+    }
+    ec.clear();
+    fs::rename(tmp, path, ec);
+    if (!ec) return true;
+    fs::remove(bak, ec);
+    ec.clear();
+    fs::rename(path, bak, ec);
+    if (ec) {
+        std::remove(tmp.c_str());
+        return false;
+    }
+    ec.clear();
+    fs::rename(tmp, path, ec);
+    if (ec) {
+        std::error_code restoreEc;
+        fs::rename(bak, path, restoreEc);
+        std::remove(tmp.c_str());
+        return false;
+    }
+    std::error_code bakEc;
+    fs::remove(bak, bakEc);
+    return true;
+}
+
+// 현재 settings.json 텍스트의 flat "gallery.dirs" 배열(원문 보존).
+std::vector<std::string> ReadGalleryDirs(const std::string& text) {
+    std::vector<std::string> out;
+    if (text.empty()) return out;
+    const jk::agent::AgentJson root(text);
+    if (!root.ok()) return out;
+    int n = 0;
+    if (!root.GetArraySize("gallery.dirs", n) || n <= 0) return out;
+    if (n > 64) n = 64;
+    for (int i = 0; i < n; ++i) {
+        std::string value;
+        if (root.GetArrValStr("gallery.dirs", i, value) && !value.empty())
+            out.push_back(std::move(value));
+    }
+    return out;
+}
+
+// 배열만 교체하고 나머지 설정/주석은 보존한다. 키가 없으면 } 앞에 삽입.
+bool RewriteGalleryDirsText(std::string* text,
+                            const std::vector<std::string>& dirs) {
+    std::string array = "[";
+    for (std::size_t i = 0; i < dirs.size(); ++i) {
+        if (i != 0) array += ',';
+        array += jk::json::Quote(dirs[i]);
+    }
+    array += "]";
+    const std::string key = "\"gallery.dirs\"";
+    const auto kp = text->find(key);
+    if (kp != std::string::npos) {
+        const auto lb = text->find('[', kp);
+        const auto rb = text->find(']', lb == std::string::npos ? kp : lb);
+        if (lb == std::string::npos || rb == std::string::npos) return false;
+        text->replace(lb, rb - lb + 1, array);
+        return true;
+    }
+    const auto rb = text->rfind('}');
+    if (rb == std::string::npos) return false;
+    const std::string add =
+        (text->find('{') + 1 == rb ? "" : ",") + key + ":" + array;
+    text->insert(rb, add);
+    return true;
 }
 
 // 파일 unlink — Windows는 UTF-8 → UTF-16 경유(한글 경로). 이미 없는 파일은
@@ -382,11 +492,69 @@ void MediaService::HandleMutate(const std::string& json, std::string* reply) {
     std::string op;
     if (!doc.GetStr("op", op)) return;
 
-    // 소스 관리(Task 8) — 앱이 settings.json을 고친 뒤 부르는 두 op.
-    // reload_sources: BuildMediaSources를 다시 돌려 sources_를 재구축한다
-    //   (Task 7 v1은 Start에서만 소스를 읽으므로 이 op가 없으면 앱에서 폴더를
-    //   추가해도 서버 재시작 전까지 반영되지 않는다).
-    // rescan: 현재 소스 목록 그대로 스캔 워커를 다시 깨운다([새로고침]).
+    // 소스 추가/제거(Task 8) — 앱은 인덱스 API만 호출하고, 설정 JSON은 인덱스가
+    // 단일 writer로 원자 갱신한다(설계 §4.3/§5.3). path는 UTF-8 정본.
+    if (op == "add_source" || op == "remove_source") {
+        std::string rawPath;
+        if (!doc.GetStr("path", rawPath) || rawPath.empty()) return;
+        const std::string normalized = NormalizePath(rawPath);
+        if (normalized.empty()) return;
+        const std::string settingsPath = SettingsPath(stateDir_);
+        if (settingsPath.empty() || storeOverride_ != nullptr) return;
+
+        std::string text = ReadAllText(settingsPath);
+        if (text.empty()) text = "{}";
+        std::vector<std::string> dirs = ReadGalleryDirs(text);
+        bool changed = false;
+        if (op == "add_source") {
+            bool exists = false;
+            for (const std::string& dir : dirs) {
+                if (NormalizePath(dir) == normalized) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (!exists) {
+                dirs.push_back(normalized);  // 중복 제거 후 추가
+                changed = true;
+            }
+        } else {
+            std::vector<std::string> kept;
+            kept.reserve(dirs.size());
+            for (const std::string& dir : dirs) {
+                if (NormalizePath(dir) == normalized) {
+                    changed = true;
+                    continue;
+                }
+                kept.push_back(dir);
+            }
+            dirs = std::move(kept);
+        }
+        if (changed) {
+            if (!RewriteGalleryDirsText(&text, dirs) ||
+                !WriteAtomicSettings(settingsPath, text)) {
+                return;  // 빈 응답 = 실패(ok=0) — 부분 갱신 금지
+            }
+        }
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            sources_ = BuildMediaSources(stateDir_);
+            store_.SetSources(sources_);
+            ++mutationVersion_;  // 진행 중 패스가 옛 소스로 교체하지 않게
+            scanRequested_ = true;
+            scanning_ = true;
+        }
+        scanCv_.notify_one();
+        *reply = "{\"ok\":true,\"op\":";
+        *reply += jk::json::Quote(op);
+        *reply += "}";
+        return;
+    }
+
+    // 소스 재구축/재스캔(Task 8) — reload_sources는 내부/호환용(설정을 이미
+    // 바꾼 외부 호출자), rescan은 앱의 [새로고침]이 보낸다.
+    // reload_sources: BuildMediaSources를 다시 돌려 sources_를 재구축한다.
+    // rescan: 현재 소스 목록 그대로 스캔 워커를 다시 깨운다.
     // 둘 다 스캔 요청만 세우고 즉시 응답한다 — 쿼리는 스캔을 기다리지 않는다.
     if (op == "reload_sources" || op == "rescan") {
         {

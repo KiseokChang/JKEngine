@@ -20,11 +20,13 @@
 #include <JKWindow.h>
 #include <SDL.h>
 
+#include <json/JKJson.h>  // 폴더 경로 요청 JSON 인용/이스케이프
 #include <media/JKMediaJson.h>
 #include <port/JKCrtShim.h>
 
 #include <algorithm>
 #include <cfloat>
+#include <chrono>
 #include <cstdio>
 #include <ctime>
 #include <string>
@@ -45,67 +47,13 @@ public:
     }
 };
 
-// SDL_GetBasePath 기반 exe dir — settings.json 경로 조립에만 쓴다(std::filesystem
-// 경유 금지: Windows 좁은 문자열은 ACP로 해석되어 UTF-8 경로가 깨진다).
-std::string ExeDir() {
-    char base[1024] = {};
-    char* p = SDL_GetBasePath();
-    if (p) {
-        std::snprintf(base, sizeof(base), "%s", p);
-        SDL_free(p);
-    }
-    return base;
-}
-
-std::string ReadTextFile(const std::string& path) {
-    std::FILE* f = std::fopen(path.c_str(), "rb");
-    if (!f) return std::string();
-    std::string text;
-    char chunk[4096];
-    std::size_t n = 0;
-    while ((n = std::fread(chunk, 1, sizeof(chunk), f)) > 0) text.append(chunk, n);
-    std::fclose(f);
-    return text;
-}
-
-bool WriteTextFile(const std::string& path, const std::string& text) {
-    std::FILE* f = std::fopen(path.c_str(), "wb");
-    if (!f) return false;
-    const bool ok = std::fwrite(text.data(), 1, text.size(), f) == text.size();
-    std::fclose(f);
-    return ok;
-}
-
-std::string EscapeJson(const std::string& s) {
-    std::string out;
-    out.reserve(s.size() + 8);
-    for (char c : s) {
-        if (c == '"' || c == '\\') out += '\\';
-        out += c;
-    }
-    return out;
-}
-
-// "a","b" 형태의 배열 내부에서 문자열 원소를 순서대로 뽑는다(우리 파일 형식만
-// 다룬다 — 중괄호/대괄호 중첩 없음). 파손 성분은 조용히 건너뛴다.
-std::vector<std::string> ParseQuotedStrings(const std::string& inner) {
-    std::vector<std::string> out;
-    std::size_t i = 0;
-    while (i < inner.size()) {
-        if (inner[i] != '"') {
-            ++i;
-            continue;
-        }
-        ++i;
-        std::string value;
-        while (i < inner.size() && inner[i] != '"') {
-            if (inner[i] == '\\' && i + 1 < inner.size()) ++i;
-            value.push_back(inner[i++]);
-        }
-        if (i < inner.size()) ++i;  // 닫는 인용부호
-        out.push_back(std::move(value));
-    }
-    return out;
+// §4.3.1 — 디코드 가능한 이미지만 격자에 노출한다(HEIC/WebP/GIF 등은 인식하되
+// 숨기고 개수로 정직하게 노출). 영상은 디코드 없이 기본 타일+배지라 통과.
+bool IsGridImage(const media::MediaItem& it) {
+    if (it.kind != media::MediaKind::Image) return false;
+    bool decodable = false;
+    if (!media::ClassifyMediaPath(it.path, nullptr, &decodable)) return false;
+    return decodable;
 }
 
 std::string FileNameOf(const std::string& path) {
@@ -199,14 +147,6 @@ ImU32 Col(const SDL_Color& c, int alpha = 255) {
 
 ClientGalleryApp::~ClientGalleryApp() = default;
 
-std::string ClientGalleryApp::SettingsPath() {
-    std::string dir = ExeDir();
-    if (dir.empty()) return "state/settings.json";
-    const char last = dir.back();
-    if (last != '/' && last != '\\') dir += '/';
-    return dir + "state/settings.json";
-}
-
 // ---------------------------------------------------------------- 생명주기
 
 void ClientGalleryApp::OnInit() {
@@ -255,8 +195,9 @@ bool ClientGalleryApp::PreProcessMessage(const JKEvent& ev) {
 }
 
 void ClientGalleryApp::OnFrameCommitted() {
-    // 배너가 떠 있는 동안은 계속 렌더해 만료 후 사라지게 한다(모션은 배너뿐).
-    frameDirty_ = banner_.Active();
+    // 배너가 떠 있는 동안은 계속 렌더해 만료 후 사라지게 하고, 디코드 예산에
+    // 걸려 이월된 썸네일 작업이 있으면 다음 프레임을 이어 간다.
+    frameDirty_ = banner_.Active() || !thumbJobs_.empty();
 }
 
 // ------------------------------------------------------------------ 미디어
@@ -322,8 +263,25 @@ void ClientGalleryApp::PumpMedia() {
     client::MediaReplyMsg msg;
     while (surface->PollMediaReply(msg)) {
         if (msg.queryId >= 0x80000000u) {  // mutate 응답
-            if (!msg.ok)
+            std::string op;
+            const auto opIt = mutateOps_.find(msg.queryId);
+            if (opIt != mutateOps_.end()) {
+                op = opIt->second;
+                mutateOps_.erase(opIt);
+            }
+            if (!msg.ok) {
                 banner_.Post(ui::BannerKind::Err, "요청을 처리하지 못했습니다");
+            } else if (op == "add_source") {
+                banner_.Post(ui::BannerKind::Ok, "폴더를 추가했습니다");
+            } else if (op == "remove_source") {
+                banner_.Post(ui::BannerKind::Ok, "폴더를 제거했습니다");
+            } else if (op == "rescan") {
+                banner_.Post(ui::BannerKind::Info, "다시 스캔합니다");
+            }
+            // 소스 변경/재스캔은 서버가 처리한 뒤 새 목록을 다시 받는다.
+            if (msg.ok &&
+                (op == "add_source" || op == "remove_source" || op == "rescan"))
+                StartListQuery();
             frameDirty_ = true;
             continue;
         }
@@ -391,9 +349,24 @@ void ClientGalleryApp::OnIdle() {
 
 void ClientGalleryApp::ApplyThumbJobs() {
     if (!renderer_) return;  // 다음 렌더로 이월(작업 큐는 유지)
-    while (!thumbJobs_.empty()) {
-        ThumbJob job = std::move(thumbJobs_.front());
-        thumbJobs_.pop_front();
+
+    // 프레임당 디코드 예산(§3 UI 비차단): 최대 kThumbDecodePerFrame건 AND
+    // kThumbDecodeBudgetMs. 2560px view가 앞에 있어도 작은 cell을 먼저 집는다.
+    // 남은 작업은 큐에 남고 OnFrameCommitted가 다음 프레임 더티를 유지한다.
+    const auto budgetStart = std::chrono::steady_clock::now();
+    int processed = 0;
+    while (!thumbJobs_.empty() && processed < kThumbDecodePerFrame) {
+        std::size_t pick = 0;
+        for (std::size_t i = 0; i < thumbJobs_.size(); ++i) {
+            if (thumbJobs_[i].cls == "cell") {
+                pick = i;  // 셀 우선 — view는 같은 예산 안에서만.
+                break;
+            }
+        }
+        ThumbJob job = std::move(thumbJobs_[pick]);
+        thumbJobs_.erase(thumbJobs_.begin() +
+                         static_cast<std::ptrdiff_t>(pick));
+        ++processed;
         if (job.cls != "cell" && job.cls != "view") continue;
 
         LoadedImage img;
@@ -418,6 +391,11 @@ void ClientGalleryApp::ApplyThumbJobs() {
         *slot = tex;
         *pw = img.w;
         *ph = img.h;
+
+        const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                   std::chrono::steady_clock::now() - budgetStart)
+                                   .count();
+        if (elapsedMs >= kThumbDecodeBudgetMs) break;
     }
 
     // 작은 메모리 풀 — 넘치면 이번/직전 배치 밖의 항목부터 소각한다(현재
@@ -493,73 +471,22 @@ const media::MediaItem* ClientGalleryApp::FindItem(std::uint64_t id) const {
 
 // ------------------------------------------------------------ 폴더 관리
 
-bool ClientGalleryApp::AddGalleryDir(const std::string& path) {
-    const std::string kvPath = SettingsPath();
-    std::string text = ReadTextFile(kvPath);
-    if (text.empty()) text = "{}";
-
-    const std::string key = "\"gallery.dirs\"";
-    auto kp = text.find(key);
-    if (kp != std::string::npos) {
-        const auto lb = text.find('[', kp);
-        const auto rb = text.find(']', lb == std::string::npos ? kp : lb);
-        if (lb == std::string::npos || rb == std::string::npos) return false;
-        const std::string inner = text.substr(lb + 1, rb - lb - 1);
-        const std::vector<std::string> existing = ParseQuotedStrings(inner);
-        if (std::find(existing.begin(), existing.end(), path) != existing.end())
-            return true;  // 이미 등록됨(멱등)
-        const std::string add =
-            (inner.find('"') == std::string::npos ? "" : ",") + std::string("\"") +
-            EscapeJson(path) + "\"";
-        text.insert(rb, add);
-    } else {
-        const auto rb2 = text.rfind('}');
-        if (rb2 == std::string::npos) return false;
-        const std::string add =
-            (text.find('{') + 1 == rb2 ? "" : ",") +
-            std::string("\"gallery.dirs\":[\"") + EscapeJson(path) + "\"]";
-        text.insert(rb2, add);
-    }
-    return WriteTextFile(kvPath, text);
-}
-
-bool ClientGalleryApp::RemoveGalleryDir(const std::string& path) {
-    const std::string kvPath = SettingsPath();
-    std::string text = ReadTextFile(kvPath);
-    if (text.empty()) return false;
-    const std::string key = "\"gallery.dirs\"";
-    const auto kp = text.find(key);
-    if (kp == std::string::npos) return false;
-    const auto lb = text.find('[', kp);
-    const auto rb = text.find(']', lb == std::string::npos ? kp : lb);
-    if (lb == std::string::npos || rb == std::string::npos) return false;
-
-    const std::vector<std::string> dirs =
-        ParseQuotedStrings(text.substr(lb + 1, rb - lb - 1));
-    std::string inner;
-    bool changed = false;
-    for (const std::string& dir : dirs) {
-        if (dir == path) {
-            changed = true;
-            continue;
-        }
-        if (!inner.empty()) inner += ',';
-        inner += '"';
-        inner += EscapeJson(dir);
-        inner += '"';
-    }
-    if (!changed) return true;  // 목록에 없음(멱등)
-    text.replace(lb + 1, rb - lb - 1, inner);
-    return WriteTextFile(kvPath, text);
-}
-
-void ClientGalleryApp::SendMutate(const char* op) {
+// 소스 추가/제거는 인덱스 API 단일 창구(§4.3/§5.3) — 앱은 설정 JSON을 읽거나
+// 쓰지 않는다. 서버가 settings.json 평면 키를 원자적으로 갱신하고 재스캔한다.
+void ClientGalleryApp::SendMutate(const char* op, const std::string& path) {
     auto* surface = Surface();
     if (!surface) return;
-    std::string json = "{\"op\":\"";
-    json += (op != nullptr) ? op : "";
-    json += "\"}";
-    surface->SendMediaMutate(nextMutateId_++, json);
+    const std::string opName = (op != nullptr) ? op : "";
+    std::string json = "{\"op\":";
+    json += jk::json::Quote(opName);
+    if (!path.empty()) {
+        json += ",\"path\":";
+        json += jk::json::Quote(path);
+    }
+    json += "}";
+    const std::uint32_t id = nextMutateId_++;
+    mutateOps_[id] = opName;
+    surface->SendMediaMutate(id, json);
 }
 
 std::vector<const media::MediaItem*> ClientGalleryApp::VisibleItems() const {
@@ -568,14 +495,22 @@ std::vector<const media::MediaItem*> ClientGalleryApp::VisibleItems() const {
     for (const media::MediaItem& it : items_) {
         bool show = false;
         switch (filter_) {
-            case Filter::All: show = !it.is_trashed; break;
+            case Filter::All:
+                // 디코드 불가 이미지는 기본 격자에서 숨긴다(§4.3.1 — N장 칩으로
+                // 개수만 노출). 영상은 기본 타일+배지.
+                show = !it.is_trashed &&
+                       (it.kind == media::MediaKind::Video || IsGridImage(it));
+                break;
             case Filter::Images:
-                show = !it.is_trashed && it.kind == media::MediaKind::Image;
+                show = !it.is_trashed && IsGridImage(it);
                 break;
             case Filter::Videos:
                 show = !it.is_trashed && it.kind == media::MediaKind::Video;
                 break;
-            case Filter::Trash: show = it.is_trashed; break;
+            case Filter::Trash:
+                show = it.is_trashed &&
+                       (it.kind == media::MediaKind::Video || IsGridImage(it));
+                break;
         }
         if (show) out.push_back(&it);
     }
@@ -600,10 +535,16 @@ void ClientGalleryApp::RenderOverlay(SDL_Renderer* renderer, int w, int h) {
     ImGui_ImplJKWindow_RenderDrawData(ImGui::GetDrawData(), renderer);
 
     // 이번 프레임 보이는 셀(또는 전체 보기의 한 장)만 요청 — id 오름차순 한 배치.
-    if (fullView_ && fullId_ != 0)
-        RequestThumbs({fullId_}, "view");
-    else
+    // 영상은 v1 포스터가 없다 — 어떤 썸네일도 요청하지 않는다(기본 타일+배지).
+    if (fullView_ && fullId_ != 0) {
+        const media::MediaItem* item = FindItem(fullId_);
+        if (item != nullptr && item->kind == media::MediaKind::Image)
+            RequestThumbs({fullId_}, "view");
+        else
+            RequestThumbs({}, "view");  // 영상 전체 보기 — 이전 view 배치 정리
+    } else {
         RequestThumbs(visibleIds_, "cell");
+    }
 }
 
 void ClientGalleryApp::BuildUi(int w, int h) {
@@ -675,14 +616,25 @@ void ClientGalleryApp::BuildUi(int w, int h) {
             const float contentY = barY + (scanning_ ? 20.0f : 4.0f);
             ImGui::SetCursorScreenPos(ImVec2(leftX, contentY));
 
-            // 미지원 형식 개수 — 조용히 숨기지 않는다(§4.3.1/§13.3).
+            // 미지원 형식 개수 — **현재 필터 기준**으로 격자에서 숨긴 항목을
+            // 센다(§4.3.1/§13.3). 영상 필터에는 해당 없음.
             int unsupported = 0;
             for (const media::MediaItem& item : items_) {
                 if (item.kind != media::MediaKind::Image) continue;
-                bool decodable = false;
-                if (media::ClassifyMediaPath(item.path, nullptr, &decodable) &&
-                    !decodable)
-                    ++unsupported;
+                if (IsGridImage(item)) continue;  // 디코드 가능 = 숨길 대상 아님
+                bool inFilter = false;
+                switch (filter_) {
+                    case Filter::All:
+                    case Filter::Images:
+                        inFilter = !item.is_trashed;
+                        break;
+                    case Filter::Videos:
+                        break;
+                    case Filter::Trash:
+                        inFilter = item.is_trashed;
+                        break;
+                }
+                if (inFilter) ++unsupported;
             }
             if (unsupported > 0) {
                 char buf[64];
@@ -817,17 +769,9 @@ void ClientGalleryApp::BuildFolderPopup() {
                              dirBuf_, sizeof(dirBuf_));
     ImGui::SameLine();
     if (ImGui::Button("추가") && dirBuf_[0] != '\0') {
-        const std::string path = dirBuf_;
-        if (AddGalleryDir(path)) {
-            statusLine_ = "추가됨: " + path;
-            banner_.Post(ui::BannerKind::Ok, statusLine_);
-            SendMutate("reload_sources");
-            StartListQuery();
-            dirBuf_[0] = '\0';
-        } else {
-            statusLine_ = "폴더 추가 실패(설정 파일 쓰기)";
-            banner_.Post(ui::BannerKind::Err, statusLine_);
-        }
+        // 인덱스 API — 서버가 settings.json을 원자적으로 갱신+재스캔한다.
+        SendMutate("add_source", dirBuf_);
+        dirBuf_[0] = '\0';
     }
 
     ImGui::Separator();
@@ -844,16 +788,8 @@ void ClientGalleryApp::BuildFolderPopup() {
             ImGui::TextDisabled("[%s]", SourceStatusLabel(s.status));
             if (s.user) {
                 ImGui::SameLine();
-                if (ImGui::SmallButton("제거")) {
-                    if (RemoveGalleryDir(s.path)) {
-                        statusLine_ = "제거됨: " + s.path;
-                        banner_.Post(ui::BannerKind::Ok, statusLine_);
-                        SendMutate("reload_sources");
-                        StartListQuery();
-                    } else {
-                        banner_.Post(ui::BannerKind::Err, "폴더 제거 실패");
-                    }
-                }
+                if (ImGui::SmallButton("제거"))
+                    SendMutate("remove_source", s.path);
             }
             ImGui::PopID();
         }
@@ -861,11 +797,7 @@ void ClientGalleryApp::BuildFolderPopup() {
     }
 
     ImGui::Separator();
-    if (ImGui::Button("새로고침")) {
-        SendMutate("rescan");
-        StartListQuery();
-        banner_.Post(ui::BannerKind::Info, "다시 스캔합니다");
-    }
+    if (ImGui::Button("새로고침")) SendMutate("rescan");
     ImGui::SameLine();
     if (ImGui::Button("닫기")) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
@@ -907,9 +839,7 @@ void ClientGalleryApp::BuildEmptyState(const char* title, const char* hint,
                     openFolderPopup_ = true;
                     break;
                 case EmptyAction::Retry:
-                    SendMutate("reload_sources");
-                    StartListQuery();
-                    banner_.Post(ui::BannerKind::Info, "다시 시도합니다");
+                    SendMutate("rescan");  // 권한/오프라인 소스 재시도
                     break;
                 case EmptyAction::None:
                     break;
@@ -988,7 +918,9 @@ void ClientGalleryApp::BuildTimeline() {
                 // 클립 밖 셀은 그리지 않는다(레이아웃은 total로 유지).
                 if (boxBottom < clipMin.y || cy > clipMax.y) continue;
 
-                visibleIds_.push_back(it.id);  // 썸네일 요청 대상
+                // 썸네일 요청 대상 — 영상은 포스터 없음(v1): 이미지만 요청한다.
+                if (it.kind == media::MediaKind::Image)
+                    visibleIds_.push_back(it.id);
 
                 ImGui::SetCursorScreenPos(ImVec2(x, cy));
                 ImGui::PushID(cellSerial++);

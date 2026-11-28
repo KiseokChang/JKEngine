@@ -66,11 +66,13 @@ public:
     // JSON → MediaQuery → 저장소 Query → 응답 JSON. 실패 시 reply 비움.
     void HandleQuery(const std::string& json, std::string* reply);
 
-    // op=trash|restore|empty|reload_sources|rescan. trash/restore는 상태 전이,
-    // empty는 명시 ids 중 휴지통 항목만 unlink + Remove. reload_sources는
-    // BuildMediaSources로 소스를 재구축하고, rescan은 현재 소스로 재스캔을
-    // 요청한다(둘 다 {"ok":true,"op":...} 즉답, ids 불필요). 실패 시 reply 비움.
-    // 입력: {"op":"trash","ids":["1","2"]} (ids 원소는 문자열/숫자 모두 허용)
+    // op=trash|restore|empty|add_source|remove_source|reload_sources|rescan.
+    // trash/restore는 상태 전이, empty는 명시 ids 중 휴지통 항목만 unlink +
+    // Remove. add_source/remove_source는 settings.json의 flat "gallery.dirs"
+    // 배열을 원자적으로 갱신한 뒤 소스를 재구축/재스캔한다(앱은 설정을 직접
+    // 쓰지 않는다 — §4.3). reload_sources는 재구축, rescan은 재스캔만. 모두
+    // {"ok":true,"op":...} 즉답(파일 쓰기 실패 = 빈 응답 = ok 0).
+    // 입력: {"op":"add_source","path":"C:/pics"} / {"op":"trash","ids":[...]}
     void HandleMutate(const std::string& json, std::string* reply);
 
     // {"ids":[...],"class":"cell"|"view"} → 최신 ThumbWanted 배치 교체.
