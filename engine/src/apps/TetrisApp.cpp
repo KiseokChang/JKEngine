@@ -445,7 +445,8 @@ std::string GamesStatePath() {
     const std::string exe = jk::fs::GetExecutablePath();
     std::string base;
     if (!exe.empty()) {
-        const size_t cut = exe.find_last_of("\/");
+        // Windows '\' + posix '/' — 단일 '/'만 찾던 결함(빈 base → cwd 유출).
+        const size_t cut = exe.find_last_of("/\\");
         if (cut != std::string::npos) base = exe.substr(0, cut);
     }
     return base.empty() ? std::string("state/games.json")

@@ -26,6 +26,23 @@ void SetErr(std::string* err, const char* msg) {
     if (err != nullptr) *err = msg;
 }
 
+// 32비트 source_id 판독 — 신 스냅샷은 문자열, 구 스냅샷은 bare number.
+// GetArrRaw는 문자열을 따옴표 포함 JSON으로, 숫자를 원문으로 돌려준다.
+// 부재 = 기본값(0) 유지, 범위 밖/비수치는 corrupt.
+bool ReadSourceIdRaw(const agent::AgentJson& doc, int i,
+                     std::uint32_t* out) {
+    std::string raw;
+    if (!doc.GetArrRaw("items", i, "source_id", raw)) return true;  // 부재
+    if (raw.size() >= 2 && raw.front() == '"' && raw.back() == '"')
+        raw = raw.substr(1, raw.size() - 2);
+    if (raw.empty() || raw[0] == '-') return false;
+    char* end = nullptr;
+    const unsigned long long v = std::strtoull(raw.c_str(), &end, 10);
+    if (end == raw.c_str() || *end != '\0' || v > 0xFFFFFFFFull) return false;
+    if (out != nullptr) *out = static_cast<std::uint32_t>(v);
+    return true;
+}
+
 // 원자적 쓰기 — MusicDirStore::WriteSettingsAtomic 계약의 복제(같은 폴더
 // .tmp 완성 → 교체 rename, UCRT 존재 대상 교체 실패만 .bak 사다리).
 bool WriteAtomic(const std::string& path, const std::string& data,
@@ -144,9 +161,12 @@ bool SaveMediaSnapshot(const MediaSnapshot& s, const std::string& path,
         out += std::to_string(static_cast<int>(it.kind));
         out += ",\"path\":";
         out += jk::json::Quote(it.path);
-        out += ",\"source_id\":";
+        // 32비트 source_id도 문자열 정본(와이어 계약과 동일) — FNV-1a 32
+        // 소스 id는 INT_MAX 위에 흔히 걸린다. 구 스냅샷의 bare number는
+        // 판독기가 하위 호환으로 받는다.
+        out += ",\"source_id\":\"";
         out += std::to_string(it.source_id);
-        out += ",\"size\":\"";
+        out += "\",\"size\":\"";
         out += std::to_string(it.size);
         out += "\",\"mtime\":\"";
         out += std::to_string(it.mtime);
@@ -255,8 +275,12 @@ bool LoadMediaSnapshot(const std::string& path, MediaSnapshot* out,
             SetErr(err, "corrupt");
             return false;
         }
-        if (doc.GetArrInt("items", i, "source_id", iv) && iv >= 0)
-            it.source_id = static_cast<std::uint32_t>(iv);
+        std::uint32_t sourceId = 0;
+        if (!ReadSourceIdRaw(doc, i, &sourceId)) {
+            SetErr(err, "corrupt");
+            return false;
+        }
+        it.source_id = sourceId;
         if (!doc.GetArrStr("items", i, "size", tmp) || !ParseU64(tmp, &u)) {
             SetErr(err, "corrupt");
             return false;

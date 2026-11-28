@@ -137,6 +137,7 @@ extern "C" __declspec(dllimport) int __stdcall closesocket(
 #undef main
 #endif
 #include <fstream>
+#include <sstream>
 
 using jk::Utf8ToKssm;
 #include <apps/JangoApp.h>
@@ -10396,6 +10397,53 @@ int RunAppSelfTest() {
             check(!saved && e2 == "io",
                   "media-3d: save to directory path fails closed");
             fs::remove_all(dir);
+        }
+
+        // media-3e: 32비트 source_id 문자열 영속(>INT_MAX 보존) + 구 스냅샷의
+        // bare number 하위 호환 판독. int 경로는 4000000000을 조용히 0으로
+        // 절단해 재시작 후 소스 필터/per-source count를 어긋나게 했다.
+        {
+            const std::string p2 = "test_media_snapshot_src.json";
+            std::remove(p2.c_str());
+            MediaSnapshot s3;
+            MediaItem it3;
+            it3.id = 5;
+            it3.path = "big.png";
+            it3.kind = MediaKind::Image;
+            it3.captured_at = 1;
+            it3.source_id = 4000000000u;
+            s3.items.push_back(it3);
+            std::string e3;
+            check(SaveMediaSnapshot(s3, p2, &e3),
+                  "media-3e: snapshot source_id save");
+            MediaSnapshot o3;
+            check(LoadMediaSnapshot(p2, &o3, &e3) && o3.items.size() == 1 &&
+                      o3.items[0].source_id == 4000000000u,
+                  "media-3e: 32-bit source_id roundtrip");
+
+            // 구 스냅샷 형식(숫자)도 로드돼야 한다 — 문자열 필드를 bare
+            // number로 되돌려 재판독.
+            std::ifstream in(p2);
+            std::stringstream ss;
+            ss << in.rdbuf();
+            in.close();
+            std::string text = ss.str();
+            const std::string quoted = "\"source_id\":\"4000000000\"";
+            check(text.find(quoted) != std::string::npos,
+                  "media-3e: snapshot writes source_id as string");
+            const std::size_t at = text.find(quoted);
+            if (at != std::string::npos)
+                text.replace(at, quoted.size(), "\"source_id\":4000000000");
+            {
+                std::ofstream out(p2, std::ios::binary | std::ios::trunc);
+                out << text;
+            }
+            MediaSnapshot legacy;
+            check(LoadMediaSnapshot(p2, &legacy, &e3) &&
+                      legacy.items.size() == 1 &&
+                      legacy.items[0].source_id == 4000000000u,
+                  "media-3e: legacy bare-number source_id loads");
+            std::remove(p2.c_str());
         }
     }
 
