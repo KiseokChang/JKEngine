@@ -16,6 +16,7 @@
 // pure parts from apps/GalleryModel.h.
 
 #include <client/JKClientApplication.h>
+#include <ui/JKBanner.h>   // [2026-11-28] 공통 결과 배너(D1)
 #include <apps/GalleryModel.h>
 #include <JKImageLoader.h>
 #include <string>
@@ -103,6 +104,7 @@ private:
     bool AddGalleryDir(const std::string& path);
     char dirBuf_[512] = {0};
     std::string statusLine_;
+    jk::ui::Banner banner_;   // [2026-11-28] 결과 배너
     static std::string ExeDir();
 
     bool frameDirty_ = true;

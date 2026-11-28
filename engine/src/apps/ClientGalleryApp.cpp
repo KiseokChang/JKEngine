@@ -488,9 +488,11 @@ void ClientGalleryApp::BuildUi(int w, int h) {
                     ResolveDirs();
                     RefreshFiles();
                     statusLine_ = std::string("추가됨: ") + dirBuf_;
+                    banner_.Post(jk::ui::BannerKind::Ok, statusLine_);
                     dirBuf_[0] = 0;
                 } else {
                     statusLine_ = "[!] 폴더 추가 실패(설정 파일 쓰기)";
+                    banner_.Post(jk::ui::BannerKind::Err, statusLine_);
                 }
                 frameDirty_ = true;
             }
