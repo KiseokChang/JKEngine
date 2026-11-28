@@ -649,7 +649,12 @@ bool JKWindowServer::StartAcceptor(const std::string& pipeName) {
     // 소스 발견 + 스냅샷 로드 + 스캔/썸네일 워커 시작. 쿼리는 스캔을 기다리지
     // 않는다(MediaService 헤더의 복제-교체 계약).
     if (!media_) media_ = std::make_unique<MediaService>();
-    media_->Start(StateDir());
+    // 상태 디렉터리 1회 이관(중요 5): pre-fix 버그가 드라이브 루트의 /state에
+    // 남긴 settings/permissions/trust/notes/theme를 새 <exeDir>/state로
+    // 덮어쓰기 없이 복사한다. media_index.json/로그는 제외(재스캔이 정본).
+    const std::string stateDir = StateDir();
+    state::MigrateLegacyStateDir(stateDir);
+    media_->Start(stateDir);
     running_ = true;
     acceptorThread_ = std::thread([this] { AcceptorLoop(); });
 

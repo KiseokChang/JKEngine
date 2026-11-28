@@ -841,6 +841,24 @@ bool MediaService::SourceIdForPathLocked(const std::string& normalized,
     return SourceIdForPathList(sources_, normalized, out);
 }
 
+int MediaService::PurgeItemsForRemovedSourcesLocked() {
+    media::MediaStore* store = storeOverride_ ? storeOverride_ : &store_;
+    std::vector<std::uint32_t> keep;
+    keep.reserve(sources_.size());
+    for (const media::MediaSource& src : sources_) keep.push_back(src.id);
+    const std::uint64_t prevGen = store->generation();
+    const std::vector<std::uint64_t> gone = store->RemoveSourceIdsNotIn(keep);
+    if (gone.empty()) return 0;
+    store->BumpGeneration();
+    // 세대만 올리면 구독자는 무엇이 사라졌는지 모른다 — diff를 큐잉해
+    // media.changed의 removed로 알린다(§4.5).
+    QueueEventLocked(store->Since(prevGen));
+    ++mutationVersion_;
+    std::fprintf(stderr, "media: purged %zu item(s) from removed source(s)\n",
+                 gone.size());
+    return static_cast<int>(gone.size());
+}
+
 void MediaService::HandleQuery(const std::string& json, std::string* reply) {
     if (reply == nullptr) return;
     reply->clear();
@@ -925,19 +943,43 @@ void MediaService::HandleMutate(const std::string& json, std::string* reply) {
             }
         }
         std::vector<std::string> roots;
+        media::MediaSnapshot snap;
+        bool haveSnap = false;
+        int purged = 0;
         {
             std::lock_guard<std::mutex> lock(mu_);
             sources_ = BuildMediaSources(stateDir_);
             store_.SetSources(sources_);
+            // remove_source만 purge한다(add_source는 기존 항목을 건드리지
+            // 않는다 — §4.2 "소스 제거는 명시적 API에서만"). 남은 소스
+            // 집합 밖 항목(휴지통 포함)은 정본 경로가 사라졌으므로 제거.
+            if (op == "remove_source") {
+                purged = PurgeItemsForRemovedSourcesLocked();
+                if (purged > 0) {
+                    snap = MakeSnapshot(&store_);
+                    haveSnap = true;
+                }
+            }
             roots = WatchRoots(sources_);
             ++mutationVersion_;  // 진행 중 패스가 옛 소스로 교체하지 않게
             scanRequested_ = true;
             scanning_ = true;
         }
+        if (haveSnap) {
+            std::string saveErr;
+            if (!media::SaveMediaSnapshot(snap, SnapshotPath(stateDir_),
+                                          &saveErr))
+                std::fprintf(stderr, "media: snapshot save failed (%s)\n",
+                             saveErr.c_str());
+        }
         scanCv_.notify_one();
         RestartWatcher(std::move(roots));  // 소스 집합이 바뀜 — 감시 재시작
         *reply = "{\"ok\":true,\"op\":";
         *reply += jk::json::Quote(op);
+        if (purged > 0) {
+            *reply += ",\"purged\":";
+            *reply += std::to_string(purged);
+        }
         *reply += "}";
         return;
     }
@@ -950,6 +992,9 @@ void MediaService::HandleMutate(const std::string& json, std::string* reply) {
     if (op == "reload_sources" || op == "rescan") {
         std::vector<std::string> roots;
         bool reloaded = false;
+        media::MediaSnapshot snap;
+        bool haveSnap = false;
+        int purged = 0;
         {
             std::lock_guard<std::mutex> lock(mu_);
             if (op == "reload_sources" && storeOverride_ == nullptr) {
@@ -960,14 +1005,32 @@ void MediaService::HandleMutate(const std::string& json, std::string* reply) {
                 // 진행 중인 스캔 패스가 옛 소스 복제본으로 교체하는 것을
                 // 막는다(RunScanPass의 mutationVersion_ 가드가 재시도를 건다).
                 ++mutationVersion_;
+                // 설정에서 사라진 소스의 항목을 여기서 정리한다 — 재시작
+                // 없이도 목록/스냅샷이 정본과 일치하게.
+                purged = PurgeItemsForRemovedSourcesLocked();
+                if (purged > 0) {
+                    snap = MakeSnapshot(&store_);
+                    haveSnap = true;
+                }
             }
             scanRequested_ = true;
             scanning_ = true;
+        }
+        if (haveSnap) {
+            std::string saveErr;
+            if (!media::SaveMediaSnapshot(snap, SnapshotPath(stateDir_),
+                                          &saveErr))
+                std::fprintf(stderr, "media: snapshot save failed (%s)\n",
+                             saveErr.c_str());
         }
         scanCv_.notify_one();
         if (reloaded) RestartWatcher(std::move(roots));
         *reply = "{\"ok\":true,\"op\":";
         *reply += jk::json::Quote(op);
+        if (purged > 0) {
+            *reply += ",\"purged\":";
+            *reply += std::to_string(purged);
+        }
         *reply += "}";
         return;
     }
@@ -989,7 +1052,11 @@ void MediaService::HandleMutate(const std::string& json, std::string* reply) {
                 if (store->SetTrashed(id, op == "trash", now)) ++changed;
             }
             if (changed > 0) {
+                const std::uint64_t prevGen = store->generation();
                 store->BumpGeneration();
+                // 세대만 올리면 구독자는 어떤 id가 바뀌었는지 모른다 —
+                // 상태 전이 후 diff를 이벤트로 알린다(§4.5).
+                QueueEventLocked(store->Since(prevGen));
                 ++mutationVersion_;
             }
         }
@@ -997,25 +1064,66 @@ void MediaService::HandleMutate(const std::string& json, std::string* reply) {
         return;
     }
 
-    // empty — 명시 ids 중 휴지통 항목만 unlink. 락 밖에서 파일을 지우고
-    // 결과 성공분만 락 안에서 저장소에서 제거한다(쿼리 정지 최소화).
-    std::vector<std::pair<std::uint64_t, std::string>> doomed;
+    // empty — 영구 삭제(§4.2/§5.2). 정책을 unlink보다 앞세운다:
+    //  1) {"confirm":1} 없이는 아무것도 지우지 않는다(앱은 2단 확인).
+    //  2) 요청 항목의 소스가 Offline/PermissionDenied면 변경 없이 거부.
+    //  3) 통과한 항목만 락 밖에서 unlink하고 매 건을 stderr에 기록한다.
+    int confirm = 0;
+    if (!doc.GetInt("confirm", confirm) || confirm != 1) {
+        *reply = "{\"ok\":false,\"error\":\"confirm_required\"}";
+        return;
+    }
+    struct DoomedEntry {
+        std::uint64_t id;
+        std::string path;
+    };
+    std::vector<DoomedEntry> doomed;
     {
         std::lock_guard<std::mutex> lock(mu_);
         media::MediaStore* store = storeOverride_ ? storeOverride_ : &store_;
         for (std::uint64_t id : ids) {
             const media::MediaItem* it = store->Get(id);
-            if (it != nullptr && it->is_trashed)
-                doomed.emplace_back(id, it->path);
+            if (it == nullptr || !it->is_trashed) continue;
+            const media::MediaSource* owner = nullptr;
+            for (const media::MediaSource& src : sources_) {
+                if (src.id == it->source_id) {
+                    owner = &src;
+                    break;
+                }
+            }
+            if (owner != nullptr &&
+                (owner->status == media::MediaSource::Status::Offline ||
+                 owner->status ==
+                     media::MediaSource::Status::PermissionDenied)) {
+                // 오프라인/권한 없음 소스에서는 영구 삭제를 절대 실행하지
+                // 않는다 — "없는 파일"과 "지금 못 닿는 파일"을 구분할 수
+                // 없기 때문이다.
+                *reply = "{\"ok\":false,\"error\":\"unavailable\"}";
+                return;
+            }
+            doomed.push_back(DoomedEntry{id, it->path});
         }
     }
     std::vector<std::uint64_t> removed;
     int failed = 0;
-    for (const auto& entry : doomed) {
-        if (RemoveFileUtf8(entry.second))
-            removed.push_back(entry.first);
-        else
+    for (const DoomedEntry& entry : doomed) {
+        std::error_code ec;
+        const bool exists = std::filesystem::exists(
+            std::filesystem::path(entry.path), ec);
+        if (!ec && !exists) {
+            // 소스가 Ok인데 파일이 없다 = 이미 사라짐(외부 삭제). 성공으로
+            // 보고 레코드만 지운다 — 실패로 남기면 인덱스가 유령을 문다.
+            removed.push_back(entry.id);
+            continue;
+        }
+        if (ec || !RemoveFileUtf8(entry.path)) {
             ++failed;
+            continue;
+        }
+        std::fprintf(stderr, "media: permanent delete id=%llu path=%s\n",
+                     static_cast<unsigned long long>(entry.id),
+                     entry.path.c_str());
+        removed.push_back(entry.id);
     }
     int changed = 0;
     {
@@ -1025,7 +1133,9 @@ void MediaService::HandleMutate(const std::string& json, std::string* reply) {
             if (store->Remove(id)) ++changed;
         }
         if (changed > 0) {
+            const std::uint64_t prevGen = store->generation();
             store->BumpGeneration();
+            QueueEventLocked(store->Since(prevGen));
             ++mutationVersion_;
         }
     }
@@ -1178,6 +1288,16 @@ bool MediaService::NotifyWritten(const std::string& path) {
 void MediaService::SetStoreForTest(media::MediaStore* store) {
     std::lock_guard<std::mutex> lock(mu_);
     storeOverride_ = store;
+}
+
+int MediaService::SetSourcesForTest(std::vector<media::MediaSource> sources,
+                                    bool purge) {
+    std::lock_guard<std::mutex> lock(mu_);
+    sources_ = std::move(sources);
+    media::MediaStore* store = storeOverride_ ? storeOverride_ : &store_;
+    store->SetSources(sources_);
+    if (!purge) return 0;
+    return PurgeItemsForRemovedSourcesLocked();
 }
 
 }  // namespace jk::server

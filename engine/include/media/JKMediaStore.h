@@ -86,6 +86,13 @@ public:
     // 제거(휴지통 비우기/소스 소실). swap-remove 후 인덱스를 보정한다.
     bool Remove(std::uint64_t id);
 
+    // keepSourceIds에 없는 source_id 항목을 모두 제거한다(소스 제거 purge).
+    // 휴지통 여부와 무관하게 지운다 — 소스가 사라지면 그 항목의 정본 경로도
+    // 더 이상 유효하지 않다(§4.2 "소스 제거는 명시적 API에서만 purge").
+    // 제거한 id를 오름차순으로 돌려준다(호출자는 BumpGeneration/이벤트/저장).
+    std::vector<std::uint64_t> RemoveSourceIdsNotIn(
+        const std::vector<std::uint32_t>& keepSourceIds);
+
     // 정렬: captured_desc(동률 id asc) / captured_asc(동률 id asc) /
     // name_asc(path, 동률 id asc) — q.ids가 비면. q.ids가 있으면 kinds/sort를
     // 무시하고 id 오름차순(include_trashed는 계속 적용). cursor는 필터·정렬

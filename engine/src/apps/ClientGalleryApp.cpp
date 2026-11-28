@@ -196,8 +196,17 @@ bool ClientGalleryApp::PreProcessMessage(const JKEvent& ev) {
 
 void ClientGalleryApp::OnFrameCommitted() {
     // 배너가 떠 있는 동안은 계속 렌더해 만료 후 사라지게 하고, 디코드 예산에
-    // 걸려 이월된 썸네일 작업이 있으면 다음 프레임을 이어 간다.
-    frameDirty_ = banner_.Active() || !thumbJobs_.empty();
+    // 걸려 이월된 썸네일 작업이 있으면 다음 프레임을 이어 간다. 2단 확인
+    // 무장도 5초 만료 라벨을 갱신해야 하므로 렌더를 유지한다.
+    const bool armedLive =
+        confirm_ != ConfirmAction::None && ConfirmActive(confirm_);
+    if (confirm_ != ConfirmAction::None && !armedLive) {
+        // 만료 — 라벨이 사라진 프레임을 한 번 더 그린 뒤 렌더를 멈춘다.
+        ClearConfirm();
+        frameDirty_ = true;
+        return;
+    }
+    frameDirty_ = banner_.Active() || !thumbJobs_.empty() || armedLive;
 }
 
 // ------------------------------------------------------------------ 미디어
@@ -250,8 +259,9 @@ void ClientGalleryApp::OnMediaReply(const media::MediaQueryResult& result) {
 }
 
 void ClientGalleryApp::OnMediaEvent(const std::string& /*eventJson*/) {
-    // v1 서버는 이벤트를 아직 발행하지 않지만, 도착하면 전체 resync 재조회로
-    // 수렴한다(이벤트 유실 복구의 정본은 Query{resync:true}, §4.5).
+    // 서버는 media.changed(id diff)를 200ms 코얼레싱으로 발행한다(Task 9).
+    // 앱은 id를 개별 적용하지 않고 전체 resync 재조회로 수렴한다 — 이벤트
+    // 유실 복구의 정본도 같은 Query{resync:true}다(§4.5).
     eventResync_ = true;
     frameDirty_ = true;
 }
@@ -269,19 +279,41 @@ void ClientGalleryApp::PumpMedia() {
                 op = opIt->second;
                 mutateOps_.erase(opIt);
             }
-            if (!msg.ok) {
-                banner_.Post(ui::BannerKind::Err, "요청을 처리하지 못했습니다");
+            // 와이어 ok=1은 "본문이 비어 있지 않다"는 뜻이고, 정책 거부는
+            // 본문의 {"ok":false,"error":...}로 온다(서버 empty 정책).
+            const bool bodyOk =
+                msg.json.find("\"ok\":false") == std::string::npos;
+            if (!msg.ok || !bodyOk) {
+                if (msg.json.find("\"error\":\"confirm_required\"") !=
+                    std::string::npos)
+                    banner_.Post(ui::BannerKind::Err,
+                                 "확인 절차를 거쳐 다시 시도하세요");
+                else if (msg.json.find("\"error\":\"unavailable\"") !=
+                         std::string::npos)
+                    banner_.Post(ui::BannerKind::Err,
+                                 "오프라인/권한 없음 소스는 비울 수 없습니다");
+                else
+                    banner_.Post(ui::BannerKind::Err,
+                                 "요청을 처리하지 못했습니다");
             } else if (op == "add_source") {
                 banner_.Post(ui::BannerKind::Ok, "폴더를 추가했습니다");
             } else if (op == "remove_source") {
                 banner_.Post(ui::BannerKind::Ok, "폴더를 제거했습니다");
             } else if (op == "rescan") {
                 banner_.Post(ui::BannerKind::Info, "다시 스캔합니다");
+            } else if (op == "trash") {
+                banner_.Post(ui::BannerKind::Ok, "휴지통으로 이동했습니다");
+            } else if (op == "restore") {
+                banner_.Post(ui::BannerKind::Ok, "복원했습니다");
+            } else if (op == "empty") {
+                banner_.Post(ui::BannerKind::Ok, "영구 삭제했습니다");
             }
-            // 소스 변경/재스캔은 서버가 처리한 뒤 새 목록을 다시 받는다.
-            if (msg.ok &&
-                (op == "add_source" || op == "remove_source" || op == "rescan"))
-                StartListQuery();
+            // 어떤 변경 응답이든 목록을 다시 받고 선택을 푼다 — 서버가
+            // 정본이고 앱은 그 결과를 반영만 한다.
+            ClearSelection();
+            selectionMode_ = false;
+            ClearConfirm();
+            StartListQuery();
             frameDirty_ = true;
             continue;
         }
@@ -489,6 +521,72 @@ void ClientGalleryApp::SendMutate(const char* op, const std::string& path) {
     surface->SendMediaMutate(id, json);
 }
 
+// 휴지통/복원/비우기는 id 배열이 본문이다 — 64비트 id는 전역 JSON 계약대로
+// 문자열 원소로 싣는다(서버 ParseIdArray는 숫자도 받지만 정본은 문자열).
+// empty만 confirm:1을 함께 보낸다(서버가 없으면 confirm_required).
+void ClientGalleryApp::SendMutateIds(const char* op,
+                                     const std::vector<std::uint64_t>& ids,
+                                     bool confirm) {
+    auto* surface = Surface();
+    if (!surface) return;
+    const std::string opName = (op != nullptr) ? op : "";
+    std::string json = "{\"op\":";
+    json += jk::json::Quote(opName);
+    json += ",\"ids\":[";
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        if (i != 0) json += ',';
+        json += '"';
+        json += std::to_string(ids[i]);
+        json += '"';
+    }
+    json += "]";
+    if (confirm) json += ",\"confirm\":1";
+    json += "}";
+    const std::uint32_t id = nextMutateId_++;
+    mutateOps_[id] = opName;
+    surface->SendMediaMutate(id, json);
+}
+
+// ------------------------------------------------------------ 선택 모드
+
+void ClientGalleryApp::ToggleSelection(std::uint64_t id) {
+    const auto it = std::find(selection_.begin(), selection_.end(), id);
+    if (it == selection_.end())
+        selection_.push_back(id);
+    else
+        selection_.erase(it);
+    // 선택이 바뀌면 무장된 확인은 무효 — 다른 대상을 지우지 않게.
+    ClearConfirm();
+    frameDirty_ = true;
+}
+
+bool ClientGalleryApp::IsSelected(std::uint64_t id) const {
+    return std::find(selection_.begin(), selection_.end(), id) !=
+           selection_.end();
+}
+
+void ClientGalleryApp::ClearSelection() {
+    selection_.clear();
+    frameDirty_ = true;
+}
+
+bool ClientGalleryApp::ConfirmActive(ConfirmAction action) const {
+    return confirm_ == action &&
+           static_cast<std::int32_t>(SDL_GetTicks() - confirmUntilMs_) < 0;
+}
+
+void ClientGalleryApp::ArmConfirm(ConfirmAction action) {
+    confirm_ = action;
+    confirmUntilMs_ = SDL_GetTicks() + 5000;  // 2단 확인 창(§5.2)
+    frameDirty_ = true;
+}
+
+void ClientGalleryApp::ClearConfirm() {
+    confirm_ = ConfirmAction::None;
+    confirmUntilMs_ = 0;
+    frameDirty_ = true;
+}
+
 std::vector<const media::MediaItem*> ClientGalleryApp::VisibleItems() const {
     std::vector<const media::MediaItem*> out;
     out.reserve(items_.size());
@@ -654,7 +752,12 @@ void ClientGalleryApp::BuildUi(int w, int h) {
                 ImGui::Dummy(ImVec2(chipW, 26.0f));
             }
 
-            // 빈 상태 4종 + 타임라인.
+            // 빈 상태 4종 + 타임라인. 선택 모드에서는 하단 액션 바 높이를
+            // 예약한다 — 자식 창이 전체를 먹으면 바 버튼이 클릭을 못 받는다.
+            const float actionBarH = selectionMode_ ? 56.0f : 0.0f;
+            if (actionBarH > 0.0f)
+                ImGui::BeginChild("##gallery-body", ImVec2(0, -actionBarH));
+
             const std::vector<const media::MediaItem*> visible = VisibleItems();
             bool accessIssue = false;
             for (const media::MediaSource& s : sources_) {
@@ -692,6 +795,11 @@ void ClientGalleryApp::BuildUi(int w, int h) {
                                     nullptr, EmptyAction::None);
             } else {
                 BuildTimeline();
+            }
+
+            if (actionBarH > 0.0f) {
+                ImGui::EndChild();
+                BuildSelectionBar(w);
             }
         }
 
@@ -735,6 +843,9 @@ void ClientGalleryApp::BuildTopBar(int /*w*/) {
             items_.clear();
             staging_.clear();
             visibleIds_.clear();
+            selectionMode_ = false;
+            ClearSelection();
+            ClearConfirm();
             CloseFull();
             StartListQuery();
         }
@@ -746,12 +857,22 @@ void ClientGalleryApp::BuildTopBar(int /*w*/) {
     chip("영상", Filter::Videos);
     chip("휴지통", Filter::Trash);
 
+    // 선택 토글 + 폴더 — 우측 정렬(선택은 폴더 왼쪽).
     const float btnW = 64.0f;
-    const float localRight = ImGui::GetWindowSize().x - 12.0f - btnW;
-    ImGui::SameLine(localRight);
-    ImGui::SetCursorScreenPos(
-        ImVec2(ImGui::GetCursorScreenPos().x,
-               ImGui::GetCursorScreenPos().y + 6.0f));
+    const float gap = 8.0f;
+    const float folderX = ImGui::GetWindowSize().x - 12.0f - btnW;
+    const float selectX = folderX - gap - btnW;
+    const float btnY = ImGui::GetCursorScreenPos().y + 6.0f;
+    ImGui::SameLine(selectX);
+    ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, btnY));
+    if (ImGui::Button(selectionMode_ ? "취소" : "선택",
+                       ImVec2(btnW, 32.0f))) {
+        selectionMode_ = !selectionMode_;
+        ClearSelection();
+        ClearConfirm();
+    }
+    ImGui::SameLine(folderX);
+    ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, btnY));
     if (ImGui::Button("폴더", ImVec2(btnW, 32.0f))) openFolderPopup_ = true;
 }
 
@@ -801,6 +922,100 @@ void ClientGalleryApp::BuildFolderPopup() {
     ImGui::SameLine();
     if (ImGui::Button("닫기")) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
+}
+
+// 하단 선택 액션 바(§5.2) — 선택 모드에서만. [삭제]는 2단 확인을 거쳐
+// MediaMutate{op:trash,ids}를 보내고, 휴지통 필터에서는 [복원]/[비우기]를
+// 제공한다. 비우기는 첫 클릭 = 무장, 5초 안의 둘째 클릭 = confirm:1 실행.
+void ClientGalleryApp::BuildSelectionBar(int w) {
+    // 상단 바의 [취소](선택 토글)와 하단 [취소]가 같은 루트 창의 같은 라벨이면
+    // ImGui ID가 충돌한다 — 하단 바 전체를 고유 ID 스택 아래 둔다.
+    ImGui::PushID("##selection-bar");
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const auto& t = jk::theme::current();
+    ImFont* font = ImGui::GetFont();
+    const ImVec2 winPos = ImGui::GetWindowPos();
+    const ImVec2 winSize = ImGui::GetWindowSize();
+    const float barH = 44.0f;
+    const float leftX = winPos.x + 12.0f;
+    const float rightX = winPos.x + static_cast<float>(w) - 12.0f;
+    const float y = winPos.y + winSize.y - 12.0f - barH;
+
+    dl->AddRectFilled(ImVec2(leftX, y), ImVec2(rightX, y + barH),
+                       Col(t.launcherCellFace), 8.0f);
+    dl->AddRect(ImVec2(leftX, y), ImVec2(rightX, y + barH),
+                Col(t.launcherCellOutline), 8.0f);
+
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "선택 %zu개",
+                  selection_.size());
+    const ImVec2 ts = font->CalcTextSizeA(13.0f, FLT_MAX, 0.0f, buf);
+    dl->AddText(font, 13.0f,
+                ImVec2(leftX + 12.0f, y + (barH - ts.y) * 0.5f),
+                Col(t.widgetText), buf);
+    if (confirm_ != ConfirmAction::None) {
+        const char* hint = "한 번 더 누르면 실행됩니다 (5초 내)";
+        const ImVec2 hs = font->CalcTextSizeA(12.0f, FLT_MAX, 0.0f, hint);
+        dl->AddText(font, 12.0f,
+                    ImVec2(leftX + 12.0f + ts.x + 14.0f,
+                           y + (barH - hs.y) * 0.5f),
+                    Col(t.widgetText, 160), hint);
+    }
+
+    const float btnW = 84.0f;
+    const float btnH = 32.0f;
+    const float gap = 8.0f;
+    const float by = y + (barH - btnH) * 0.5f;
+    float bx = rightX - 12.0f - btnW;
+    const bool hasSel = !selection_.empty();
+
+    ImGui::SetCursorScreenPos(ImVec2(bx, by));
+    if (ImGui::Button("취소", ImVec2(btnW, btnH))) {
+        selectionMode_ = false;
+        ClearSelection();
+        ClearConfirm();
+    }
+    bx -= gap + btnW;
+
+    if (filter_ == Filter::Trash) {
+        const bool armed = ConfirmActive(ConfirmAction::Empty);
+        ImGui::SetCursorScreenPos(ImVec2(bx, by));
+        ImGui::BeginDisabled(!hasSel);
+        if (ImGui::Button(armed ? "비우기 확인" : "비우기",
+                          ImVec2(btnW, btnH))) {
+            if (armed) {
+                SendMutateIds("empty", selection_, true);
+                ClearConfirm();
+            } else {
+                ArmConfirm(ConfirmAction::Empty);
+            }
+        }
+        ImGui::EndDisabled();
+        bx -= gap + btnW;
+
+        ImGui::SetCursorScreenPos(ImVec2(bx, by));
+        ImGui::BeginDisabled(!hasSel);
+        if (ImGui::Button("복원", ImVec2(btnW, btnH))) {
+            SendMutateIds("restore", selection_, false);
+            ClearConfirm();
+        }
+        ImGui::EndDisabled();
+    } else {
+        const bool armed = ConfirmActive(ConfirmAction::Trash);
+        ImGui::SetCursorScreenPos(ImVec2(bx, by));
+        ImGui::BeginDisabled(!hasSel);
+        if (ImGui::Button(armed ? "삭제 확인" : "삭제",
+                          ImVec2(btnW, btnH))) {
+            if (armed) {
+                SendMutateIds("trash", selection_, false);
+                ClearConfirm();
+            } else {
+                ArmConfirm(ConfirmAction::Trash);
+            }
+        }
+        ImGui::EndDisabled();
+    }
+    ImGui::PopID();
 }
 
 void ClientGalleryApp::BuildEmptyState(const char* title, const char* hint,
@@ -928,10 +1143,16 @@ void ClientGalleryApp::BuildTimeline() {
                     ImGui::InvisibleButton("cell", ImVec2(cellW, cellH + labelH));
                 const bool hovered = ImGui::IsItemHovered();
                 if (hovered) ImGui::SetTooltip("%s", it.path.c_str());
-                if (clicked) clickedId = it.id;
+                if (clicked) {
+                    if (selectionMode_)
+                        ToggleSelection(it.id);  // 선택 모드 = 전체 보기 대신 토글
+                    else
+                        clickedId = it.id;
+                }
                 ImGui::PopID();
 
-                const bool selected = (it.id == selectedId_);
+                const bool selected =
+                    selectionMode_ ? IsSelected(it.id) : (it.id == selectedId_);
                 dl->AddRectFilled(ImVec2(x, cy), ImVec2(x + cellW, cy + cellH),
                                   faceCol, 8.0f);
                 if (const MediaTexture* mt = FindTexture(it.id)) {
@@ -952,6 +1173,28 @@ void ClientGalleryApp::BuildTimeline() {
                 if (selected)
                     dl->AddRect(ImVec2(x, cy), ImVec2(x + cellW, cy + cellH),
                                 selCol, 8.0f, 0, 2.0f);
+
+                // 휴지통 셀 구분(§5.2/§6) — 흐린 오버레이 + 좌상단 배지.
+                // 만료는 표시 규칙일 뿐 자동 unlink는 없다(복원 가능).
+                if (it.is_trashed) {
+                    dl->AddRectFilled(
+                        ImVec2(x, cy), ImVec2(x + cellW, cy + cellH),
+                        Col(t.appClearBg, 96), 8.0f);
+                    const bool expired =
+                        it.expires_at > 0 &&
+                        it.expires_at <
+                            static_cast<std::int64_t>(std::time(nullptr));
+                    const char* tag = expired ? "만료됨" : "휴지통";
+                    const ImVec2 gs =
+                        font->CalcTextSizeA(11.0f, FLT_MAX, 0.0f, tag);
+                    const float tw = gs.x + 12.0f;
+                    dl->AddRectFilled(ImVec2(x + 4.0f, cy + 4.0f),
+                                       ImVec2(x + 4.0f + tw, cy + 20.0f),
+                                       Col(t.appClearBg, 200), 4.0f);
+                    dl->AddText(font, 11.0f,
+                                ImVec2(x + 10.0f, cy + 6.0f),
+                                Col(t.widgetText), tag);
+                }
 
                 // 영상 길이 배지 — 우하단 28×16, 기본 타일 위.
                 if (it.kind == media::MediaKind::Video && it.duration_ms > 0) {

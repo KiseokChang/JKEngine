@@ -123,6 +123,20 @@ bool MediaStore::Remove(std::uint64_t id) {
     return true;
 }
 
+std::vector<std::uint64_t> MediaStore::RemoveSourceIdsNotIn(
+    const std::vector<std::uint32_t>& keepSourceIds) {
+    std::unordered_set<std::uint32_t> keep(keepSourceIds.begin(),
+                                           keepSourceIds.end());
+    std::vector<std::uint64_t> doomed;
+    doomed.reserve(items_.size());
+    for (const MediaItem& m : items_) {
+        if (keep.find(m.source_id) == keep.end()) doomed.push_back(m.id);
+    }
+    for (std::uint64_t id : doomed) Remove(id);
+    std::sort(doomed.begin(), doomed.end());
+    return doomed;
+}
+
 MediaQueryResult MediaStore::Query(const MediaQuery& q) const {
     MediaQueryResult out;
     out.generation = generation_;

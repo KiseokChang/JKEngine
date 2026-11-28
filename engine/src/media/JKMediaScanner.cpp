@@ -267,11 +267,14 @@ std::int64_t ToUnixSeconds(fs::file_time_type t) {
 }
 
 // 500ms 안정화 대기(스펙: 외부 쓰기 중인 파일은 pending). 스캔 시작 기준이
-// 아니라 호출 시점의 file_clock now와 비교한다 — mtime이 미래면 더 최근
-// 쓰기로 보고 pending.
+// 아니라 호출 시점의 file_clock now와 비교한다.
+// 미래 mtime은 시계 오차/다른 기기 복사일 수 있다 — 약 [-5s, 500ms) 창만
+// pending으로 본다. 그보다 먼 미래 값이 항목을 영원히 pending으로 숨기는
+// 것을 막는다(§4.5).
 bool IsPending(fs::file_time_type t) {
     using namespace std::chrono;
-    return (fs::file_time_type::clock::now() - t) < milliseconds(500);
+    const auto age = fs::file_time_type::clock::now() - t;
+    return age < milliseconds(500) && age >= milliseconds(-5000);
 }
 
 // ---- 촬영시각 ------------------------------------------------------------
@@ -435,12 +438,18 @@ void HandleFile(ScanCtx& ctx, const fs::directory_entry& entry) {
     const std::string ext = detail::ExtensionOf(path);
     const bool wantsExif = ext == ".jpg" || ext == ".jpeg";
     const bool wantsMp4 = ext == ".mp4" || ext == ".mov" || ext == ".m4v";
+    const bool wantsPng = ext == ".png";
     std::int64_t exif = 0;
     std::int64_t container = 0;
+    // 표시 메타(§4.2) — 실패는 0(미상) 유지. 이미지 width/height, 영상
+    // duration_ms. 스캔마다 다시 읽으므로 이전 값이 남지 않게 로컬에 모은다.
+    std::int32_t width = 0;
+    std::int32_t height = 0;
+    std::int64_t durationMs = 0;
     // EXIF Orientation(0x0112, 1..8)도 같은 JPEG 머리에서 스탬프한다. 실패 =
     // 0(미상) — 썸네일 서비스는 0을 "회전 없음"으로 소비한다.
     std::uint8_t orientation = 0;
-    if (wantsExif || wantsMp4) {
+    if (wantsExif || wantsMp4 || wantsPng) {
         Native reader;
         const OpenStatus rost = NativeOpen(path, false, &reader);
         if (rost == OpenStatus::NotFound) {
@@ -469,11 +478,24 @@ void HandleFile(ScanCtx& ctx, const fs::directory_entry& entry) {
                 ParseExifDateTimeOriginal(head + off, len, &exif);
                 ParseExifOrientation(head + off, len, &orientation);
             }
+            ParseJpegDimensions(head, got, &width, &height);
+        } else if (wantsPng) {
+            ParsePngDimensions(head, got, &width, &height);
         } else {
             ParseMp4CreationTime(head, got, &container);
+            ParseMp4DurationMs(head, got, &durationMs);
         }
     }
     item.orientation = orientation;
+    item.width = width;
+    item.height = height;
+    // duration_ms는 int32 필드 — 파서의 int64를 포화시킨다.
+    if (durationMs > INT32_MAX)
+        item.duration_ms = INT32_MAX;
+    else if (durationMs > 0)
+        item.duration_ms = static_cast<std::int32_t>(durationMs);
+    else
+        item.duration_ms = 0;
     item.captured_at =
         ChooseCapturedAt(exif, container, 0, item.mtime, &item.captured_src);
 

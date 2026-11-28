@@ -141,11 +141,14 @@ bool SaveMediaSnapshot(const MediaSnapshot& s, const std::string& path,
     out.reserve(160 + s.items.size() * 256);
     out += "{\"schema\":";
     out += std::to_string(s.schema);
-    out += ",\"epoch\":";
+    // 64비트 top-level 값도 문자열 정본(와이어/항목과 같은 규약). 판독기는
+    // QuickJS GetInt64가 숫자 문자열을 수용하므로 구 bare-number 스냅샷과
+    // 같은 경로로 읽는다.
+    out += ",\"epoch\":\"";
     out += std::to_string(s.epoch);
-    out += ",\"generation\":";
+    out += "\",\"generation\":\"";
     out += std::to_string(s.generation);
-    out += ",\"items\":[";
+    out += "\",\"items\":[";
     for (std::size_t i = 0; i < s.items.size(); ++i) {
         const MediaItem& it = s.items[i];
         if (i != 0) out += ',';
@@ -194,9 +197,9 @@ bool SaveMediaSnapshot(const MediaSnapshot& s, const std::string& path,
         out += jk::json::Quote(it.poster_key);
         out += '}';
     }
-    out += "],\"next_id\":";
+    out += "],\"next_id\":\"";
     out += std::to_string(s.next_id);
-    out += '}';
+    out += "\"}";
     if (!WriteAtomic(path, out, err)) return false;
     if (err != nullptr) err->clear();
     return true;

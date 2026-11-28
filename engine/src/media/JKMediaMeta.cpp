@@ -227,12 +227,20 @@ bool BoxTypeIs(const std::uint8_t* p, const char* lit) {
            p[3] == static_cast<std::uint8_t>(lit[3]);
 }
 
-// [begin,end) 구간의 상자를 순회한다. mvhd를 찾으면 found/creation을 채우고
-// true. 컨테이너(moov/trak/mdia)는 재귀. 손상(크기 8 미만·구간 초과·자투리
+// mvhd에서 뽑은 표시 메타. creation = 1904 epoch 초(원값), timescale/dutation
+// = 길이 계산 입력. found=false면 mvhd 부재.
+struct MvhdInfo {
+    bool found = false;
+    std::uint64_t creation = 0;
+    std::uint32_t timescale = 0;
+    std::uint64_t duration = 0;
+};
+
+// [begin,end) 구간의 상자를 순회한다. mvhd를 찾으면 out을 채우고 true.
+// 컨테이너(moov/trak/mdia)는 재귀. 손상(크기 8 미만·구간 초과·자투리
 // 바이트)은 false — fail-closed.
 bool WalkMp4Boxes(const std::uint8_t* data, std::size_t begin,
-                  std::size_t end, int depth, bool* found,
-                  std::uint64_t* creation) {
+                  std::size_t end, int depth, MvhdInfo* out) {
     if (depth > 8) return false;
     std::size_t pos = begin;
     while (pos < end) {
@@ -254,24 +262,38 @@ bool WalkMp4Boxes(const std::uint8_t* data, std::size_t begin,
             const std::size_t payload = static_cast<std::size_t>(size) - header;
             if (payload < 4) return false;
             const std::uint8_t version = p[0];
+            // creation_time만 필요하면 짧은 mvhd도 유효하다(구 셀프테스트의
+            // 8바이트 payload). timescale/duration은 그 필드가 실제로 있을
+            // 때만 읽는다 — duration 파서는 timescale==0을 실패로 본다.
             if (version == 0) {
+                // version/flags(4) + creation(4) + modification(4) +
+                // timescale(4) + duration(4)
                 if (payload < 8) return false;
-                *creation = ReadU32BE(p + 4);
+                out->creation = ReadU32BE(p + 4);
+                if (payload >= 20) {
+                    out->timescale = ReadU32BE(p + 12);
+                    out->duration = ReadU32BE(p + 16);
+                }
             } else if (version == 1) {
+                // version/flags(4) + creation(8) + modification(8) +
+                // timescale(4) + duration(8)
                 if (payload < 12) return false;
-                *creation = ReadU64BE(p + 4);
+                out->creation = ReadU64BE(p + 4);
+                if (payload >= 32) {
+                    out->timescale = ReadU32BE(p + 20);
+                    out->duration = ReadU64BE(p + 24);
+                }
             } else {
                 return false;
             }
-            *found = true;
+            out->found = true;
             return true;
         }
         if (BoxTypeIs(type, "moov") || BoxTypeIs(type, "trak") ||
             BoxTypeIs(type, "mdia")) {
-            if (!WalkMp4Boxes(data, pos + header, pos + size, depth + 1,
-                              found, creation))
+            if (!WalkMp4Boxes(data, pos + header, pos + size, depth + 1, out))
                 return false;
-            if (*found) return true;
+            if (out->found) return true;
         }
         pos += static_cast<std::size_t>(size);
     }
@@ -283,16 +305,104 @@ bool WalkMp4Boxes(const std::uint8_t* data, std::size_t begin,
 bool ParseMp4CreationTime(const std::uint8_t* data, std::size_t n,
                           std::int64_t* out) {
     if (data == nullptr || out == nullptr || n < 8) return false;
-    bool found = false;
-    std::uint64_t creation = 0;
-    if (!WalkMp4Boxes(data, 0, n, 0, &found, &creation)) return false;
-    if (!found) return false;
+    MvhdInfo info;
+    if (!WalkMp4Boxes(data, 0, n, 0, &info)) return false;
+    if (!info.found) return false;
     // 1904-01-01 → 1970-01-01 차이. int64 표현을 넘는 값은 손상으로 본다.
     constexpr std::uint64_t kUnixFrom1904 = 2082844800ULL;
-    if (creation > static_cast<std::uint64_t>(INT64_MAX)) return false;
-    *out = static_cast<std::int64_t>(creation) -
+    if (info.creation > static_cast<std::uint64_t>(INT64_MAX)) return false;
+    *out = static_cast<std::int64_t>(info.creation) -
            static_cast<std::int64_t>(kUnixFrom1904);
     return true;
+}
+
+bool ParseMp4DurationMs(const std::uint8_t* data, std::size_t n,
+                        std::int64_t* out) {
+    if (data == nullptr || out == nullptr || n < 8) return false;
+    MvhdInfo info;
+    if (!WalkMp4Boxes(data, 0, n, 0, &info)) return false;
+    if (!info.found || info.timescale == 0) return false;
+    // duration * 1000 오버플로 가드. timescale로 나눈 ms가 int64를 넘으면
+    // 손상으로 본다(항목 필드는 int32 — 아래에서 포화).
+    if (info.duration > UINT64_MAX / 1000ULL) return false;
+    const std::uint64_t ms =
+        (info.duration * 1000ULL) / static_cast<std::uint64_t>(info.timescale);
+    if (ms > static_cast<std::uint64_t>(INT64_MAX)) return false;
+    *out = static_cast<std::int64_t>(ms);
+    return true;
+}
+
+bool ParsePngDimensions(const std::uint8_t* data, std::size_t n,
+                        std::int32_t* width, std::int32_t* height) {
+    if (data == nullptr || width == nullptr || height == nullptr || n < 24)
+        return false;
+    static const std::uint8_t kSig[8] = {0x89, 'P', 'N', 'G',
+                                         '\r', '\n', 0x1A, '\n'};
+    if (std::memcmp(data, kSig, sizeof kSig) != 0) return false;
+    // 첫 청크는 길이 13의 IHDR이어야 한다(스펙 고정).
+    if (!(data[8] == 0 && data[9] == 0 && data[10] == 0 && data[11] == 13))
+        return false;
+    if (!(data[12] == 'I' && data[13] == 'H' && data[14] == 'D' &&
+          data[15] == 'R'))
+        return false;
+    const std::uint32_t w = ReadU32BE(data + 16);
+    const std::uint32_t h = ReadU32BE(data + 20);
+    if (w == 0 || h == 0 || w > static_cast<std::uint32_t>(INT32_MAX) ||
+        h > static_cast<std::uint32_t>(INT32_MAX))
+        return false;
+    *width = static_cast<std::int32_t>(w);
+    *height = static_cast<std::int32_t>(h);
+    return true;
+}
+
+bool ParseJpegDimensions(const std::uint8_t* data, std::size_t n,
+                         std::int32_t* width, std::int32_t* height) {
+    if (data == nullptr || width == nullptr || height == nullptr || n < 4)
+        return false;
+    if (data[0] != 0xFF || data[1] != 0xD8) return false;
+    std::size_t pos = 2;
+    while (pos < n) {
+        if (data[pos] != 0xFF) return false;  // 마커 정렬 깨짐 = 손상
+        std::size_t markerPos = pos;
+        while (markerPos + 1 < n && data[markerPos + 1] == 0xFF) ++markerPos;
+        if (markerPos + 1 >= n) return false;
+        const std::uint8_t marker = data[markerPos + 1];
+        // 길이 없는 스탠드얼론 마커.
+        if (marker == 0xD8 || marker == 0x01 ||
+            (marker >= 0xD0 && marker <= 0xD7)) {
+            pos = markerPos + 2;
+            continue;
+        }
+        // SOS(0xDA) 전에 프레임 헤더가 없으면 크기를 알 수 없다.
+        if (marker == 0xD9 || marker == 0xDA) return false;
+        if (markerPos + 4 > n) return false;
+        const std::size_t segLen =
+            (static_cast<std::size_t>(data[markerPos + 2]) << 8) |
+            data[markerPos + 3];
+        if (segLen < 2 || markerPos + 2 + segLen > n) return false;
+        // SOF0..SOF15 중 DHT(0xC4)/JPG(0xC8)/DAC(0xCC)는 프레임 헤더가 아니다.
+        const bool isSof = marker >= 0xC0 && marker <= 0xCF &&
+                           marker != 0xC4 && marker != 0xC8 &&
+                           marker != 0xCC;
+        if (isSof) {
+            // payload = length(2) + precision(1) + height(2) + width(2) + ...
+            if (segLen < 7) return false;
+            const std::uint32_t h =
+                (static_cast<std::uint32_t>(data[markerPos + 5]) << 8) |
+                data[markerPos + 6];
+            const std::uint32_t w =
+                (static_cast<std::uint32_t>(data[markerPos + 7]) << 8) |
+                data[markerPos + 8];
+            if (w == 0 || h == 0 || w > static_cast<std::uint32_t>(INT32_MAX) ||
+                h > static_cast<std::uint32_t>(INT32_MAX))
+                return false;
+            *width = static_cast<std::int32_t>(w);
+            *height = static_cast<std::int32_t>(h);
+            return true;
+        }
+        pos = markerPos + 2 + segLen;
+    }
+    return false;
 }
 
 }  // namespace jk::media

@@ -22,6 +22,14 @@ std::string StateDir();
 std::string SettingsKvPath();
 std::string NotesPath();
 
+// 레거시 "/state" → 새 `<exeDir>/state` 1회 복사(중요 5).
+// pre-fix 버그는 exe-dir 절단 실패로 `StateDir()`가 드라이브 루트의 `/state`를
+// 가리켰다. 새 디렉터리에 아직 없는 파일만, 덮어쓰기 없이 복사한다:
+// settings.json / permissions.json / trust.json / notes.json / theme.json.
+// media_index.json·로그는 복사하지 않는다(인덱스는 재스캔이 정본). 멱등·
+// 실패 내성 — 복사 실패는 무시하고 계속한다. 반환 = 복사한 파일 수.
+int MigrateLegacyStateDir(const std::string& newDir);
+
 // 지문 형식: 정확히 "sha256:" + 64 소문자 hex(로더 형식 — docs/37).
 bool ValidFingerprint(const std::string& fp);
 

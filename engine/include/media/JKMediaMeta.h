@@ -46,6 +46,26 @@ bool ParseMp4CreationTime(const std::uint8_t* data, std::size_t n,
 bool ParseExifOrientation(const std::uint8_t* data, std::size_t n,
                           std::uint8_t* out);
 
+// ---- 표시 메타(§4.2 width/height/duration_ms) --------------------------
+// 갤러리 전체 보기의 메타 행과 영상 길이 배지의 근거. 실패 = false + 출력
+// 미변경(0 유지) — 손상 파일이 항목을 오염시키지 않는다.
+
+// PNG: 8바이트 시그니처 + 첫 IHDR 청크(width/height, 빅엔디언). 길이/타입
+// 검사를 통과한 0이 아닌 값만 성공(음수·0 = 손상).
+bool ParsePngDimensions(const std::uint8_t* data, std::size_t n,
+                        std::int32_t* width, std::int32_t* height);
+
+// JPEG: 마커열을 걸어 SOFn(0xC0..0xCF 중 DHT/JPG/DAC 제외)의 세로/가로를
+// 읽는다. SOS/EOI 전에 프레임 헤더가 없거나 경계가 깨지면 false.
+bool ParseJpegDimensions(const std::uint8_t* data, std::size_t n,
+                         std::int32_t* width, std::int32_t* height);
+
+// MP4: `mvhd`의 version 0/1에서 timescale·duration을 읽어 ms로 변환한다.
+// timescale 0·오버플로·상자 손상 = false. duration이 0이면 성공 시에도
+// *out=0(미상 길이)이다.
+bool ParseMp4DurationMs(const std::uint8_t* data, std::size_t n,
+                        std::int64_t* out);
+
 }  // namespace jk::media
 
 #endif  // JKMEDIAMETA_H

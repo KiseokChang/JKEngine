@@ -75,10 +75,20 @@
 
 ### 4.1 셀프테스트 (`engine/build/jkdesktop.exe test`)
 
-- `AppSelfTest: 0 failure(s)` — `[PASS]` 1108행, `[FAIL]` 0행(그중 `media-*` 83행).
-- 빌드: `jkdesktop jkwinserver jkapp_gallery` RC=0, `jkx_packages` RC=0.
-- 배포 게이트(레슨 18): `apps/gallery.jkx` mtime `1795872410` >
-  `jkapp_gallery.dll` mtime `1795872132` (재팩 확인).
+- 최종 수정 웨이브(2026-11-28): `AppSelfTest: 0 failure(s)` — `[PASS]` 1,122행,
+  `[FAIL]` 0행(그중 `media-*` 97행). 종전 1,108/83에서 Important 3/4/6과
+  Minor(스냅샷 따옴표) 검증이 늘었다: `media-4a4`(PNG/JPEG/MP4 표시 메타),
+  `media-7c`(소스 제거 purge), `media-7d`(empty 정책) 등.
+- 성능 증거(같은 실행 stdout):
+  - `[BENCH] media query p95 = 0.260 ms (items=10000, n=100, sink=20000)` —
+    1만 항목, limit 200, 정렬 쿼리 100회. 회귀 가드 20ms(수용 기준 5ms와 별개).
+  - `[BENCH] media snapshot load = 98.406 ms (items=10000)` — 회귀 가드 300ms.
+  - **첫 그리드 페인트 300ms는 면제(waiver)**: 셀프테스트에는 창·렌더가 없어
+    측정 불가. 후속 프로브 과제이며, 측정 전 PASS로 주장하지 않는다(§7.3).
+- 빌드: `jkdesktop jkwinserver jkapp_gallery` RC=0, `jkx_packages` RC=0,
+  빌드 경고 0.
+- 배포 게이트(레슨 18): `apps/gallery.jkx` 재팩 후 프로브가 새 DLL을 스폰하는지
+  mtime 비교로 확인(이번 회차 `jkx_packages` 28/28 재팩, 프로브 2회 통과).
 
 ### 4.2 `probe_media_index.ps1` (2회 연속 ALL PASS, 리뷰 라운드 1 반영)
 
@@ -104,6 +114,12 @@
 ### 4.3 `probe_gallery_media.ps1` (2회 연속 ALL PASS)
 
 - 인덱스: 등록 소스의 PNG 5장 `captured_at` 3일 분포 → count=5(감시 경로).
+- **결정적 픽스처(최종 수정 웨이브):** violet/ochre 2장은 `mtime`을 **내일**로
+  찍어 실제 `state/screenshots`(세션마다 늘어나는 "오늘" 캡처)보다 항상 위에
+  정렬되게 한다. 이 조정 전에는 실제 캡처 수가 늘면서 4-date-rows가 52px로
+  실패했다(제품 회귀 아님, 환경 잡음). 먼 미래 mtime은 pending으로 영구
+  숨기지 않는다 — 스캐너 창이 약 `[-5s, 500ms)`이기 때문이다(Minor 수정).
+  조정 후 실측: 5색 전부 1,600px대, `color_y_spread=210px`.
 - 표면: 720x560, `list_windows` rect 320,92, **pid/제목 교차 확인**
   (run A pid=15892, run B pid=10836).
 - 렌더: 5색 계열 모두 50px 이상(teal 1607, crimson 1607, violet 1602,
@@ -121,6 +137,11 @@
   오른쪽 스크롤바, 서버가 그리는 최소화/닫기 크롬, 하단 작업표시줄의 `갤러리`
   활성 버튼. 테스트 5장 뒤로 사용자 `state/screenshots`(2026-10-05 스냅샷)이
   이어진다 — 인덱스가 두 소스를 합쳐 보여준다는 증거.
+- 최종 수정 웨이브 캡처: `shots/gallery_selection_final.png` — 상단 `선택`이
+  `취소`로 바뀌고, 선택한 첫 셀에 파란 링, 하단 액션 바 `선택 1개 [삭제]
+  [취소]`가 뜬다. 이 캡처로 잡은 실제 결함 1건: 상단 `[취소]`와 하단
+  `[취소]`가 같은 루트 창의 같은 라벨이라 ImGui ID 충돌(디버그 팝업)이 났고,
+  하단 바를 `PushID("##selection-bar")`로 감싸 해결했다.
 
 ### 4.4 기존 회귀 `probe_app_tools.ps1` (1회, 라운드 1 갱신 후 ALL PASS)
 
@@ -136,7 +157,30 @@
 
 ## 5. 알려진 한계/이월
 
-- 휴지통 자동 삭제 없음(30일은 표시 규칙). `[비우기]`만 실제 unlink.
+- **휴지통 UI는 최종 수정 웨이브에서 구현됐다(종전 문서의 "[비우기]만 unlink"
+  문구는 UI가 없다는 사실을 흐렸다 — 정정).** 갤러리 상단 `선택` 토글 →
+  셀 클릭 토글(선택 링) → 하단 액션 바. 일반 필터는 `[삭제]`(2단 확인, 5초) →
+  `MediaMutate{op:trash,ids}`; 휴지통 필터는 `[복원]`(즉시)과
+  `[비우기]`(2단 확인) → `MediaMutate{op:empty,ids,confirm:1}`. 휴지통 셀은
+  흐린 오버레이 + `휴지통`/`만료됨` 배지로 구분한다.
+- **empty 서버 정책:** `confirm:1`이 없으면 `{"ok":false,"error":
+  "confirm_required"}`로 변경 없이 거부하고, 요청 항목 소유 소스가
+  `Offline`/`PermissionDenied`면 `{"ok":false,"error":"unavailable"}`로
+  거부한다. 실제 unlink는 그 뒤에만 일어나며 매 건을 stderr에 기록한다.
+  소스가 `Ok`인데 파일이 이미 없으면 성공(레코드 제거)으로 본다. 자동
+  삭제는 여전히 없다 — 30일은 표시 규칙이고 영구 삭제는 사용자의 2단 확인뿐.
+- **소스 제거 purge:** `remove_source`/`reload_sources`가 소스 집합을
+  재구축한 뒤, 새 집합 밖 `source_id` 항목(휴지통 포함)을 저장소 락 안에서
+  제거하고 세대 증가 + `media.changed` 이벤트 + 스냅샷 저장을 한다. 프로브
+  실측: teardown `remove_source` 응답 `{"ok":true,"op":"remove_source",
+  "purged":1003}`.
+- **표시 메타:** PNG IHDR / JPEG SOFn / MP4 `mvhd`(v0/v1)에서
+  width/height/duration_ms를 스캔 시 채운다. 실패는 0 유지 — 영상 배지와
+  전체 보기 메타 행이 이제 실제 값으로 뜬다.
+- **상태 디렉터리 이관:** 서버 기동 시 새 `<exeDir>/state`에 없는
+  settings/permissions/trust/notes/theme 파일만 레거시 `"/state"`
+  (드라이브 루트)에서 덮어쓰기 없이 1회 복사한다. `media_index.json`/로그는
+  복사하지 않는다(재스캔이 정본).
 - 전체 스캔 중 부분 결과 미노출 — 완료 시점 교체만(v1.1 개선 후보).
 - 이벤트 배열 상한 2000 + `truncated=true`; 초과분은 앱이 `resync`로 수렴.
 - 썸네일 배치는 서버 전역 최신 1개 — 갤러리 다중 창/다중 앱 동시 사용은
@@ -163,6 +207,12 @@
   필요. 중첩 프로브의 한국어 표면 제목 하드코딩도 같은 부류다.
 - **배포 게이트**: DLL 변경 후 `jkx_packages` 재팩 없이 프로브하면 구 MODL이
   스폰되어 "픽스 실패"로 오판한다(레슨 18, 이번에도 mtime 비교로 확인).
+- **ImGui 라벨 ID 충돌**: 같은 루트 창(같은 ID 스택)에 같은 라벨 버튼이 둘
+  이상이면 디버그 빌드가 "conflicting ID" 팝업을 띄우고 입력을 막는다. 상단
+  `[취소]`/하단 `[취소]`처럼 역할이 다른 중복 라벨은 `PushID`로 스코프를
+  나눈다. 스크린샷 캡처가 아니면 놓쳤을 회귀였다.
+- **PS5.1 클릭 캡처**: 마우스 down/up을 같은 프레임에 보내면 ImGui가 클릭으로
+  보지 않는다. down과 up 사이에 최소 한 프레임(≈90ms)을 둔다.
 
 ## 7. 재현
 

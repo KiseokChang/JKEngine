@@ -5,6 +5,9 @@
 #include <fs/JKFs.h>
 #include <cstdio>
 #include <filesystem>
+#include <set>
+#include <string>
+#include <vector>
 
 namespace jk {
 namespace server {
@@ -65,6 +68,57 @@ std::string SettingsKvPath() {
 std::string NotesPath() {
     const std::string dir = ExeDirNoSlash();
     return dir + "/state/notes.json";
+}
+
+int MigrateLegacyStateDir(const std::string& newDir) {
+    if (newDir.empty()) return 0;
+    namespace fsys = std::filesystem;
+    std::error_code ec;
+    const fsys::path dstDir(newDir);
+    fsys::create_directories(dstDir, ec);  // StateDir이 이미 만들지만 멱등
+
+    // 후보: (a) cwd 드라이브 루트의 /state — 버그 당시 실제 쓰기 위치,
+    //       (b) 새 state 디렉터리의 드라이브 루트 /state — cwd가 다른
+    //           드라이브일 때의 안전망.
+    std::vector<fsys::path> candidates;
+    std::error_code cwdEc;
+    const fsys::path cwd = fsys::current_path(cwdEc);
+    if (!cwdEc && !cwd.root_path().empty())
+        candidates.push_back(cwd.root_path() / "state");
+    const fsys::path root = dstDir.root_path();
+    if (!root.empty()) candidates.push_back(root / "state");
+
+    static const char* const kFiles[] = {"settings.json", "permissions.json",
+                                         "trust.json", "notes.json",
+                                         "theme.json"};
+    const std::string dstCanon = dstDir.generic_string();
+    std::set<std::string> visited;
+    int copied = 0;
+    for (const fsys::path& legacy : candidates) {
+        const std::string canon = legacy.generic_string();
+        if (canon == dstCanon) continue;  // 같은 디렉터리 = 자기 복사 금지
+        if (!visited.insert(canon).second) continue;
+        std::error_code dirEc;
+        if (!fsys::is_directory(legacy, dirEc) || dirEc) continue;
+        for (const char* name : kFiles) {
+            const fsys::path src = legacy / name;
+            const fsys::path dst = dstDir / name;
+            std::error_code srcEc;
+            if (!fsys::is_regular_file(src, srcEc) || srcEc) continue;
+            std::error_code dstEc;
+            if (fsys::exists(dst, dstEc) && !dstEc) continue;  // 덮어쓰기 금지
+            std::error_code copyEc;
+            fsys::copy_file(src, dst, fsys::copy_options::skip_existing,
+                            copyEc);
+            if (copyEc) continue;  // 실패 내성 — 다음 파일/부팅으로
+            ++copied;
+        }
+    }
+    if (copied > 0)
+        std::fprintf(stderr,
+                     "state: migrated %d legacy /state file(s) into '%s'\n",
+                     copied, newDir.c_str());
+    return copied;
 }
 
 bool ValidFingerprint(const std::string& fp) {

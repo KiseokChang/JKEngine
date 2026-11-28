@@ -88,6 +88,13 @@ public:
     // 쓰지 않는다 — §4.3). reload_sources는 재구축, rescan은 재스캔만. 모두
     // {"ok":true,"op":...} 즉답(파일 쓰기 실패 = 빈 응답 = ok 0).
     // 입력: {"op":"add_source","path":"C:/pics"} / {"op":"trash","ids":[...]}
+    //
+    // empty 서버 정책(§4.2/§5.2): {"confirm":1} 없이는 아무것도 지우지 않고
+    // {"ok":false,"error":"confirm_required"}로 답한다. 요청 항목의 소스가
+    // Offline/PermissionDenied면 {"ok":false,"error":"unavailable"}로 변경
+    // 없이 거부한다. 실제 unlink는 그 뒤에만 일어나며 매 건을 stderr에
+    // 기록한다. 소스가 Ok인데 파일이 이미 없으면 "이미 사라짐"으로 성공
+    // 처리하고 레코드를 지운다.
     void HandleMutate(const std::string& json, std::string* reply);
 
     // {"ids":[...],"class":"cell"|"view"} → 최신 ThumbWanted 배치 교체.
@@ -115,8 +122,16 @@ public:
     // 테스트 전용 — HandleQuery/HandleThumbWanted가 이 저장소를 읽는다.
     void SetStoreForTest(media::MediaStore* store);
 
+    // 테스트 전용 — 소스 집합을 주입한다. purge=true면 실제 remove_source/
+    // reload_sources와 같은 "새 집합 밖 항목 제거 + 세대 증가 + 이벤트"를
+    // 수행한다. 반환 = purge된 항목 수. 상태 없는 단일 스레드 전제.
+    int SetSourcesForTest(std::vector<media::MediaSource> sources, bool purge);
+
 private:
     void ScanLoop();
+    // 호출자 mu_ 보유. sources_에 없는 source_id 항목을 제거하고, 제거가
+    // 있으면 세대를 올리고 media.changed diff를 큐잉한다. 반환 = 제거 수.
+    int PurgeItemsForRemovedSourcesLocked();
     void RunScanPass();
     // 감시/NotifyWritten이 모은 경로를 증분 반영한다. stablePaths는 pending
     // 판정을 끄는 즉시 확정 집합(NotifyWritten). 디렉터리/소스 루트 경로는

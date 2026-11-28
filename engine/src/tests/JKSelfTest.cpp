@@ -10374,6 +10374,18 @@ int RunAppSelfTest() {
                   out.items[0].identity_ino == 22 &&
                   out.next_id == 9,
               "media-3a: snapshot roundtrip (UTF-8 path)");
+        // top-level 64비트 값도 문자열 정본 — QuickJS GetInt64가 숫자 문자열을
+        // 수용하므로 구 bare-number 스냅샷과 같은 판독 경로다.
+        {
+            std::ifstream in(p);
+            std::stringstream ss;
+            ss << in.rdbuf();
+            const std::string text = ss.str();
+            check(text.find("\"epoch\":\"") != std::string::npos &&
+                      text.find("\"generation\":\"") != std::string::npos &&
+                      text.find("\"next_id\":\"") != std::string::npos,
+                  "media-3a: top-level counters quoted");
+        }
         { std::FILE* f = std::fopen(p.c_str(), "wb"); std::fputs("{broken", f); std::fclose(f); }
         check(!LoadMediaSnapshot(p, &out, &err) && err == "corrupt",
               "media-3b: corrupt snapshot rejected");
@@ -10479,6 +10491,78 @@ int RunAppSelfTest() {
         check(ParseMp4CreationTime(mp4, sizeof mp4, &t) && t == 1700000000,
               "media-4a3: mp4 mvhd creation_time");
         check(!ParseMp4CreationTime(bad, sizeof bad, &t), "media-4a3: mp4 garbage rejected");
+    }
+
+    // [스펙 §4.2] 표시 메타 파서 — PNG IHDR / JPEG SOF0 / MP4 mvhd duration
+    // (version 0/1). 손상 입력은 fail-closed(출력 미변경).
+    {
+        using namespace jk::media;
+        std::int32_t w = -1, h = -1;
+        // PNG 시그니처 + 길이 13 + IHDR + 640x480.
+        const std::uint8_t png[24] = {
+            0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n',
+            0, 0, 0, 13, 'I', 'H', 'D', 'R',
+            0, 0, 0x02, 0x80,  // 640
+            0, 0, 0x01, 0xE0   // 480
+        };
+        check(ParsePngDimensions(png, sizeof png, &w, &h) && w == 640 &&
+                  h == 480,
+              "media-4a4: png IHDR dimensions");
+        check(!ParsePngDimensions(png, 12, &w, &h),
+              "media-4a4: png truncated rejected");
+
+        // JPEG: SOI + SOF0(len 17, precision 8, h=300, w=400) + EOI.
+        const std::uint8_t jpg[] = {
+            0xFF, 0xD8,
+            0xFF, 0xC0, 0x00, 0x11, 0x08, 0x01, 0x2C, 0x01, 0x90,
+            0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x00, 0x03, 0x11,
+            0x00, 0xFF, 0xD9
+        };
+        w = -1;
+        h = -1;
+        check(ParseJpegDimensions(jpg, sizeof jpg, &w, &h) && w == 400 &&
+                  h == 300,
+              "media-4a4: jpeg SOF0 dimensions");
+        const std::uint8_t jpgBad[] = {0xFF, 0xD8, 0xFF, 0xDA, 0, 2};
+        check(!ParseJpegDimensions(jpgBad, sizeof jpgBad, &w, &h),
+              "media-4a4: jpeg without SOF rejected");
+
+        // MP4 mvhd version 0: timescale 1000, duration 5000 → 5000ms.
+        // payload = flags(4) + creation(4) + modification(4) + timescale(4) +
+        // duration(4) = 20바이트, 상자 헤더 8 → 크기 28.
+        std::uint8_t mvhd0[28] = {
+            0, 0, 0, 28, 'm', 'v', 'h', 'd',
+            0, 0, 0, 0,              // version/flags
+            0, 0, 0, 0,              // creation
+            0, 0, 0, 0,              // modification
+            0, 0, 0x03, 0xE8,        // timescale 1000
+            0, 0, 0x13, 0x88         // duration 5000
+        };
+        std::int64_t ms = -1;
+        check(ParseMp4DurationMs(mvhd0, sizeof mvhd0, &ms) && ms == 5000,
+              "media-4a4: mp4 mvhd v0 duration_ms");
+
+        // version 1: creation/modification 8바이트, timescale 90000,
+        // duration 180000 → 2000ms. payload 32 + 헤더 8 = 40.
+        std::uint8_t mvhd1[40] = {
+            0, 0, 0, 40, 'm', 'v', 'h', 'd',
+            1, 0, 0, 0,                          // version=1 + flags
+            0, 0, 0, 0, 0, 0, 0, 0,             // creation(8)
+            0, 0, 0, 0, 0, 0, 0, 0,             // modification(8)
+            0, 0x01, 0x5F, 0x90,               // timescale 90000
+            0, 0, 0, 0, 0, 0x02, 0xBF, 0x20    // duration 180000
+        };
+        ms = -1;
+        check(ParseMp4DurationMs(mvhd1, sizeof mvhd1, &ms) && ms == 2000,
+              "media-4a4: mp4 mvhd v1 duration_ms");
+        std::uint8_t zeroScale[28] = {};
+        std::memcpy(zeroScale, mvhd0, sizeof mvhd0);
+        zeroScale[8 + 4 + 8] = 0;  // timescale 상위 바이트만 0으로
+        zeroScale[8 + 4 + 9] = 0;
+        zeroScale[8 + 4 + 10] = 0;
+        zeroScale[8 + 4 + 11] = 0;
+        check(!ParseMp4DurationMs(zeroScale, sizeof zeroScale, &ms),
+              "media-4a4: mp4 zero timescale rejected");
     }
 
     // [스펙 2026-11-28-media-index-gallery-design §4.3] 스캐너 — 재귀 열거,
@@ -10856,6 +10940,184 @@ int RunAppSelfTest() {
         check(src.size() == src2.size() && src[0].id == src2[0].id,
               "media-7b: source ids deterministic");
         fs::remove_all(dir, ec);
+    }
+
+    // [중요 2] 소스 제거 purge — 남은 소스 집합 밖 항목(휴지통 포함)은
+    // 사라지고 세대가 증가한다. 실제 remove_source/reload_sources 경로와
+    // 같은 서비스 헬퍼를 SetStoreForTest로 결정적으로 단정한다.
+    {
+        using namespace jk::media;
+        MediaStore st;
+        MediaItem aItem;
+        aItem.path = "keep.png";
+        aItem.kind = MediaKind::Image;
+        aItem.source_id = 11;
+        aItem.captured_at = 1;
+        const std::uint64_t keepId = st.Upsert(aItem)->id;
+        MediaItem bItem;
+        bItem.path = "gone.png";
+        bItem.kind = MediaKind::Image;
+        bItem.source_id = 22;
+        bItem.captured_at = 2;
+        bItem.is_trashed = true;  // 소스가 사라지면 휴지통도 정본 경로가 없다
+        const std::uint64_t goneId = st.Upsert(bItem)->id;
+
+        jk::server::MediaService svc;
+        svc.SetStoreForTest(&st);
+        MediaSource a;
+        a.id = 11;
+        MediaSource b;
+        b.id = 22;
+        svc.SetSourcesForTest({ a, b }, false);
+        const std::uint64_t gen0 = st.generation();
+        const int purged = svc.SetSourcesForTest({ a }, true);
+        check(purged == 1 && st.Get(goneId) == nullptr &&
+                  st.Get(keepId) != nullptr && st.generation() > gen0,
+              "media-7c: removed source purge drops orphan items");
+    }
+
+    // [중요 4] MediaMutate 서버 정책 — empty는 confirm:1 없이는 거부하고,
+    // Offline/PermissionDenied 소스는 변경 없이 거부한다. Ok 소스의 이미
+    // 사라진 파일은 성공으로 보고 레코드를 지운다.
+    {
+        using namespace jk::media;
+        const std::string missing =
+            "X:/jk_media_selftest_absent/gone.png";  // 존재하지 않음
+        MediaStore st;
+        MediaItem ti;
+        ti.path = missing;
+        ti.kind = MediaKind::Image;
+        ti.source_id = 7;
+        ti.is_trashed = true;
+        ti.trashed_at = 1;
+        ti.expires_at = TrashExpiresAt(1);
+        const std::uint64_t id = st.Upsert(ti)->id;
+        jk::server::MediaService svc;
+        svc.SetStoreForTest(&st);
+        MediaSource ok;
+        ok.id = 7;
+        ok.status = MediaSource::Status::Ok;
+        svc.SetSourcesForTest({ ok }, false);
+
+        std::string reply;
+        svc.HandleMutate("{\"op\":\"empty\",\"ids\":[\"" +
+                             std::to_string(id) + "\"]}",
+                         &reply);
+        check(reply.find("confirm_required") != std::string::npos &&
+                  st.Get(id) != nullptr,
+              "media-7d: empty requires confirm:1");
+        svc.HandleMutate("{\"op\":\"empty\",\"ids\":[\"" +
+                             std::to_string(id) + "\"],\"confirm\":1}",
+                         &reply);
+        check(reply.find("\"ok\":true") != std::string::npos &&
+                  st.Get(id) == nullptr,
+              "media-7d: empty missing file drops record");
+
+        MediaStore st2;
+        MediaItem t2;
+        t2.path = missing;
+        t2.kind = MediaKind::Image;
+        t2.source_id = 8;
+        t2.is_trashed = true;
+        t2.trashed_at = 1;
+        t2.expires_at = TrashExpiresAt(1);
+        const std::uint64_t id2 = st2.Upsert(t2)->id;
+        jk::server::MediaService svc2;
+        svc2.SetStoreForTest(&st2);
+        MediaSource offline;
+        offline.id = 8;
+        offline.status = MediaSource::Status::Offline;
+        svc2.SetSourcesForTest({ offline }, false);
+        std::string reply2;
+        svc2.HandleMutate("{\"op\":\"empty\",\"ids\":[\"" +
+                              std::to_string(id2) + "\"],\"confirm\":1}",
+                          &reply2);
+        check(reply2.find("\"ok\":false") != std::string::npos &&
+                  reply2.find("unavailable") != std::string::npos &&
+                  st2.Get(id2) != nullptr,
+              "media-7d: offline source refuses empty");
+    }
+
+    // [중요 6] 성능 증거 — 셀프테스트 벤치마크. 1만 항목 100쿼리 p95 < 20ms
+    // (수용 기준 5ms가 아니라 회귀 가드), 스냅샷 1만 항목 로드 < 300ms.
+    // 첫 그리드 페인트 300ms는 셀프테스트에서 측정 불가 — docs/119에
+    // 명시적 면제(waiver)와 후속 프로브 계획을 남긴다.
+    {
+        using namespace jk::media;
+        MediaStore big;
+        const int kBenchItems = 10000;
+        for (int i = 0; i < kBenchItems; ++i) {
+            MediaItem m;
+            m.id = big.NextId();
+            m.path = "p" + std::to_string(i) + ".png";
+            m.kind = MediaKind::Image;
+            m.captured_at = 1700000000 + i;
+            big.Upsert(std::move(m));
+        }
+        MediaQuery q;
+        q.limit = 200;
+        q.sort = MediaQuery::Sort::CapturedDesc;
+        std::vector<double> samples;
+        samples.reserve(100);
+        std::size_t sink = 0;
+        for (int i = 0; i < 100; ++i) {
+            const auto t0 = std::chrono::steady_clock::now();
+            const MediaQueryResult r = big.Query(q);
+            const auto t1 = std::chrono::steady_clock::now();
+            sink += r.items.size();
+            samples.push_back(
+                std::chrono::duration<double, std::milli>(t1 - t0).count());
+        }
+        std::sort(samples.begin(), samples.end());
+        const double p95 = samples[94];
+        std::printf(
+            "[BENCH] media query p95 = %.3f ms (items=%d, n=%d, sink=%zu)\n",
+            p95, kBenchItems, 100, sink);
+        check(p95 < 20.0, "media-10a: query p95 under 20ms guard");
+    }
+    {
+        using namespace jk::media;
+        namespace bfs = std::filesystem;
+        std::error_code bec;
+        const bfs::path dir = bfs::temp_directory_path(bec) /
+                               "jk_media_bench_snapshot";
+        if (bec) {
+            check(false, "media-10b: temp dir unavailable");
+        } else {
+            bfs::remove_all(dir, bec);
+            bfs::create_directories(dir, bec);
+            const std::string path = (dir / "snap.json").string();
+            MediaSnapshot s;
+            s.epoch = 1;
+            s.generation = 7;
+            s.next_id = 10001;
+            s.items.reserve(10000);
+            for (int i = 0; i < 10000; ++i) {
+                MediaItem m;
+                m.id = static_cast<std::uint64_t>(i + 1);
+                m.path = "C:/photos/img" + std::to_string(i) + ".png";
+                m.kind = MediaKind::Image;
+                m.captured_at = 1700000000 + i;
+                m.size = 1234;
+                m.mtime = m.captured_at;
+                s.items.push_back(std::move(m));
+            }
+            std::string err;
+            const bool saved = SaveMediaSnapshot(s, path, &err);
+            MediaSnapshot out;
+            const auto t0 = std::chrono::steady_clock::now();
+            const bool loaded = LoadMediaSnapshot(path, &out, &err);
+            const auto t1 = std::chrono::steady_clock::now();
+            const double loadMs =
+                std::chrono::duration<double, std::milli>(t1 - t0).count();
+            std::printf(
+                "[BENCH] media snapshot load = %.3f ms (items=%zu)\n", loadMs,
+                out.items.size());
+            check(saved && loaded && out.items.size() == 10000 &&
+                      loadMs < 300.0,
+                  "media-10b: snapshot load under 300ms");
+            bfs::remove_all(dir, bec);
+        }
     }
 
     // [스펙 2026-11-28-media-index-gallery-design §13.2] 갤러리 타임라인

@@ -276,7 +276,10 @@ function New-ColorPng([string]$path, [int]$r, [int]$g, [int]$b, [int]$daysAgo) {
     $gr.Dispose()
     $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
     $bmp.Dispose()
-    if ($daysAgo -gt 0) {
+    # daysAgo < 0 = future date. The probe fixture must sort ABOVE the real
+    # state/screenshots that the server indexes (that folder grows across
+    # sessions); a negative offset is deterministic without hiding user data.
+    if ($daysAgo -ne 0) {
         $when = (Get-Date).AddDays(-$daysAgo)
         try {
             $fi = Get-Item $path
@@ -461,10 +464,15 @@ try {
     Check "setup-add-source" ($add -ne $null -and $add.ok -ne 0) $addDetail
     $settled = Wait-ScanSettled $srcNorm 20000
     Check "setup-source-settled" $settled "initial full scan + src last_scan (bounded 20s)"
+    # violet/ochre are stamped one day in the FUTURE so they always sort above
+    # the real state/screenshots (which are dated "today" and grow over time);
+    # the date-rows check must not depend on how many user screenshots exist.
+    # Far-future mtimes are indexed but never "pending forever" (scanner
+    # pending window is roughly [-5s, 500ms)).
     New-ColorPng (Join-Path $srcDir "teal.png") 16 200 150 0
     New-ColorPng (Join-Path $srcDir "crimson.png") 200 16 90 0
-    New-ColorPng (Join-Path $srcDir "violet.png") 90 16 200 1
-    New-ColorPng (Join-Path $srcDir "ochre.png") 200 150 16 1
+    New-ColorPng (Join-Path $srcDir "violet.png") 90 16 200 -1
+    New-ColorPng (Join-Path $srcDir "ochre.png") 200 150 16 -1
     New-ColorPng (Join-Path $srcDir "azure.png") 16 90 200 2
     $wi = Wait-ItemsUnder $srcNorm 5 15000
     Check "1-index-has-5" $wi.ok ("count=" + $wi.count + " (bounded 15s, watcher path)")
