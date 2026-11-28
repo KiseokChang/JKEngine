@@ -1126,6 +1126,27 @@ void JKDesktopShell::Draw(SDL_Renderer* renderer) {
 
         // [2026-11-27] 라벨 PNG(한글) 우선 — 셸 텍스트 스택이 폰에서 한글을
         // 그리지 못하는 문제(docs/118)의 우회 정본. 없으면 종전 텍스트 경로.
+        // [2026-11-28] PNG 라벨이 없으면 **런타임 래스터**(stb_truetype)로 굽는다 —
+        // 앱 이름이 바뀌어도 코드 수정 없이 동작(동적 문자열 기반).
+        if (!icon.labelPng && !icon.title.empty()) {
+            SDL_Texture* rt = labelPngMaker_.Make(
+                renderer, icon.title, 26.0f * s,
+                jk::theme::current().launcherLabelText, 2.0f * s);
+            if (rt) {
+                int rw = 0, rh = 0;
+                SDL_QueryTexture(rt, nullptr, nullptr, &rw, &rh);
+                const int cellW0 = static_cast<int>(icon.rect.w * s);
+                int lw0 = rw;
+                int lh0 = rh;
+                if (lw0 > cellW0) {
+                    lh0 = static_cast<int>(static_cast<long long>(lh0) * cellW0 / lw0);
+                    lw0 = cellW0;
+                }
+                SDL_Rect dst0{ rc.x + (cellW0 - lw0) / 2,
+                               rc.y + static_cast<int>(100 * s), lw0, lh0 };
+                SDL_RenderCopy(renderer, rt, nullptr, &dst0);
+            }
+        }
         if (icon.labelPng && icon.labelPngW > 0) {
             const int cellW = static_cast<int>(icon.rect.w * s);
             int lw = static_cast<int>(icon.labelPngW * s);
@@ -1310,6 +1331,24 @@ void JKDesktopShell::Draw(SDL_Renderer* renderer) {
         }
     }
 
+    // [2026-11-28] 툴팁 글자도 런타임 래스터 — 셸 텍스처 경로가 폰에서 한글을
+    // 못 그리는 문제(docs/118)의 같은 해법(라벨 PNG와 동일 부품).
+    if (hoverIndex_ >= 0 && static_cast<size_t>(hoverIndex_) < launcherIcons_.size()) {
+        const LauncherIcon& hi = launcherIcons_[static_cast<size_t>(hoverIndex_)];
+        const std::string& ttl = !hi.title.empty() ? hi.title : hi.appName;
+        if (!ttl.empty()) {
+            SDL_Texture* tt = labelPngMaker_.Make(
+                renderer, ttl, 18.0f * s, SDL_Color{240, 240, 245, 255}, 1.5f * s);
+            if (tt) {
+                int tw3 = 0, th3 = 0;
+                SDL_QueryTexture(tt, nullptr, nullptr, &tw3, &th3);
+                SDL_Rect dstT{
+                    static_cast<int>((hi.rect.x + hi.rect.w * 0.5f) * s - tw3 / 2),
+                    static_cast<int>((hi.rect.y + hi.rect.w) * s) + 4, tw3, th3 };
+                SDL_RenderCopy(renderer, tt, nullptr, &dstT);
+            }
+        }
+    }
     // 호버 툴팁 (docs/67 후속): 300ms 머문 아이콘 셀 위에 마지막으로 얹는다 —
     // 아이콘·배경 위에 항상 깔리도록 그리기 순서상 맨 뒤. 활성화 판정은 여기서
     // (정지 커서 승격 — UpdateHover 주석 참조).

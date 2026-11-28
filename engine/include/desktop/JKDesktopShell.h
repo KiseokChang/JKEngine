@@ -2,7 +2,8 @@
 #define JKDESKTOPSHELL_H
 
 #include <JKTypes.h>
-#include <text/JKTextParts.h>  // 벡터 텍스트 부품 번들(docs/106 §3)
+#include <text/JKTextParts.h>
+#include <text/JKTextPng.h>   // [2026-11-28] 런타임 텍스트 → 텍스처  // 벡터 텍스트 부품 번들(docs/106 §3)
 #include <SDL.h>
 
 #include <functional>
@@ -219,6 +220,7 @@ private:
     std::map<std::string, TooltipTex> tooltipTexs_;
     // 벡터 텍스트 지연 부품 = text/JKTextParts 번들(docs/106 §3 통합).
     jk::text::FontParts textParts_;
+    jk::text::TextPng labelPngMaker_;   // [2026-11-28] 라벨/툴팁 런타임 래스터
 };
 
 } // namespace desktop
