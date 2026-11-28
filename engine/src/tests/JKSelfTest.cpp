@@ -119,6 +119,7 @@ extern "C" __declspec(dllimport) int __stdcall closesocket(
 #include <apps/ChatRouter.h>   // selftest 1n — 채팅 명령 라우터(스펙 §1.3)
 #include <apps/ChatSessionLog.h>  // selftest 3c — 대화 세션 기록(스펙 2026-11-01-chat-session-log-design)
 #include <apps/GalleryModel.h>  // selftest 2g — 갤러리 순수 부품(스펙 2026-10-09-gallery-design)
+#include <apps/GalleryTimeline.h>  // selftest media-8a~8b — 타임라인 그룹/페이지 병합(스펙 §13.2, Task 8)
 #include <apps/MusicModel.h>  // selftest 2m/2s/2u — 뮤직 순수 부품(스펙 2026-10-09-music-library-design+2026-10-11-music-tags-design+2026-10-25-music-tagwrite — 2u ①-⑦ T1·⑧-⑭ T2)
 #include <apps/MusicDirStore.h>  // selftest 2o — 뮤직 폴더 저장소(플랜 2026-10-10-music-dirs-ui)
 #include <apps/MusicSpatialLeg.h>  // selftest 2n — 뮤직 spatial leg 순수 부품(스펙 2026-10-10-music-spatial-leg-design)
@@ -10777,6 +10778,24 @@ int RunAppSelfTest() {
         check(src.size() == src2.size() && src[0].id == src2[0].id,
               "media-7b: source ids deterministic");
         fs::remove_all(dir, ec);
+    }
+
+    // [스펙 2026-11-28-media-index-gallery-design §13.2] 갤러리 타임라인
+    // 순수 부품(Task 8) — captured_at 로컬 날짜 그룹(최신 먼저) + 페이지
+    // 병합(id 중복 제거). 순수 로직만 단정 — UI는 빌드+프로브 몫.
+    {
+        using namespace jk::media;
+        MediaItem a; a.id = 1; a.path = "a.png"; a.captured_at = 1700000000;  // day A
+        MediaItem b; b.id = 2; b.path = "b.png"; b.captured_at = 1700000000 + 86400;
+        std::vector<MediaItem> in{ a, b };
+        auto rows = jk::apps::BuildTimeline(in);
+        check(rows.size() == 2 && rows[0].day > rows[1].day,
+              "media-8a: timeline groups by newer day first");
+        std::vector<MediaItem> all{ a };
+        jk::apps::MergeTimelinePage(&all, { b });
+        check(all.size() == 2 && all[1].id == b.id, "media-8b: page merge appends");
+        jk::apps::MergeTimelinePage(&all, { a });
+        check(all.size() == 2, "media-8b: merge dedupes by id");
     }
 
     std::printf("AppSelfTest: %d failure(s)\n", failures);

@@ -449,6 +449,9 @@ add_executable(jkdesktop
     src/apps/TerminalApp.cpp
     src/apps/TerminalView.cpp
     src/apps/TerminalHangulInput.cpp
+    # 갤러리 타임라인 순수 부품(스펙 2026-11-28-media-index-gallery-design §13.2,
+    # Task 8) — 셀프테스트(media-8a/8b)가 직접 링크한다.
+    src/apps/GalleryTimeline.cpp
 )
 
 target_link_libraries(jkdesktop PRIVATE jkcore jkserver jkclient)
@@ -742,6 +745,11 @@ set_target_properties(jkapp_snap PROPERTIES PREFIX "")
 add_library(jkapp_gallery SHARED
     src/apps/JKAppModule_gallery.cpp
     src/apps/ClientGalleryApp.cpp
+    src/apps/GalleryTimeline.cpp  # 날짜 행 그룹/페이지 병합 순수 부품(Task 8)
+    # 앱이 쿼리 JSON을 쓰고 응답을 파싱한다 — 서버(jkserver)와 같은 계약 TU를
+    # 앱 DLL에도 넣는다(클라 앱이 jkserver를 링크하지 않는 경계 유지). 심볼은
+    # DLL 내부 사본이라 서버와 충돌하지 않는다.
+    src/media/JKMediaJson.cpp
 )
 target_compile_definitions(jkapp_gallery PRIVATE JKAPP_MODULE_BUILD)
 target_link_libraries(jkapp_gallery PRIVATE jkclient imgui)

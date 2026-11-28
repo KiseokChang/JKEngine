@@ -212,6 +212,9 @@ void MediaService::Start(const std::string& stateDir) {
         }
         store_.SetSources(sources_);
         scanRequested_ = true;
+        // 요청 시점부터 "스캔 중"으로 정직하게 표시한다 — 워커가 집기 전에
+        // 들어온 쿼리가 완료 상태로 오인해 앱이 폴링을 멈추는 레이스를 막는다.
+        scanning_ = true;
     }
 
     thumbs_.Start(stateDir_, 1);
@@ -264,7 +267,10 @@ void MediaService::ScanLoop() {
         RunScanPass();
         {
             std::lock_guard<std::mutex> lock(mu_);
-            scanning_ = false;
+            // 방금 패스 도중 새 요청(NotifyWritten/reload/rescan)이 들어왔으면
+            // "스캔 중"을 유지한다 — false로 내렸다가 다음 반복에서 다시 true로
+            // 올리는 사이에 쿼리가 들어오면 앱이 폴링을 멈춘다.
+            scanning_ = scanRequested_;
             scanned_ = ClampToU32(store_.Size());
             totalHint_ = scanned_;
         }
@@ -334,7 +340,9 @@ void MediaService::RunScanPass() {
         } else {
             store_ = std::move(local);
             sources_ = sources;
-            scanning_ = false;
+            // 패스 도중 들어온 재스캔 요청이 있으면 계속 "스캔 중" — 교체 직후
+            // 쿼리가 완료로 오인하지 않게(ScanLoop 꼬리와 같은 규칙).
+            scanning_ = scanRequested_;
             scanned_ = ClampToU32(store_.Size());
             totalHint_ = scanned_;
             snap = MakeSnapshot(&store_);
@@ -373,6 +381,33 @@ void MediaService::HandleMutate(const std::string& json, std::string* reply) {
     if (!doc.ok()) return;
     std::string op;
     if (!doc.GetStr("op", op)) return;
+
+    // 소스 관리(Task 8) — 앱이 settings.json을 고친 뒤 부르는 두 op.
+    // reload_sources: BuildMediaSources를 다시 돌려 sources_를 재구축한다
+    //   (Task 7 v1은 Start에서만 소스를 읽으므로 이 op가 없으면 앱에서 폴더를
+    //   추가해도 서버 재시작 전까지 반영되지 않는다).
+    // rescan: 현재 소스 목록 그대로 스캔 워커를 다시 깨운다([새로고침]).
+    // 둘 다 스캔 요청만 세우고 즉시 응답한다 — 쿼리는 스캔을 기다리지 않는다.
+    if (op == "reload_sources" || op == "rescan") {
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            if (op == "reload_sources" && storeOverride_ == nullptr) {
+                sources_ = BuildMediaSources(stateDir_);
+                store_.SetSources(sources_);
+                // 진행 중인 스캔 패스가 옛 소스 복제본으로 교체하는 것을
+                // 막는다(RunScanPass의 mutationVersion_ 가드가 재시도를 건다).
+                ++mutationVersion_;
+            }
+            scanRequested_ = true;
+            scanning_ = true;
+        }
+        scanCv_.notify_one();
+        *reply = "{\"ok\":true,\"op\":";
+        *reply += jk::json::Quote(op);
+        *reply += "}";
+        return;
+    }
+
     if (op != "trash" && op != "restore" && op != "empty") return;
 
     std::string rawIds;
@@ -505,6 +540,7 @@ bool MediaService::NotifyWritten(const std::string& path) {
     }
     if (!underSource) return false;
     scanRequested_ = true;
+    scanning_ = true;
     scanCv_.notify_one();
     return true;
 }

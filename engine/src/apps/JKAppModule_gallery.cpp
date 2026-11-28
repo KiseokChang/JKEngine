@@ -5,7 +5,8 @@
 #include <apps/ClientGalleryApp.h>
 
 JKAPP_EXPORT const jk::JKAppMeta* jk_app_meta() {
-    static const jk::JKAppMeta meta{ "gallery", "갤러리", 560, 520 };
+    // 창 720×560 — §13.1 디자인 계약(타임라인 격자 가독 폭).
+    static const jk::JKAppMeta meta{ "gallery", "갤러리", 720, 560 };
     return &meta;
 }
 

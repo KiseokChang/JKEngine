@@ -66,8 +66,10 @@ public:
     // JSON → MediaQuery → 저장소 Query → 응답 JSON. 실패 시 reply 비움.
     void HandleQuery(const std::string& json, std::string* reply);
 
-    // op=trash|restore|empty. trash/restore는 상태 전이, empty는 명시 ids 중
-    // 휴지통 항목만 unlink + Remove. 실패 시 reply 비움.
+    // op=trash|restore|empty|reload_sources|rescan. trash/restore는 상태 전이,
+    // empty는 명시 ids 중 휴지통 항목만 unlink + Remove. reload_sources는
+    // BuildMediaSources로 소스를 재구축하고, rescan은 현재 소스로 재스캔을
+    // 요청한다(둘 다 {"ok":true,"op":...} 즉답, ids 불필요). 실패 시 reply 비움.
     // 입력: {"op":"trash","ids":["1","2"]} (ids 원소는 문자열/숫자 모두 허용)
     void HandleMutate(const std::string& json, std::string* reply);
 
