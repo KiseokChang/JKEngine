@@ -99,6 +99,10 @@ private:
     // dirIndex_가 범위 밖이면 목록만 비운다. 전체 보기 중이면 열려 있던 파일이
     // 목록에 남아 있는지 재정렬(사라졌으면 격자 복귀).
     void RefreshFiles();
+    // [2026-11-28] 폴더 관리(settings.json gallery.dirs).
+    bool AddGalleryDir(const std::string& path);
+    char dirBuf_[512] = {0};
+    std::string statusLine_;
     static std::string ExeDir();
 
     bool frameDirty_ = true;

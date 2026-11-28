@@ -157,6 +157,49 @@ void ClientGalleryApp::ResolveDirs() {
         dirIndex_ = 0;
 }
 
+// [2026-11-28] settings.json "gallery.dirs"에 경로 추가(최소 텍스트 편집 —
+// 우리 파일 형식만 다룬다: 배열이 있으면 ] 앞에, 없으면 } 앞에 키를 넣는다).
+bool ClientGalleryApp::AddGalleryDir(const std::string& path) {
+    const std::string kvPath =
+        (std::filesystem::path(ExeDir()) / "state" / "settings.json").string();
+    std::string text;
+    if (std::FILE* f = std::fopen(kvPath.c_str(), "rb")) {
+        char buf[4096];
+        size_t n;
+        while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
+        std::fclose(f);
+    }
+    if (text.empty()) text = "{}";
+    std::string esc;
+    for (char c : path) {
+        if (c == '"' || c == '\\') esc += '\\';
+        esc += c;
+    }
+    const std::string key = "\"gallery.dirs\"";
+    auto kp = text.find(key);
+    if (kp != std::string::npos) {
+        auto lb = text.find('[', kp);
+        auto rb = text.find(']', lb);
+        if (lb == std::string::npos || rb == std::string::npos) return false;
+        const std::string inner = text.substr(lb + 1, rb - lb - 1);
+        const std::string add = (inner.find('"') == std::string::npos ? "" : ",")
+                                + std::string("\"") + esc + "\"";
+        text.insert(rb, add);
+    } else {
+        auto rb2 = text.rfind('}');
+        if (rb2 == std::string::npos) return false;
+        const std::string add = (text.find('{') + 1 == rb2 ? "" : ",") +
+                                std::string("\"gallery.dirs\":[\"") + esc + "\"]";
+        text.insert(rb2, add);
+    }
+    std::FILE* w = std::fopen(kvPath.c_str(), "wb");
+    if (!w) return false;
+    std::fwrite(text.data(), 1, text.size(), w);
+    std::fclose(w);
+    std::fprintf(stderr, "[gallery] dir added: %s\n", path.c_str());
+    return true;
+}
+
 void ClientGalleryApp::RefreshFiles() {
     files_.clear();
     dirOk_ = false;
@@ -434,6 +477,26 @@ void ClientGalleryApp::BuildUi(int w, int h) {
             return;
         }
 
+        // [2026-11-28 감사] 폴더 추가/제거 UI — 종전엔 settings.json 수동 편집만.
+        {
+            ImGui::SetNextItemWidth(360);
+            ImGui::InputTextWithHint("##gdir", "사진 폴더 경로 (/sdcard/DCIM 등)",
+                                     dirBuf_, sizeof(dirBuf_));
+            ImGui::SameLine();
+            if (ImGui::Button("폴더 추가") && dirBuf_[0]) {
+                if (AddGalleryDir(dirBuf_)) {
+                    ResolveDirs();
+                    RefreshFiles();
+                    statusLine_ = std::string("추가됨: ") + dirBuf_;
+                    dirBuf_[0] = 0;
+                } else {
+                    statusLine_ = "[!] 폴더 추가 실패(설정 파일 쓰기)";
+                }
+                frameDirty_ = true;
+            }
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", statusLine_.c_str());
+        }
         if (ImGui::Button("새로고침")) {
             ResolveDirs();
             RefreshFiles();
