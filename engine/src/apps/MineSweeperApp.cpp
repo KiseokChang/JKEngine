@@ -11,6 +11,10 @@
 #include <JKTextAtlas.h>   // ChromeTitleBarHeight (T3 fix r1 — 밴드 산식 진실원)
 #include <JKStatic.h>
 #include <JKWindow.h>
+#include <fs/JKFs.h>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <JKTypes.h>
 #include <algorithm>
 #include <cstdio>
@@ -28,6 +32,60 @@ constexpr int kButtonAreaHeight = 36;
 constexpr int kButtonTopY = 4;
 constexpr int kMargin = 10;
 constexpr int kCellSize = 24;
+// [2026-11-28] 최고 기록 영속 — state/games.json {"ms_best_<diff>":초}.
+namespace {
+std::string MsStatePath() {
+    const std::string exe = jk::fs::GetExecutablePath();
+    std::string base;
+    if (!exe.empty()) {
+        const size_t cut = exe.find_last_of("\/");
+        if (cut != std::string::npos) base = exe.substr(0, cut);
+    }
+    return base.empty() ? std::string("state/games.json")
+                        : base + "/state/games.json";
+}
+int MsLoadBest(const std::string& k) {
+    std::ifstream in(MsStatePath());
+    if (!in) return 0;
+    std::stringstream ss;
+    ss << in.rdbuf();
+    const std::string body = ss.str();
+    const std::string key = std::string("\"") + k + "\":";
+    const auto p = body.find(key);
+    return p == std::string::npos ? 0 : std::atoi(body.c_str() + p + key.size());
+}
+void MsSaveBest(const std::string& k, int v) {
+    std::error_code ec;
+    const std::string path = MsStatePath();
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+    std::ifstream in(path);
+    std::stringstream ss;
+    if (in) ss << in.rdbuf();
+    std::string body = ss.str();
+    if (body.empty()) body = "{}";
+    const std::string key = std::string("\"") + k + "\"";
+    const auto p = body.find(key);
+    if (p != std::string::npos) {
+        const auto c = body.find(':', p);
+        if (c != std::string::npos) {
+            const auto e = body.find_first_of(",}", c);
+            body = body.substr(0, c + 1) + std::to_string(v) + body.substr(e);
+        }
+    } else {
+        const auto rb = body.rfind('}');
+        if (rb != std::string::npos) {
+            const std::string entry = std::string("\"") + k + "\":" + std::to_string(v);
+            body = body.substr(0, rb) + (body.size() > 2 ? "," : "") + entry + "}";
+        }
+    }
+    std::ofstream out(path, std::ios::trunc);
+    if (out) out << body;
+}
+std::string MsDiffKey(int diff) {   // 0=초급 1=중급 2=고급
+    return std::string("ms_best_") + std::to_string(diff);
+}
+} // namespace
+
 constexpr int kMinWindowWidth = 200;
 constexpr int kIconSize = 16;
 
@@ -1007,6 +1065,18 @@ public:
         if (grid) grid->ResetChordState();
         std::string title = won ? "Victory" : "Game Over";
         std::string message = won ? "You cleared the minefield!" : "BOOM! You hit a mine.";
+        // [2026-11-28] 최고 기록 — 이기면 난이도별 최단 초를 games.json에.
+        if (won) {
+            const int diff = static_cast<int>(game.GetDifficulty());
+            const std::string key = MsDiffKey(diff);
+            const int best = MsLoadBest(key);
+            if (best <= 0 || elapsedSeconds < best) {
+                MsSaveBest(key, elapsedSeconds);
+                message += "  Best: " + std::to_string(elapsedSeconds) + "s";
+            } else {
+                message += "  Best: " + std::to_string(best) + "s";
+            }
+        }
 
         gameOverBox.reset();
         apputil::ShowModalMessage(window, gameOverBox, title, message,
