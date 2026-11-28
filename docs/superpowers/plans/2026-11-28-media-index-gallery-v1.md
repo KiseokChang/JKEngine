@@ -244,9 +244,14 @@ Step 2 명령. Expected: 빌드 실패/FAIL.
 
 - [ ] **Step 3: 구현한다**
 
-- 저장: `path + ".tmp"`에 쓰고 `std::filesystem::rename`으로 교체.
-- JSON은 기존 `include/json/JKJson.h` 4계약(이스케이프) 사용. 손상 = `parse_fail`.
-- 스키마 불일치 = `schema`. `next_id` 보존(재시작 후 ID 재사용 방지).
+- 저장: `path + ".tmp"`에 쓰고 `std::filesystem::rename`으로 교체. 문자열은 `jk::json::Quote`.
+- 로드: **`jk::agent::AgentJson`**(throwaway QuickJS 리더 — 서버 허브 선례,
+  `include/agent/JKAgentJson.h`). `ok()`, `GetInt64`, `GetArraySize`, `GetArrStr`.
+  `JKJson.h`는 이스케이프만 제공하고 파서가 없다(계획 원문 정정).
+  배열 항목의 64비트 값(`id`, `size`, `mtime`, `captured_at`, `trashed_at`,
+  `expires_at`)은 **JSON 문자열로 기록**하고 `strtoull/strtoll`로 읽는다
+  (AgentJson에 배열 int64 접근자가 없음). bool은 0/1 정수.
+- 손상 = `parse_fail`. 스키마 불일치 = `schema`. `next_id` 보존(재시작 후 ID 재사용 방지).
 
 - [ ] **Step 4: 통과를 확인한다**
 
