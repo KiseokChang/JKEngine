@@ -26,6 +26,8 @@
 namespace jk::media {
 
 // §4.4 Query 계약. kinds/source_ids/ids가 빈 배열이면 "전체"(필터 없음).
+// 단 ids가 비어있지 않으면 직접 조회 모드다 — kinds와 sort를 무시하고
+// 일치 항목을 id 오름차순으로 돌려준다(설계 §4.4 "kinds/sort 무시").
 struct MediaQuery {
     std::vector<MediaKind> kinds;
     std::vector<std::uint32_t> source_ids;
@@ -36,7 +38,7 @@ struct MediaQuery {
     enum class Sort { CapturedDesc, CapturedAsc, NameAsc };
     Sort sort = Sort::CapturedDesc;
     std::uint64_t cursor = 0;  // offset(0부터)
-    std::uint32_t limit = 200; // 0 = 무제한(v1 확장; 기본 200)
+    std::uint32_t limit = 200; // 기본 200, Query에서 [1,500]으로 클램프(0 → 200)
 };
 
 struct MediaQueryResult {
@@ -74,7 +76,9 @@ public:
     bool Remove(std::uint64_t id);
 
     // 정렬: captured_desc(동률 id asc) / captured_asc(동률 id asc) /
-    // name_asc(path, 동률 id asc). cursor는 필터·정렬 후 offset.
+    // name_asc(path, 동률 id asc) — q.ids가 비면. q.ids가 있으면 kinds/sort를
+    // 무시하고 id 오름차순(include_trashed는 계속 적용). cursor는 필터·정렬
+    // 후 offset, limit은 [1,500]으로 클램프(0 → 200, 스펙 §4.4).
     MediaQueryResult Query(const MediaQuery& q) const;
 
     // 요청 세대 이후의 변경 스냅샷(위 세대 규칙 참조).

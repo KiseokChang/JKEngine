@@ -10290,6 +10290,57 @@ int RunAppSelfTest() {
               "media-2e: generation monotonic");
     }
 
+    // [스펙 §4.4 "기본 200, 최대 500"] limit 상한 강제, ids 직접 조회는
+    // kinds/sort 우회(id 오름차순).
+    {
+        using namespace jk::media;
+        MediaStore big;
+        for (int i = 0; i < 501; ++i) {
+            MediaItem m;
+            m.id = big.NextId();
+            m.path = "p";
+            m.captured_at = i;
+            big.Upsert(m);
+        }
+        MediaQuery q;
+        q.limit = 1000;
+        MediaQueryResult r = big.Query(q);
+        check(r.items.size() == 500 && r.next_cursor != 0,
+              "media-2f: limit clamped to 500");
+
+        MediaStore mid;
+        for (int i = 0; i < 201; ++i) {
+            MediaItem m;
+            m.id = mid.NextId();
+            m.path = "p";
+            m.captured_at = i;
+            mid.Upsert(m);
+        }
+        MediaQuery q0;
+        q0.limit = 0;
+        check(mid.Query(q0).items.size() == 200, "media-2g: limit 0 = default 200");
+
+        MediaStore byId;
+        MediaItem v;
+        v.id = byId.NextId();
+        v.path = "v.mp4";
+        v.kind = MediaKind::Video;
+        v.captured_at = 1;
+        byId.Upsert(v);
+        MediaItem img;
+        img.id = byId.NextId();
+        img.path = "i.png";
+        img.kind = MediaKind::Image;
+        img.captured_at = 2;
+        byId.Upsert(img);
+        MediaQuery qi;
+        qi.ids = { v.id };
+        qi.kinds = { MediaKind::Image };
+        MediaQueryResult ri = byId.Query(qi);
+        check(ri.items.size() == 1 && ri.items[0].id == v.id,
+              "media-2h: ids query ignores kinds/sort");
+    }
+
     std::printf("AppSelfTest: %d failure(s)\n", failures);
     return failures == 0 ? 0 : 1;
 }

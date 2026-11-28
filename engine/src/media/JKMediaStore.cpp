@@ -111,13 +111,17 @@ MediaQueryResult MediaStore::Query(const MediaQuery& q) const {
     MediaQueryResult out;
     out.generation = generation_;
 
+    // ids 직접 조회 모드(설계 §4.4: "kinds/sort 무시"). kinds와 정렬을
+    // 우회하고 id 오름차순으로 돌려준다 — include_trashed는 계속 적용한다.
+    const bool by_ids = !q.ids.empty();
+
     std::vector<const MediaItem*> picked;
     picked.reserve(items_.size());
     for (const MediaItem& m : items_) {
         if (!q.include_trashed && m.is_trashed) continue;
-        if (!q.kinds.empty() && !IsKindIn(q.kinds, m.kind)) continue;
+        if (!by_ids && !q.kinds.empty() && !IsKindIn(q.kinds, m.kind)) continue;
         if (!q.source_ids.empty() && !IsIdIn(q.source_ids, m.source_id)) continue;
-        if (!q.ids.empty() && !IsIdIn(q.ids, m.id)) continue;
+        if (by_ids && !IsIdIn(q.ids, m.id)) continue;
         picked.push_back(&m);
     }
 
@@ -127,17 +131,26 @@ MediaQueryResult MediaStore::Query(const MediaQuery& q) const {
             ? std::numeric_limits<std::uint32_t>::max()
             : static_cast<std::uint32_t>(picked.size());
 
-    std::sort(picked.begin(), picked.end(), [&q](const MediaItem* a, const MediaItem* b) {
-        return ItemLess(*a, *b, q.sort);
-    });
+    if (by_ids) {
+        std::sort(picked.begin(), picked.end(),
+                  [](const MediaItem* a, const MediaItem* b) { return a->id < b->id; });
+    } else {
+        std::sort(picked.begin(), picked.end(), [&q](const MediaItem* a, const MediaItem* b) {
+            return ItemLess(*a, *b, q.sort);
+        });
+    }
 
-    // cursor = 필터·정렬 후 offset. limit=0은 v1 확장으로 "무제한".
+    // 스펙 §4.4: 기본 200, 최대 500. 0은 기본값(200)으로 본다.
+    std::uint32_t limit = q.limit;
+    if (limit == 0) limit = 200;
+    if (limit > 500) limit = 500;
+
+    // cursor = 필터·정렬 후 offset.
     const std::uint64_t start = std::min(q.cursor, total);
     std::uint64_t take = 0;
     if (start < total) {
         const std::uint64_t avail = total - start;
-        take = (q.limit == 0) ? avail
-                              : std::min<std::uint64_t>(avail, q.limit);
+        take = std::min<std::uint64_t>(avail, limit);
     }
     out.items.reserve(static_cast<std::size_t>(take));
     for (std::uint64_t i = 0; i < take; ++i) {
