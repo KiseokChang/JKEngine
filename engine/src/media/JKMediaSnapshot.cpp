@@ -135,6 +135,11 @@ bool SaveMediaSnapshot(const MediaSnapshot& s, const std::string& path,
         // 64비트 항목 값 = 문자열(AgentJson 배열 int64 접근자 부재).
         out += "{\"id\":\"";
         out += std::to_string(it.id);
+        // 정체성(dev, ino)도 64비트 문자열 — 선택 필드(스키마 1 유지).
+        out += "\",\"identity_dev\":\"";
+        out += std::to_string(it.identity_dev);
+        out += "\",\"identity_ino\":\"";
+        out += std::to_string(it.identity_ino);
         out += "\",\"kind\":";
         out += std::to_string(static_cast<int>(it.kind));
         out += ",\"path\":";
@@ -234,6 +239,13 @@ bool LoadMediaSnapshot(const std::string& path, MediaSnapshot* out,
             return false;
         }
         it.id = u;
+        // 정체성은 선택 필드 — 부재/파스 실패 = 0(미상, 경로 키 폴백).
+        if (doc.GetArrStr("items", i, "identity_dev", tmp) &&
+            ParseU64(tmp, &u))
+            it.identity_dev = u;
+        if (doc.GetArrStr("items", i, "identity_ino", tmp) &&
+            ParseU64(tmp, &u))
+            it.identity_ino = u;
         if (!doc.GetArrInt("items", i, "kind", iv) || iv < 0 || iv > 2) {
             SetErr(err, "corrupt");
             return false;

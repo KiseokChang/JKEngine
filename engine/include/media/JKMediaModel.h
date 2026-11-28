@@ -33,6 +33,10 @@ enum class CapturedSrc : std::uint8_t { Exif = 0, Container = 1, Birth = 2, Mtim
 // 부분 초기화한 MediaItem이 조용히 trashed/pending으로 읽히지 않게.
 struct MediaItem {
     std::uint64_t id = 0;
+    // 파일 정체성(dev, ino) — 스캔 사이 이동/이름변경에도 id를 유지하는 근거.
+    // 0 = 미상(구스냅샷·정체성 미획득) — 그때는 경로가 유일한 키다.
+    std::uint64_t identity_dev = 0;
+    std::uint64_t identity_ino = 0;
     MediaKind kind = MediaKind::Image;
     std::string path;  // UTF-8 정본(스펙 전역 제약)
     std::uint32_t source_id = 0;

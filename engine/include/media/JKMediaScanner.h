@@ -15,13 +15,22 @@
 // 정체성: 파일/디렉터리 정체성은 (dev, ino)다. Windows는
 // GetFileInformationByHandle의 volume serial + file index, POSIX는
 // (st_dev, st_ino). 파일 index를 얻지 못하면(0 포함) 경로 문자열 키로
-// 폴백한다 — 실패해도 크래시하지 않는다. 스캔 시작 시 저장소의 같은 소스
-// 항목에서 정체성→id 맵을 재구성하므로, 같은 파일은 재스캔에도 id가 유지되고
-// 경로가 바뀌면(같은 정체성이 다른 경로로 재등장) path만 갱신된다.
+// 폴백한다 — 실패해도 크래시하지 않는다. 획득한 정체성은
+// MediaItem::identity_dev/identity_ino에 실려 스냅샷까지 영속되며, 스캔
+// 시작 시 저장소 항목의 그 필드에서 정체성→id 맵을 재구성한다(경로를 다시
+// 열지 않는다). 그래서 이름이 바뀐 파일도 같은 정체성이면 id를 유지하고
+// path만 갱신한다(이동 계약). identity가 0인 구스냅샷 항목은 첫 재스캔의
+// 경로 일치로 id를 잇고 그때 값이 채워진다.
+//
+// 삭제 계약: 패스 동안 본(보존/신규 배정) id를 모아 두고, 오류 0이고 취소되지
+// 않은 완전한 패스에서만 MediaStore::RemoveUnseen으로 같은 source의 미관측
+// 항목을 제거한다 — 열거/개방의 일시 오류가 삭제로 오인되지 않게.
 //
 // 오류 계약: ENOENT는 항목 제거 후보(경로로 기존 id를 알면 제거), 그 밖의
 // 일시 오류(EACCES/EBUSY/EIO 등)는 stats->errors를 올리고 기존 항목을
-// 보존한다(부분 갱신 금지).
+// 보존한다(부분 갱신 금지). OneDrive 등 클라우드 자리표시자(reparse +
+// OFFLINE/RECALL_ON_DATA_ACCESS)는 데이터를 열지 않고 skipped로 센다
+// (수화 유발 금지) — 기존 항목은 보존된다.
 
 #include <cstdint>
 #include <functional>

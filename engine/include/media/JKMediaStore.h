@@ -68,6 +68,17 @@ public:
     const MediaItem* Get(std::uint64_t id) const;
     std::size_t Size() const;  // 휴지통 포함 저장 항목 수
 
+    // 저장 항목 전체(휴지통 포함)의 읽기 전용 뷰. 포인터/참조 수명은 다음
+    // 변경(Upsert/Remove/SetTrashed) 전까지 — 내부 vector가 그대로일 때만.
+    const std::vector<MediaItem>& Items() const;
+
+    // 스캔 패스 청소: source_id 소속이면서 이번 패스에서 보지 못한(seen에
+    // 없는) 항목을 제거하고 removed diff에 누적한다. 호출 계약 — 오류 0인
+    // 완전한 패스에서만 부른다(스캐너가 오류/취소 시 건너뛴다). seen은 id
+    // 목록이며 순서 무관·중복 무관.
+    void RemoveUnseen(std::uint32_t source_id,
+                      const std::vector<std::uint64_t>& seen);
+
     // 휴지통 표시. trashed=true면 trashed_at=now, expires_at=TrashExpiresAt(now).
     // 해제하면 두 시각을 0으로 되돌린다. 없는 id면 false.
     bool SetTrashed(std::uint64_t id, bool trashed, std::int64_t now);

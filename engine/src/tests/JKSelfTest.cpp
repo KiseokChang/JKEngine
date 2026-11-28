@@ -10355,12 +10355,15 @@ int RunAppSelfTest() {
         MediaSnapshot s; s.generation = 5; s.next_id = 9;
         MediaItem it; it.id = 3; it.path = "사진 1.png"; it.kind = MediaKind::Image;
         it.captured_at = 123; it.size = 7;
+        it.identity_dev = 11; it.identity_ino = 22;  // 정체성 필드 영속(리뷰 R1)
         s.items.push_back(it);
         std::string err;
         check(SaveMediaSnapshot(s, p, &err), "media-3a: snapshot save");
         MediaSnapshot out;
         check(LoadMediaSnapshot(p, &out, &err) && out.generation == 5 &&
                   out.items.size() == 1 && out.items[0].path == "사진 1.png" &&
+                  out.items[0].identity_dev == 11 &&
+                  out.items[0].identity_ino == 22 &&
                   out.next_id == 9,
               "media-3a: snapshot roundtrip (UTF-8 path)");
         { std::FILE* f = std::fopen(p.c_str(), "wb"); std::fputs("{broken", f); std::fclose(f); }
@@ -10456,6 +10459,82 @@ int RunAppSelfTest() {
         MediaScanner::ScanRoot(root.string(), 1, 16, st, &stats, [&calls] { return ++calls > 0; }, &err);
         check(calls > 0, "media-4d: cancel callback consulted");
         fs::remove_all(root, ec);
+    }
+
+    // [리뷰 라운드 1] 이동/삭제/UTF-8 — identity 필드 영속으로 이름 변경이
+    // id를 유지하고, 오류 0인 완전한 패스에서만 삭제가 반영되며, 한글 파일명
+    // 경로가 UTF-8 정본으로 항목에 남는다.
+    {
+        using namespace jk::media;
+        namespace fs = std::filesystem;
+        auto touch = [](const fs::path& p) { std::FILE* f = std::fopen(p.string().c_str(), "wb");
+            if (f) { std::fputs("x", f); std::fclose(f); } };
+        auto idOf = [](const MediaStore& s, const std::string& needle) -> std::uint64_t {
+            for (const MediaItem& it : s.Items())
+                if (it.path.find(needle) != std::string::npos) return it.id;
+            return 0;
+        };
+        std::error_code ec;
+        ScanStats stats;
+        std::string err;
+
+        // media-4e: 디스크 이름 변경 = 같은 정체성 → id 유지 + path 갱신.
+        {
+            const fs::path root = "test_media_scan_move";
+            fs::remove_all(root, ec);
+            fs::create_directories(root, ec);
+            touch(root / "a.png");
+            touch(root / "b.png");
+            MediaStore st;
+            MediaScanner::ScanRoot(root.string(), 1, 0, st, &stats, nullptr, &err);
+            const std::uint64_t idB = idOf(st, "b.png");
+            fs::rename(root / "b.png", root / "c.png", ec);
+            MediaScanner::ScanRoot(root.string(), 1, 0, st, &stats, nullptr, &err);
+            const std::uint64_t idC = idOf(st, "c.png");
+            check(st.Size() == 2 && idB != 0 && idC == idB &&
+                      idOf(st, "b.png") == 0,
+                  "media-4e: rename keeps id and updates path");
+            fs::remove_all(root, ec);
+        }
+
+        // media-4f: 두 스캔 사이 삭제가 재스캔에서 반영된다(오류 0 패스).
+        {
+            const fs::path root = "test_media_scan_delete";
+            fs::remove_all(root, ec);
+            fs::create_directories(root, ec);
+            touch(root / "a.png");
+            touch(root / "b.png");
+            MediaStore st;
+            MediaScanner::ScanRoot(root.string(), 1, 0, st, &stats, nullptr, &err);
+            const std::uint64_t idA = idOf(st, "a.png");
+            const std::uint64_t idB = idOf(st, "b.png");
+            fs::remove(root / "b.png", ec);
+            MediaScanner::ScanRoot(root.string(), 1, 0, st, &stats, nullptr, &err);
+            check(st.Size() == 1 && idA != 0 && idOf(st, "a.png") == idA &&
+                      st.Get(idB) == nullptr,
+                  "media-4f: deleted file removed on rescan");
+            fs::remove_all(root, ec);
+        }
+
+        // media-4g: 한글 파일명 — 경로가 UTF-8 정본으로 항목에 남는다.
+        {
+            const fs::path root = "test_media_scan_utf8";
+            fs::remove_all(root, ec);
+            fs::create_directories(root, ec);
+            const fs::path korean = root / "사진 한글.png";
+            {
+                std::ofstream f(korean, std::ios::binary);
+                f << "x";
+            }
+            MediaStore st;
+            const std::string expected = korean.generic_string();
+            const bool ok =
+                MediaScanner::ScanRoot(root.string(), 1, 0, st, &stats, nullptr, &err);
+            check(ok && st.Size() == 1 && !st.Items().empty() &&
+                      st.Items()[0].path == expected,
+                  "media-4g: korean filename kept as UTF-8 path");
+            fs::remove_all(root, ec);
+        }
     }
 
     std::printf("AppSelfTest: %d failure(s)\n", failures);

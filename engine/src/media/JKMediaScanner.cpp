@@ -17,9 +17,11 @@
 #include <cstring>
 #include <filesystem>
 #include <string>
+#include <system_error>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 #include <media/JKMediaMeta.h>
 #include <text/JKTextConv.h>
@@ -70,6 +72,8 @@ constexpr unsigned long kOpenExisting = 3ul;               // OPEN_EXISTING
 constexpr unsigned long kFileAttributeNormal = 0x80ul;     // FILE_ATTRIBUTE_NORMAL
 constexpr unsigned long kBackupSemantics = 0x02000000ul;   // FILE_FLAG_BACKUP_SEMANTICS
 constexpr unsigned long kAttributeReparsePoint = 0x400ul;  // FILE_ATTRIBUTE_REPARSE_POINT
+constexpr unsigned long kAttributeOffline = 0x1000ul;      // FILE_ATTRIBUTE_OFFLINE
+constexpr unsigned long kAttributeRecallOnDataAccess = 0x400000ul;  // RECALL_ON_DATA_ACCESS
 constexpr unsigned long kErrorFileNotFound = 2ul;
 constexpr unsigned long kErrorPathNotFound = 3ul;
 constexpr unsigned long kErrorAccessDenied = 5ul;
@@ -153,6 +157,15 @@ bool NativeIsReparse(const Native& n) {
     return (n.info.attributes & kAttributeReparsePoint) != 0;
 }
 
+// OneDrive 등 클라우드 자리표시자: reparse + OFFLINE/RECALL_ON_DATA_ACCESS.
+// 데이터 핸들을 열면 수화(hydration)를 유발하므로 스캔에서 건너뛴다.
+// 속성 접근(FILE_READ_ATTRIBUTES)만으로 판정한다.
+bool NativeIsCloudPlaceholder(const Native& n) {
+    const unsigned long a = n.info.attributes;
+    return (a & kAttributeReparsePoint) != 0 &&
+           (a & (kAttributeOffline | kAttributeRecallOnDataAccess)) != 0;
+}
+
 bool NativeReadHead(Native* n, std::uint8_t* buf, std::size_t cap,
                     std::size_t* got, OpenStatus* st) {
     unsigned long read = 0;
@@ -211,6 +224,7 @@ FileIdentity IdentityFrom(const Native& n) {
 }
 
 bool NativeIsReparse(const Native&) { return false; }
+bool NativeIsCloudPlaceholder(const Native&) { return false; }  // posix 무해당
 
 bool NativeReadHead(Native* n, std::uint8_t* buf, std::size_t cap,
                     std::size_t* got, OpenStatus* st) {
@@ -311,7 +325,16 @@ struct ScanCtx {
     std::unordered_map<std::string, std::uint64_t> idsByKey;
     std::unordered_map<std::string, std::uint64_t> idsByPath;
     std::unordered_set<std::string> visitedDirs;
+    // 이번 패스에서 보존/신규 배정한 id — 오류 0인 패스의 삭제 청소 근거.
+    std::vector<std::uint64_t> seen;
 };
+
+// 열거 오류 → err 코드. 접근 거부 = "denied", 부재 = "not_found", 그 밖 = "io".
+const char* ListErrorCode(const std::error_code& ec) {
+    if (ec == std::errc::permission_denied) return "denied";
+    if (ec == std::errc::no_such_file_or_directory) return "not_found";
+    return "io";
+}
 
 bool Cancelled(ScanCtx& ctx) {
     if (ctx.cancelled) return true;
@@ -320,22 +343,19 @@ bool Cancelled(ScanCtx& ctx) {
     return ctx.cancelled;
 }
 
-// 저장소의 기존 항목(같은 source_id)에서 정체성→id / 경로→id 맵을 재구성한다.
-// Query는 limit 500 클램프가 있어 cursor로 페이지를 끝까지 돈다(휴지통 포함).
+// 저장소의 기존 항목(같은 source_id)의 영속 identity 필드에서 정체성→id
+// 맵을 재구성한다 — 경로를 다시 열지 않으므로 이름이 바뀐 파일도 id가 산다.
+// identity가 0인 구스냅샷 항목은 경로 키만 남고, 첫 재스캔이 값을 채운다.
 void BuildKnownIds(ScanCtx& ctx) {
-    MediaQuery q;
-    q.source_ids.push_back(ctx.source_id);
-    q.include_trashed = true;
-    q.limit = 500;
-    for (;;) {
-        const MediaQueryResult r = ctx.store->Query(q);
-        for (const MediaItem& it : r.items) {
-            ctx.idsByPath[it.path] = it.id;
+    for (const MediaItem& it : ctx.store->Items()) {
+        if (it.source_id != ctx.source_id) continue;
+        ctx.idsByPath[it.path] = it.id;
+        if (it.identity_ino != 0) {
             FileIdentity id;
-            if (FileIdentityOf(it.path, &id)) ctx.idsByKey[IdentityKey(id)] = it.id;
+            id.dev = it.identity_dev;
+            id.ino = it.identity_ino;
+            ctx.idsByKey[IdentityKey(id)] = it.id;
         }
-        if (r.next_cursor == 0) break;
-        q.cursor = r.next_cursor;
     }
 }
 
@@ -354,8 +374,11 @@ void HandleFile(ScanCtx& ctx, const fs::directory_entry& entry) {
     std::error_code sizeEc;
     const std::uintmax_t size = entry.file_size(sizeEc);
 
-    Native n;
-    const OpenStatus ost = NativeOpen(path, false, &n);
+    // 1) 속성/정체성 핸들 — 데이터 접근 없는 FILE_READ_ATTRIBUTES(Windows)/
+    //    O_RDONLY+stat(posix). 클라우드 자리표시자 판정을 데이터 개방보다 먼저
+    //    해야 OneDrive 수화를 유발하지 않는다.
+    Native attrs;
+    const OpenStatus ost = NativeOpen(path, true, &attrs);
     if (ost == OpenStatus::NotFound) {
         // 열거 후 소멸(ENOENT) — 경로로 기존 id를 알면 항목 제거 후보.
         auto known = ctx.idsByPath.find(path);
@@ -369,8 +392,19 @@ void HandleFile(ScanCtx& ctx, const fs::directory_entry& entry) {
         ++ctx.stats->errors;  // EACCES/EBUSY/EIO — 기존 항목 보존
         return;
     }
+    const FileIdentity identity = IdentityFrom(attrs);
+    if (NativeIsCloudPlaceholder(attrs)) {
+        // 수화 방지 — 이번 패스에서 열지 않는다. 기존 항목이 있으면 seen에
+        // 넣어 오류 0 삭제 청소에서 지워지지 않게 보존한다(일시적 미열람 =
+        // 삭제 아님).
+        NativeClose(&attrs);
+        ++ctx.stats->skipped;
+        auto known = ctx.idsByPath.find(path);
+        if (known != ctx.idsByPath.end()) ctx.seen.push_back(known->second);
+        return;
+    }
+    NativeClose(&attrs);
 
-    const FileIdentity identity = IdentityFrom(n);
     const std::string key =
         identity.ino != 0 ? IdentityKey(identity) : PathKey(path);
     std::uint64_t id = 0;
@@ -390,11 +424,13 @@ void HandleFile(ScanCtx& ctx, const fs::directory_entry& entry) {
     item.kind = kind;
     item.path = path;
     item.source_id = ctx.source_id;
+    item.identity_dev = identity.dev;
+    item.identity_ino = identity.ino;
     item.size = sizeEc ? 0 : static_cast<std::uint64_t>(size);
     item.mtime = haveTime ? ToUnixSeconds(lwt) : 0;
     item.is_pending = haveTime && IsPending(lwt);
 
-    // 촬영시각: 파서가 있는 종류만 열린 핸들로 머리 64KiB를 읽는다(그 밖은
+    // 촬영시각: 파서가 있는 종류만 데이터 핸들로 머리 64KiB를 읽는다(그 밖은
     // mtime 폴백 — 불필요한 I/O 없음). 읽기 실패 = mtime 폴백 + 오류 계수.
     const std::string ext = detail::ExtensionOf(path);
     const bool wantsExif = ext == ".jpg" || ext == ".jpeg";
@@ -402,13 +438,28 @@ void HandleFile(ScanCtx& ctx, const fs::directory_entry& entry) {
     std::int64_t exif = 0;
     std::int64_t container = 0;
     if (wantsExif || wantsMp4) {
+        Native reader;
+        const OpenStatus rost = NativeOpen(path, false, &reader);
+        if (rost == OpenStatus::NotFound) {
+            auto known = ctx.idsByPath.find(path);
+            if (known != ctx.idsByPath.end()) {
+                ctx.store->Remove(known->second);
+                ctx.idsByPath.erase(known);
+            }
+            return;
+        }
+        if (rost != OpenStatus::Ok) {
+            ++ctx.stats->errors;  // 데이터 개방 거부/잠김 — 기존 항목 보존
+            return;
+        }
         std::uint8_t head[kMetaHeadCap];
         std::size_t got = 0;
         OpenStatus readStatus = OpenStatus::Ok;
-        if (!NativeReadHead(&n, head, sizeof head, &got, &readStatus)) {
+        if (!NativeReadHead(&reader, head, sizeof head, &got, &readStatus)) {
             if (readStatus != OpenStatus::Ok) ++ctx.stats->errors;
             got = 0;
         }
+        NativeClose(&reader);
         if (wantsExif) {
             std::size_t off = 0, len = 0;
             if (JpegExifTiff(head, got, &off, &len))
@@ -423,8 +474,8 @@ void HandleFile(ScanCtx& ctx, const fs::directory_entry& entry) {
     MediaItem* stored = ctx.store->Upsert(std::move(item));
     ctx.idsByKey[key] = stored->id;
     ctx.idsByPath[path] = stored->id;
+    ctx.seen.push_back(stored->id);
     ++ctx.stats->indexable;
-    NativeClose(&n);
 }
 
 void ScanDir(ScanCtx& ctx, const fs::path& dir, int depth) {
@@ -437,11 +488,6 @@ void ScanDir(ScanCtx& ctx, const fs::path& dir, int depth) {
     }
     const fs::directory_iterator end;
     for (; it != end; it.increment(ec)) {
-        if (ec) {  // 열거 중 실패 — 이 디렉터리의 나머지만 포기
-            ++ctx.stats->errors;
-            ec.clear();
-            break;
-        }
         const fs::directory_entry& entry = *it;
         std::error_code kindEc;
         const bool isDir = entry.is_directory(kindEc);
@@ -490,6 +536,9 @@ void ScanDir(ScanCtx& ctx, const fs::path& dir, int depth) {
         ScanDir(ctx, entry.path(), depth + 1);
         if (ctx.cancelled) return;
     }
+    // increment 실패는 it를 end로 만들어 루프 몸통에서 관측되지 않는다 —
+    // 루프 종료 후 ec를 검사해야 사문이 없다(리뷰 Minor).
+    if (ec) ++ctx.stats->errors;
 }
 
 }  // namespace
@@ -534,7 +583,18 @@ bool MediaScanner::ScanRoot(const std::string& root, std::uint32_t source_id,
     {
         std::error_code dirEc;
         if (!fs::is_directory(fs::path(root), dirEc)) {
-            if (err != nullptr) *err = dirEc ? "io" : "not_a_directory";
+            if (err != nullptr)
+                *err = dirEc ? ListErrorCode(dirEc) : "not_a_directory";
+            return false;
+        }
+    }
+    // 루트 열거 사전 검사 — 접근 불가 루트가 빈 성공으로 보고되면 안 된다
+    // (헤더 계약: 실패 = false + "denied"/"io").
+    {
+        std::error_code listEc;
+        const fs::directory_iterator probe(fs::path(root), listEc);
+        if (listEc) {
+            if (err != nullptr) *err = ListErrorCode(listEc);
             return false;
         }
     }
@@ -542,8 +602,13 @@ bool MediaScanner::ScanRoot(const std::string& root, std::uint32_t source_id,
                                            : PathKey(root));
 
     BuildKnownIds(ctx);
+    const std::uint32_t errorsBefore = ctx.stats->errors;
     ScanDir(ctx, fs::path(root), 0);
-    // 취소는 true로 보고한다 — 부분 결과는 이미 store에 반영돼 있다.
+    // 삭제 반영은 오류 0 + 미취소인 완전한 패스에서만 — 열거/개방의 일시
+    // 오류가 항목 삭제로 오인되지 않게. 취소는 true로 보고한다(부분 결과는
+    // 이미 store에 반영돼 있다).
+    if (!ctx.cancelled && ctx.stats->errors == errorsBefore)
+        ctx.store->RemoveUnseen(ctx.source_id, ctx.seen);
     return true;
 }
 

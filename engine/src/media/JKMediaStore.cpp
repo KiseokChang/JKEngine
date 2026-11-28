@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <unordered_set>
 #include <utility>
 
 namespace jk::media {
@@ -74,6 +75,21 @@ const MediaItem* MediaStore::Get(std::uint64_t id) const {
 }
 
 std::size_t MediaStore::Size() const { return items_.size(); }
+
+const std::vector<MediaItem>& MediaStore::Items() const { return items_; }
+
+void MediaStore::RemoveUnseen(std::uint32_t source_id,
+                              const std::vector<std::uint64_t>& seen) {
+    // id 집합으로 O(1) 판정 — seen은 순서/중복 무관 계약.
+    std::unordered_set<std::uint64_t> keep(seen.begin(), seen.end());
+    std::vector<std::uint64_t> doomed;
+    doomed.reserve(items_.size());
+    for (const MediaItem& m : items_) {
+        if (m.source_id != source_id) continue;
+        if (keep.find(m.id) == keep.end()) doomed.push_back(m.id);
+    }
+    for (std::uint64_t id : doomed) Remove(id);
+}
 
 bool MediaStore::SetTrashed(std::uint64_t id, bool trashed, std::int64_t now) {
     auto found = index_.find(id);
