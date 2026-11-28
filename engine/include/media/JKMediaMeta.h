@@ -39,6 +39,13 @@ bool ParseExifDateTimeOriginal(const std::uint8_t* data, std::size_t n,
 bool ParseMp4CreationTime(const std::uint8_t* data, std::size_t n,
                           std::int64_t* out);
 
+// TIFF 블록(II/MM + 42 + IFD offset)에서 EXIF Orientation(tag 0x0112,
+// SHORT, count 1)을 읽는다. 유효 범위 1..8만 성공이고, 그 밖·태그 부재·형식
+// 불일치 = false(*out 미변경). 날짜 파서와 같은 fail-closed 계약이며
+// Exif SubIFD 한 단계 폴백도 공유한다(일부 작성기 호환).
+bool ParseExifOrientation(const std::uint8_t* data, std::size_t n,
+                          std::uint8_t* out);
+
 }  // namespace jk::media
 
 #endif  // JKMEDIAMETA_H

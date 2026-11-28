@@ -437,6 +437,9 @@ void HandleFile(ScanCtx& ctx, const fs::directory_entry& entry) {
     const bool wantsMp4 = ext == ".mp4" || ext == ".mov" || ext == ".m4v";
     std::int64_t exif = 0;
     std::int64_t container = 0;
+    // EXIF Orientation(0x0112, 1..8)도 같은 JPEG 머리에서 스탬프한다. 실패 =
+    // 0(미상) — 썸네일 서비스는 0을 "회전 없음"으로 소비한다.
+    std::uint8_t orientation = 0;
     if (wantsExif || wantsMp4) {
         Native reader;
         const OpenStatus rost = NativeOpen(path, false, &reader);
@@ -462,12 +465,15 @@ void HandleFile(ScanCtx& ctx, const fs::directory_entry& entry) {
         NativeClose(&reader);
         if (wantsExif) {
             std::size_t off = 0, len = 0;
-            if (JpegExifTiff(head, got, &off, &len))
+            if (JpegExifTiff(head, got, &off, &len)) {
                 ParseExifDateTimeOriginal(head + off, len, &exif);
+                ParseExifOrientation(head + off, len, &orientation);
+            }
         } else {
             ParseMp4CreationTime(head, got, &container);
         }
     }
+    item.orientation = orientation;
     item.captured_at =
         ChooseCapturedAt(exif, container, 0, item.mtime, &item.captured_src);
 

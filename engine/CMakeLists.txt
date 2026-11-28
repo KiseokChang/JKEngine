@@ -365,6 +365,8 @@ add_library(jkserver STATIC
     src/media/JKMediaMeta.cpp
     # [스펙 §4.3] 스캐너 — 재귀 열거·제외·깊이·정체성·pending
     src/media/JKMediaScanner.cpp
+    # [스펙 §4.6] 썸네일 키·핏·방향·워커 서비스
+    src/media/JKMediaThumb.cpp
 )
 target_link_libraries(jkserver PUBLIC jkcore)
 

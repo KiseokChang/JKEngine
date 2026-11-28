@@ -62,6 +62,7 @@ extern "C" __declspec(dllimport) int __stdcall closesocket(
 #include <media/JKMediaSnapshot.h>  // selftest media-3a~3c — 스냅샷 영속성·손상/스키마 복구
 #include <media/JKMediaMeta.h>  // selftest media-4a1~4a3 — EXIF/MP4 촬영시각 파서(스펙 §4.3)
 #include <media/JKMediaScanner.h>  // selftest media-4a~4d — 스캐너 열거·제외·깊이·취소(스펙 §4.3)
+#include <media/JKMediaThumb.h>  // selftest media-5a~5f — 썸네일 키·렌디션·방향(스펙 §4.6)
 
 #include <client/JKActivityGate.h>  // selftest 2i — 클라 활동 게이트 순수 부품(#89 T1)
 #include <client/JKClientSurface.h>
@@ -10535,6 +10536,143 @@ int RunAppSelfTest() {
                   "media-4g: korean filename kept as UTF-8 path");
             fs::remove_all(root, ec);
         }
+    }
+
+    // [스펙 2026-11-28-media-index-gallery-design §4.6] 썸네일 키·렌디션·방향 —
+    // 셀/뷰 핏(비율 유지·업스케일 없음), 클래스 분리 키, FNV 스탬프, EXIF
+    // Orientation(0x0112) 파싱, 5..8 축 교환, 8방향 픽셀 변환.
+    {
+        using namespace jk::media;
+        ThumbFit c = FitCell(4000, 2000, 160, 120);
+        check(c.w == 160 && c.h == 80, "media-5a: cell fit keeps aspect");
+        ThumbFit v = FitView(6000, 4000, 2560);
+        check(v.w == 2560 && v.h == 1706, "media-5b: view long edge capped");
+        check(FitView(1000, 500, 2560).w == 1000, "media-5b: no upscale");
+        check(ThumbPath("state", 7, "cell", 42) != ThumbPath("state", 7, "view", 42),
+              "media-5c: class in path");
+        check(MediaStamp(10, 20) != MediaStamp(11, 20), "media-5c: stamp changes with size");
+        // synthetic TIFF: 1 entry, tag 0x0112 (Orientation), SHORT, count 1, inline value 6
+        uint8_t tiff[] = {
+            'I','I',42,0, 8,0,0,0,
+            1,0,
+            0x12,0x01, 3,0, 1,0,0,0, 6,0,0,0,
+            0,0,0,0
+        };
+        uint8_t o = 0;
+        check(ParseExifOrientation(tiff, sizeof tiff, &o) && o == 6,
+              "media-5d: exif orientation tag");
+        check(!ParseExifOrientation((const uint8_t*)"x", 1, &o),
+              "media-5d: orientation garbage rejected");
+        check(RotateDims(4000, 2000, 6).w == 2000 && RotateDims(4000, 2000, 6).h == 4000,
+              "media-5e: orientation 5-8 swaps dims");
+        check(RotateDims(4000, 2000, 1).w == 4000, "media-5e: orientation 1 unchanged");
+        std::vector<uint8_t> px = { 1,0,0,255, 2,0,0,255, 3,0,0,255, 4,0,0,255 };  // 2x2 RGBA
+        int pw = 2, ph = 2;
+        check(ApplyOrientation(&px, &pw, &ph, 3) && pw == 2 && ph == 2 &&
+                  px[0] == 4 && px[12] == 1,
+              "media-5f: orientation 3 reverses pixels");
+    }
+
+    // [스펙 §4.6] 스캐너의 EXIF Orientation 스탬프 — 최소 JPEG(SOI+APP1 EXIF+
+    // EOI)만 쓴다. 스캐너는 머리 파싱만 하므로 디코드 가능한 JPEG일 필요가
+    // 없다(핏/서비스와 독립 축).
+    {
+        using namespace jk::media;
+        namespace fs = std::filesystem;
+        const fs::path root = "test_media_scan_orient";
+        std::error_code ec;
+        fs::remove_all(root, ec);
+        fs::create_directories(root, ec);
+        const uint8_t tiff[] = {
+            'I','I',42,0, 8,0,0,0,
+            1,0,
+            0x12,0x01, 3,0, 1,0,0,0, 6,0,0,0,
+            0,0,0,0
+        };
+        std::vector<uint8_t> jpeg = { 0xFF, 0xD8 };
+        const std::size_t segLen = 2 + 6 + sizeof tiff;  // 길이 + "Exif\0\0" + TIFF
+        jpeg.push_back(0xFF);
+        jpeg.push_back(0xE1);
+        jpeg.push_back(static_cast<uint8_t>(segLen >> 8));
+        jpeg.push_back(static_cast<uint8_t>(segLen & 0xFF));
+        const char exifHdr[6] = { 'E','x','i','f',0,0 };
+        jpeg.insert(jpeg.end(), exifHdr, exifHdr + 6);
+        jpeg.insert(jpeg.end(), tiff, tiff + sizeof tiff);
+        jpeg.push_back(0xFF);
+        jpeg.push_back(0xD9);
+        {
+            std::ofstream f((root / "o.jpg"), std::ios::binary);
+            f.write(reinterpret_cast<const char*>(jpeg.data()),
+                    static_cast<std::streamsize>(jpeg.size()));
+        }
+        MediaStore st;
+        ScanStats stats;
+        std::string err;
+        const bool ok =
+            MediaScanner::ScanRoot(root.string(), 1, 0, st, &stats, nullptr, &err);
+        check(ok && st.Size() == 1 && st.Items()[0].orientation == 6,
+              "media-5g: scan stamps exif orientation");
+        fs::remove_all(root, ec);
+    }
+
+    // [스펙 §4.6] ThumbService — 워커가 셀 PNG를 만들고 PollReady로 보고한다.
+    // 대기 조건은 "결과 도착"이며, 고정 수면 대신 조건 폴링(10ms 간격, 10초
+    // 상한)으로 관측한다. 없는 원본 = ok=false(서비스 재시도 금지).
+    {
+        using namespace jk::media;
+        namespace fs = std::filesystem;
+        const fs::path root = "test_media_thumbs";
+        std::error_code ec;
+        fs::remove_all(root, ec);
+        fs::create_directories(root / "state" / "src", ec);
+        const fs::path srcPath = root / "state" / "src" / "pic.png";
+        jk::LoadedImage src;
+        src.w = 16;
+        src.h = 16;
+        src.rgba.assign(static_cast<std::size_t>(src.w) * src.h * 4, 200);
+        check(jk::SaveImageFile(srcPath.string(), src),
+              "media-5h: fixture png saved");
+
+        ThumbService svc;
+        svc.Start((root / "state").string(), 1);
+        ThumbRequest rq;
+        rq.id = 7;
+        rq.path = srcPath.string();
+        rq.stamp = MediaStamp(100, 200);
+        rq.cls = "cell";
+        rq.w = 8;
+        rq.h = 8;
+        svc.SetWanted({ rq });
+        std::vector<ThumbReady> done;
+        const auto waitUntil = [&done, &svc](int seconds) {
+            const auto deadline =
+                std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+            while (done.empty() && std::chrono::steady_clock::now() < deadline) {
+                svc.PollReady(&done);
+                if (done.empty())
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+        };
+        waitUntil(10);
+        bool made = false;
+        if (done.size() == 1) {
+            const std::string expect =
+                ThumbPath((root / "state").string(), 7, "cell", rq.stamp);
+            made = done[0].ok && done[0].w == 8 && done[0].h == 8 &&
+                   done[0].cache_path == expect && fs::exists(expect, ec);
+        }
+        check(made, "media-5h: service writes cell thumb");
+
+        ThumbRequest miss = rq;
+        miss.id = 8;
+        miss.path = (root / "state" / "src" / "nope.png").string();
+        svc.SetWanted({ miss });
+        done.clear();
+        waitUntil(10);
+        check(done.size() == 1 && !done[0].ok,
+              "media-5h: decode failure reports ok=false");
+        svc.Stop();
+        fs::remove_all(root, ec);
     }
 
     std::printf("AppSelfTest: %d failure(s)\n", failures);

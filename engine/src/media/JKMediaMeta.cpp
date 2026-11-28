@@ -179,6 +179,45 @@ bool ParseExifDateTimeOriginal(const std::uint8_t* data, std::size_t n,
     return ParseExifDateString(reinterpret_cast<const char*>(str), out);
 }
 
+bool ParseExifOrientation(const std::uint8_t* data, std::size_t n,
+                          std::uint8_t* out) {
+    if (data == nullptr || out == nullptr || n < 8) return false;
+
+    bool bigEndian = false;
+    if (data[0] == 'I' && data[1] == 'I') {
+        bigEndian = false;
+    } else if (data[0] == 'M' && data[1] == 'M') {
+        bigEndian = true;
+    } else {
+        return false;
+    }
+    if (ReadU16(data + 2, bigEndian) != 42) return false;
+    const std::uint32_t ifd0 = ReadU32(data + 4, bigEndian);
+
+    const std::uint8_t* entry =
+        FindIfdEntry(data, n, ifd0, bigEndian, 0x0112);
+    if (entry == nullptr) {
+        // Orientation은 표준상 IFD0에 있지만, 일부 작성기는 Exif SubIFD에
+        // 둔다 — 날짜 파서와 같은 한 단계 폴백(순환 방지로 깊이 고정).
+        const std::uint8_t* ptr = FindIfdEntry(data, n, ifd0, bigEndian, 0x8769);
+        if (ptr == nullptr) return false;
+        if (ReadU16(ptr + 2, bigEndian) != 4 ||
+            ReadU32(ptr + 4, bigEndian) != 1)
+            return false;
+        entry = FindIfdEntry(data, n, ReadU32(ptr + 8, bigEndian), bigEndian,
+                             0x0112);
+        if (entry == nullptr) return false;
+    }
+
+    // SHORT(3), count 1 — 2바이트 값은 엔트리 안(오프셋 +8)에 인라인.
+    if (ReadU16(entry + 2, bigEndian) != 3) return false;
+    if (ReadU32(entry + 4, bigEndian) != 1) return false;
+    const std::uint16_t value = ReadU16(entry + 8, bigEndian);
+    if (value < 1 || value > 8) return false;
+    *out = static_cast<std::uint8_t>(value);
+    return true;
+}
+
 namespace {
 
 bool BoxTypeIs(const std::uint8_t* p, const char* lit) {
