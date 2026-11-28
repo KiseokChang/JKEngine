@@ -6,7 +6,9 @@
 #include <apps/ClientTaskbarApp.h>
 
 JKAPP_EXPORT const jk::JKAppMeta* jk_app_meta() {
-    static const jk::JKAppMeta meta{ "taskbar", "Taskbar", 1280, 40 };
+    // [2026-11-28] 56px = 한글 라벨 밴드 확보(40→56). 서버는 shell->Height()를
+    // 그대로 쓰므로 이 값이 곧 바 두께다(docs/118 §8).
+    static const jk::JKAppMeta meta{ "taskbar", "작업 표시줄", 1280, 56 };
     return &meta;
 }
 

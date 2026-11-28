@@ -33,6 +33,11 @@ public:
     NavGlyph GetNavGlyph() const { return navGlyph_; }
     bool IsClockCell() const { return navGlyph_ == NavGlyph::Clock; }
 
+    // [2026-11-28] 네비 라벨 = dc 픽셀 blit(자식 표면은 텍스처 스프라이트 불성립).
+    void SetLabelPixels(const std::vector<uint8_t>* rgba, int w, int h) {
+        labelPixels_ = rgba; labelPixW_ = w; labelPixH_ = h;
+    }
+
     // Rebind in place from a WindowList snapshot (pool reuse — no control
     // teardown, so no flicker and no remove-control API needed).
     void Bind(uint32_t surfaceId, const std::string& title,
@@ -46,6 +51,13 @@ public:
 
     void OnClick() override;
     void OnPaintClient(JKDC& dc) override;
+
+private:
+    const std::vector<uint8_t>* labelPixels_ = nullptr;
+    int labelPixW_ = 0;
+    int labelPixH_ = 0;
+
+public:
 
 private:
     uint32_t surfaceId_ = 0;

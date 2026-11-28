@@ -12,6 +12,7 @@
 #include <JKHangulManager.h>
 #include <JKHangulUtil.h>
 #include <JKResourceCache.h>
+#include <JKImageLoader.h>
 #include <JKSDLRenderBackend.h>
 #include <JKTextAtlas.h>
 #include <net/JKNet.h>
@@ -49,6 +50,29 @@ struct MiniRenderKit {
     SDL_Renderer* r = nullptr;          // GetSurfaceRenderer() — OnInit 봉입.
     jk::text::FontParts parts;          // [docs/106 §3] 셸과 같은 부품 번들.
 };
+// [2026-11-28] 네비 라벨 픽셀(파일 스코프) — PNG를 읽어 두고 버튼이 참조.
+struct NavLabelPixels {
+    std::vector<uint8_t> rgba;
+    int w = 0;
+    int h = 0;
+    bool loaded = false;
+};
+NavLabelPixels g_navLabels[4];
+
+void LoadNavLabel(int idx, const char* key) {
+    if (idx < 0 || idx > 3) return;
+    jk::LoadedImage img;
+    if (!jk::LoadImageFile(jk::ResolveAssetPath(std::string("assets/icons/") +
+                                               key + ".png"), img)) {
+        std::fprintf(stderr, "[taskbar] nav label missing: %s\n", key);
+        return;
+    }
+    g_navLabels[idx].rgba = std::move(img.rgba);
+    g_navLabels[idx].w = img.w;
+    g_navLabels[idx].h = img.h;
+    g_navLabels[idx].loaded = true;
+}
+
 MiniRenderKit& MiniKit() {
     static MiniRenderKit k;
     return k;
@@ -229,12 +253,21 @@ void ClientTaskbarApp::OnInit() {
         { "홈",  "바탕화면으로",    &navHome_,    TaskbarButton::NavGlyph::Home },
         { "최근", "창 목록",        &navRecents_, TaskbarButton::NavGlyph::Recents },
     };
+    LoadNavLabel(0, "nav_back@1x");
+    LoadNavLabel(1, "nav_home@1x");
+    LoadNavLabel(2, "nav_recents@1x");
+    LoadNavLabel(3, "nav_cleanup@1x");
     for (const NavCell& n : nav) {
         auto btn = std::make_unique<TaskbarButton>();
         btn->SetNavMode(true);
         btn->SetNavGlyph(n.glyph);  // 그림 계약 = 역할(docs/106 §3)
         btn->SetText(n.label);
         TaskbarButton* raw = btn.get();
+        static const int kIdxByGlyph[6] = {-1, 0, 1, 2, 3, -1};
+        const int gi = kIdxByGlyph[static_cast<int>(n.glyph)];
+        if (gi >= 0 && g_navLabels[gi].loaded)
+            raw->SetLabelPixels(&g_navLabels[gi].rgba, g_navLabels[gi].w,
+                                g_navLabels[gi].h);
         const char* say = n.say;
         raw->SetOnClickWindow([say](uint32_t, bool) {
             PostTalkAsync(say);
@@ -249,6 +282,9 @@ void ClientTaskbarApp::OnInit() {
         btn->SetText("정리");
         btn->SetNavGlyph(TaskbarButton::NavGlyph::Cleanup);
         cleanupCell_ = btn.get();
+        if (g_navLabels[3].loaded)
+            cleanupCell_->SetLabelPixels(&g_navLabels[3].rgba, g_navLabels[3].w,
+                                         g_navLabels[3].h);
         cleanupCell_->SetOnClickWindow([](uint32_t, bool) {
             PostTalkAsync("창 정리해줘");
         });
@@ -464,7 +500,9 @@ void TaskbarButton::OnPaintClient(JKDC& dc) {
         dc.SetTextColor(t.taskbarTextActive.r, t.taskbarTextActive.g,
                         t.taskbarTextActive.b);
         const int cx = client.x + client.w / 2;
-        const int cy = client.y + (client.h - 14) / 2 + 2;
+        // [2026-11-28] 픽셀 라벨이 있으면 글리프를 조금 위로(겹침 방지).
+        const int cy = client.y + (client.h - 14) / 2 + 2 -
+                       (labelPixels_ ? 7 : 0);
         const std::string& label = GetText();
         // [docs/106 §3] 그림 분기 = 역할(enum) — 표시 문자열 분기를 소각
         // (문구 변경 시 그림 퇴화·"HH:MM" 형태 오판 위험).
@@ -508,6 +546,31 @@ void TaskbarButton::OnPaintClient(JKDC& dc) {
         }
         case NavGlyph::None:
             break;
+        }
+        if (labelPixels_ && labelPixW_ > 0 && labelPixH_ > 0) {
+            // 셀 폭/높이에 맞춰 축소(최근접) — 원본 22px는 셀을 넘는다.
+            int dh = std::min(labelPixH_,
+                              std::max(8, static_cast<int>(client.h * 0.30f)));
+            int dw = std::max(1, labelPixW_ * dh / labelPixH_);
+            if (dw > client.w - 6) {   // 폭 우선 클램프
+                dw = client.w - 6;
+                dh = std::max(6, labelPixH_ * dw / labelPixW_);
+            }
+            const int lx = client.x + (client.w - dw) / 2;
+            const int ly = client.y + client.h - dh - 4;
+            const std::vector<uint8_t>& px = *labelPixels_;
+            for (int y = 0; y < dh; ++y) {
+                for (int x = 0; x < dw; ++x) {
+                    const int sy = y * labelPixH_ / dh;
+                    const int sx = x * labelPixW_ / dw;
+                    const size_t o =
+                        (static_cast<size_t>(sy) * labelPixW_ + sx) * 4;
+                    if (o + 3 >= px.size() || px[o + 3] < 96) continue;
+                    dc.SetColor(px[o], px[o + 1], px[o + 2], 255);
+                    dc.FillRect(JKRect{ lx + x, ly + y, 1, 1 });
+                }
+            }
+            return;
         }
         // 소형 라벨(셀 하단) — 직접 dc 텍스트(TextOutX).
         // [원존 정정 2026-11-11] "미니 텍스처가 불발"로 보였던 증거는 **스텔이 APK**
