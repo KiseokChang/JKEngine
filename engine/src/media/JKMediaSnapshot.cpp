@@ -30,6 +30,14 @@ void SetErr(std::string* err, const char* msg) {
 // .tmp 완성 → 교체 rename, UCRT 존재 대상 교체 실패만 .bak 사다리).
 bool WriteAtomic(const std::string& path, const std::string& data,
                  std::string* err) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    // 대상이 이미 디렉터리면 원자성 사다리의 rename이 그 디렉터리를 .bak로
+    // 옮겨버릴 수 있다 — 쓰기 전에 fail-closed로 거부한다.
+    if (fs::is_directory(path, ec) && !ec) {
+        SetErr(err, "io");
+        return false;
+    }
     const std::string tmp = path + ".tmp";
     const std::string bak = path + ".bak";
     std::FILE* f = nullptr;
@@ -38,14 +46,15 @@ bool WriteAtomic(const std::string& path, const std::string& data,
         return false;
     }
     const std::size_t w = std::fwrite(data.data(), 1, data.size(), f);
-    std::fclose(f);
-    if (w != data.size()) {
+    // 실제 디스크 flush는 fclose에서 일어난다 — 반환값을 반드시 검사한다.
+    // flush 실패(디스크 가득·IO 오류)면 잘린 .tmp가 rename으로 진짜 이름에
+    // 도달해 마지막 정상 스냅샷을 덮어쓸 수 있다.
+    const int close_rc = std::fclose(f);
+    if (w != data.size() || close_rc != 0) {
         std::remove(tmp.c_str());
         SetErr(err, "io");
         return false;
     }
-    namespace fs = std::filesystem;
-    std::error_code ec;
     fs::rename(tmp, path, ec);
     if (!ec) return true;
     // 2세대 사다리: 원본을 .bak로 대피해 rename 실패 시 복원한다.

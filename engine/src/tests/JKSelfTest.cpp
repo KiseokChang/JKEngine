@@ -10370,6 +10370,22 @@ int RunAppSelfTest() {
         check(!LoadMediaSnapshot(p, &out, &err) && err == "schema",
               "media-3c: unknown schema rejected");
         std::remove(p.c_str());
+
+        // media-3d: 대상 경로가 이미 디렉터리면 저장 실패(fail-closed) —
+        // 원자성 사다리가 디렉터리를 .bak로 옮기는 경로를 사전 거부한다.
+        {
+            namespace fs = std::filesystem;
+            const fs::path dir =
+                fs::temp_directory_path() / "jk_media_snapshot_dir";
+            fs::remove_all(dir);
+            fs::create_directories(dir);
+            MediaSnapshot s2;
+            std::string e2;
+            const bool saved = SaveMediaSnapshot(s2, dir.string(), &e2);
+            check(!saved && e2 == "io",
+                  "media-3d: save to directory path fails closed");
+            fs::remove_all(dir);
+        }
     }
 
     std::printf("AppSelfTest: %d failure(s)\n", failures);
