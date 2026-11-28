@@ -2,6 +2,7 @@
 // 서버 TU 원문 이동(동작 무변)·조력자 static 사본(interim -- 통합은 docs/106 §2-5 후속)·
 // 권한 매트릭스는 공유 헤더(단일 진실원).
 #include <server/JKWindowServer.h>
+#include <server/JKMediaService.h>  // Task 9 — 캡처 PNG 즉시 확정(NotifyWritten)
 #include <server/JKServerState.h>
 #include <server/JKAgentPermissions.h>
 #include <jkhooks_android.h>  // JNI 훅 단일 ABI(docs/106 §4)
@@ -2458,6 +2459,9 @@ void JKWindowServer::HandleAgentQuery(JKClientConnection& client,
             const std::string path = dir + "/shot_" + std::to_string(ts) +
                                      "_" + std::to_string(id) + ".png";
             if (CaptureLayerToPng(static_cast<uint32_t>(id), path)) {
+                // 내부 캡처 즉시 확정 (스펙 §4.5, Task 9) — 감시 디바운스/스캔
+                // 대기 없이 인덱스에 편입하고 media.changed를 큐잉한다.
+                if (media_) media_->NotifyWritten(path);
                 reply = "{\"ok\":true,\"path\":\"" + JsonEsc(path) + "\"}";
             } else {
                 reply = "{\"ok\":false,\"error\":\"write_failed\"}";
@@ -2553,6 +2557,7 @@ void JKWindowServer::HandleAgentQuery(JKClientConnection& client,
                     const std::string path =
                         dir + "/shot_" + std::to_string(ts) + "_region.png";
                     if (WritePng(path, fw, fh, crop.data())) {
+                        if (media_) media_->NotifyWritten(path);
                         reply = "{\"ok\":true,\"path\":\"" + JsonEsc(path) +
                                 "\"}";
                     } else {

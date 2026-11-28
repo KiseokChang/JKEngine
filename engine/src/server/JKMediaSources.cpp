@@ -10,12 +10,15 @@
 #include <port/JKCrtShim.h>
 #include <text/JKTextConv.h>
 
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <string>
 #include <system_error>
 #include <vector>
+
+#include <json/JKJson.h>
 
 namespace jk::server {
 namespace {
@@ -105,6 +108,152 @@ std::vector<std::string> UserDirsFromSettings(const std::string& text) {
 }
 
 }  // namespace
+
+bool RewriteGalleryDirsText(std::string* text,
+                            const std::vector<std::string>& dirs) {
+    if (text == nullptr) return false;
+    constexpr const char* kKey = "gallery.dirs";
+    std::string array = "[";
+    for (std::size_t i = 0; i < dirs.size(); ++i) {
+        if (i != 0) array += ',';
+        array += jk::json::Quote(dirs[i]);
+    }
+    array += "]";
+
+    const std::string& src = *text;
+    const std::size_t n = src.size();
+    const auto isWs = [](char c) {
+        return std::isspace(static_cast<unsigned char>(c)) != 0;
+    };
+
+    // 1) 최상위 객체 키 "gallery.dirs" 뒤(콜론 다음)를 찾는다. 문자열 리터럴
+    //    안의 중괄호/대괄호/콜론은 무시한다.
+    std::size_t valuePos = std::string::npos;
+    int depth = 0;
+    for (std::size_t i = 0; i < n;) {
+        const char c = src[i];
+        if (c == '"') {
+            const std::size_t tokStart = i;
+            bool esc = false;
+            ++i;
+            bool closed = false;
+            for (; i < n; ++i) {
+                const char d = src[i];
+                if (esc) {
+                    esc = false;
+                } else if (d == '\\') {
+                    esc = true;
+                } else if (d == '"') {
+                    ++i;
+                    closed = true;
+                    break;
+                }
+            }
+            if (!closed) return false;  // 미종결 문자열 = 파손
+            if (depth == 1) {
+                std::size_t j = i;
+                while (j < n && isWs(src[j])) ++j;
+                if (j < n && src[j] == ':') {
+                    // 키 원문(이스케이프 없는 평면 키만 매칭 — 충분 조건).
+                    const std::string key = src.substr(tokStart + 1,
+                                                        (i - 1) - (tokStart + 1));
+                    if (key == kKey) {
+                        valuePos = j + 1;
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        if (c == '{') {
+            ++depth;
+        } else if (c == '}') {
+            --depth;
+        }
+        ++i;
+    }
+
+    if (valuePos != std::string::npos) {
+        std::size_t v = valuePos;
+        while (v < n && isWs(src[v])) ++v;
+        if (v >= n || src[v] != '[') return false;  // 값이 배열이 아님 — 거부
+        // 문자열 리터럴을 존중해 짝 맞는 ']'를 찾는다(경로 안의 대괄호 무시).
+        int brackets = 0;
+        bool inStr = false;
+        bool esc = false;
+        std::size_t end = n;
+        for (std::size_t j = v; j < n; ++j) {
+            const char c = src[j];
+            if (inStr) {
+                if (esc) {
+                    esc = false;
+                } else if (c == '\\') {
+                    esc = true;
+                } else if (c == '"') {
+                    inStr = false;
+                }
+                continue;
+            }
+            if (c == '"') {
+                inStr = true;
+            } else if (c == '[') {
+                ++brackets;
+            } else if (c == ']') {
+                --brackets;
+                if (brackets == 0) {
+                    end = j + 1;
+                    break;
+                }
+            }
+        }
+        if (end == n) return false;  // 짝 없는 배열 = 파손
+        text->replace(v, end - v, array);
+        return true;
+    }
+
+    // 2) 키가 없다 — 최상위 객체의 닫는 '}' 앞에 삽입한다(문자열 밖 기준).
+    std::size_t close = std::string::npos;
+    int depth2 = 0;
+    bool inStr = false;
+    bool esc = false;
+    bool sawOpen = false;
+    for (std::size_t i = 0; i < n; ++i) {
+        const char c = src[i];
+        if (inStr) {
+            if (esc) {
+                esc = false;
+            } else if (c == '\\') {
+                esc = true;
+            } else if (c == '"') {
+                inStr = false;
+            }
+            continue;
+        }
+        if (c == '"') {
+            inStr = true;
+        } else if (c == '{') {
+            ++depth2;
+            sawOpen = true;
+        } else if (c == '}') {
+            --depth2;
+            if (sawOpen && depth2 == 0) {
+                close = i;
+                break;
+            }
+        }
+    }
+    if (close == std::string::npos) return false;  // 객체가 아님
+    std::size_t before = close;
+    while (before > 0 && isWs(src[before - 1])) --before;
+    const bool emptyObject = before > 0 && src[before - 1] == '{';
+    std::string add = emptyObject ? std::string() : ",";
+    add += '"';
+    add += kKey;
+    add += "\":";
+    add += array;
+    text->insert(close, add);
+    return true;
+}
 
 std::vector<media::MediaSource> BuildMediaSources(const std::string& stateDir) {
     std::vector<media::MediaSource> out;

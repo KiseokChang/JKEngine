@@ -22,10 +22,12 @@
 // v1 한계(의도된 범위):
 //  - ThumbWanted에는 연결 id가 없다 — 서버 전체에 하나의 최신 배치만 유지한다
 //    (갤러리 한 창 가정). 여러 앱이 동시에 배치를 게시하면 마지막 게시가 이긴다.
-//  - MediaEvent 구독은 서버가 연결 id 집합으로 등록만 한다(스캔 완료 이벤트
-//    발행은 후속 — 앱은 연결 직후 resync 쿼리로 전체를 받는다).
-//  - NotifyWritten은 경로가 등록 소스 아래일 때 전체 재스캔을 요청한다(소스
-//    단위 부분 재스캔은 v1.1).
+//  - MediaEvent 구독은 서버가 연결 id 집합으로 등록한다. 변경 이벤트는
+//    PollEvents가 200ms 코얼레싱으로 내보낸다(스펙 §4.5, Task 9) — 서버 루프가
+//    구독 연결에 MediaEvent로 송신한다.
+//  - NotifyWritten은 내부 캡처 경로를 감시 디바운스 없이 즉시 확정한다
+//    (스캔 워커에 즉시 경로로 넘겨 stable=true로 반영 — UI 루프는 I/O를 하지
+//    않는다). 소스 밖 경로는 false.
 //
 // 반환 규약: HandleQuery/HandleMutate는 **빈 문자열 = 실패**다. 서버 분기는
 // 이를 MediaReply.ok=0으로 보낸다(파스 불가 쿼리·미지원 op). 성공 응답은
@@ -39,14 +41,27 @@
 #include <cstdint>
 #include <condition_variable>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include <media/JKMediaStore.h>
 #include <media/JKMediaThumb.h>
+#include <media/JKMediaWatcher.h>
 
 namespace jk::server {
+
+// media.changed 이벤트 본문(스펙 §4.5): {"topic":"media.changed",
+// "generation":"...", "added":["..."], "updated":[...], "removed":[...],
+// "scanning":bool}. 64비트 id는 문자열 배열(전역 64비트 JSON 계약).
+// 대량 변경은 배열 상한(2000)으로 자르고 truncated=true를 싣는다 — 앱은
+// 이벤트 id만 쓰고 Query{ids}로 보강하며, 상한 초과는 resync로 수렴한다.
+std::string MediaChangedEventToJson(std::uint64_t generation,
+                                    const std::vector<std::uint64_t>& added,
+                                    const std::vector<std::uint64_t>& updated,
+                                    const std::vector<std::uint64_t>& removed,
+                                    bool scanning, bool truncated = false);
 
 class MediaService {
 public:
@@ -83,8 +98,18 @@ public:
     // 완료분을 out에 옮긴다(비운다). null이면 폐기.
     void PollThumbReady(std::vector<media::ThumbReady>* out);
 
-    // 외부 쓰기 통지 — 경로가 등록 소스 아래면 재스캔 요청. 소스 밖/미시작 =
-    // false.
+    // 누적된 media.changed 이벤트를 out에 옮긴다(비운다). 200ms 코얼레싱 —
+    // 첫 변경 후 200ms가 지나기 전에는 false. 서버 루프가 매 이터레이션
+    // 호출해도 스캔/디스크 I/O를 하지 않는다(락 안에서 JSON 조립만).
+    bool PollEvents(std::vector<std::string>* out);
+
+    // 주기 재조정(스펙 §4.5, Task 9) — 서버 루프가 10분 간격, 구독자가 있을
+    // 때만 호출한다. 소스를 재구축하고 전체 스캔을 요청한다(즉답, 비동기).
+    void RequestReconcile();
+
+    // 외부 쓰기 통지 — 경로가 등록 소스 아래면 감시 디바운스 없이 즉시
+    // 확정(stat+정체성+메타 Upsert, pending=false)하고 이벤트를 큐잉한다.
+    // 소스 밖/미시작 = false. 호출 스레드에서 파일 I/O를 하지 않는다.
     bool NotifyWritten(const std::string& path);
 
     // 테스트 전용 — HandleQuery/HandleThumbWanted가 이 저장소를 읽는다.
@@ -93,6 +118,18 @@ public:
 private:
     void ScanLoop();
     void RunScanPass();
+    // 감시/NotifyWritten이 모은 경로를 증분 반영한다. stablePaths는 pending
+    // 판정을 끄는 즉시 확정 집합(NotifyWritten). 디렉터리/소스 루트 경로는
+    // 해당 소스 전체 재스캔으로 승격한다.
+    void RunIncrementalPass(std::vector<std::string> paths,
+                            std::vector<std::string> stablePaths);
+    // 소스 목록이 바뀌었을 때 감시 루트를 재시작한다(mu_ 밖에서 호출).
+    void RestartWatcher(std::vector<std::string> roots);
+    // 이벤트 누적(mu_ 보유). 200ms 창의 첫 변경이 마감을 연다.
+    void QueueEventLocked(const media::MediaDiff& diff);
+    // 경로 → 소스 id(정규화 경로 기준). 없으면 false. mu_ 보유.
+    bool SourceIdForPathLocked(const std::string& normalized,
+                               std::uint32_t* out) const;
 
     mutable std::mutex mu_;
     std::condition_variable scanCv_;
@@ -112,6 +149,26 @@ private:
     // 덮어쓰지 않게 하는 가드(RunScanPass가 시작 시점 값을 기억하고 교체
     // 직전에 비교, 다르면 교체를 포기하고 재스캔을 요청한다).
     std::uint64_t mutationVersion_ = 0;
+
+    // 감시(Task 9) — 감시 콜백은 mu_ 아래 DebounceQueue에 경로를 넣고 스캔
+    // 워커를 깨운다. 즉시 확정 경로(NotifyWritten)는 별도 집합.
+    media::MediaWatcher watcher_;
+    media::DebounceQueue debounce_{ 500 };  // 스펙 §4.5 200-500ms
+    std::set<std::string> immediatePaths_;  // mu_ 보유
+
+    // media.changed 이벤트 누적(200ms 코얼레싱) — mu_ 보유.
+    bool eventPending_ = false;
+    std::int64_t eventDueMs_ = 0;
+    std::uint64_t eventGeneration_ = 0;
+    std::vector<std::uint64_t> eventAdded_;
+    std::vector<std::uint64_t> eventUpdated_;
+    std::vector<std::uint64_t> eventRemoved_;
+    bool eventTruncated_ = false;
+
+    // 증분 패스 스냅샷 저장 스로틀(ms) — 500ms 디바운스마다 전체 인덱스를
+    // 다시 쓰면 대량 가져오기에서 디스크 폭주가 난다. 5초에 한 번만 저장하고,
+    // 전체 스캔 패스는 항상 저장한다(스펙 §4.7 "변경 N건 또는 유휴"의 v1 근사).
+    std::int64_t lastSnapshotMs_ = 0;
 
     media::ThumbService thumbs_;
 };

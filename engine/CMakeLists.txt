@@ -369,8 +369,11 @@ add_library(jkserver STATIC
     src/media/JKMediaThumb.cpp
     # [스펙 §4.4] 쿼리/응답 JSON 계약 — 와이어 본문·앱 API 공용
     src/media/JKMediaJson.cpp
+    # [스펙 §4.5] 감시 — ReadDirectoryChangesW(overlapped)/posix 폴링 + 디바운스
+    # (Task 9). windows.h는 이 TU 안에서만 전개한다.
+    src/media/JKMediaWatcher.cpp
     # [스펙 §4.3/§4.7] 서버 미디어 서비스 — 소스 발견 + 스캔 워커/쿼리/변경/
-    # 썸네일 배선 (Task 7)
+    # 썸네일/이벤트 배선 (Task 7/9)
     src/server/JKMediaSources.cpp
     src/server/JKMediaService.cpp
 )

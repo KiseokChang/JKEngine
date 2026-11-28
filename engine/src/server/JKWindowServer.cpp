@@ -1205,6 +1205,49 @@ void JKWindowServer::Run() {
             }
         }
 
+        // 미디어 변경 이벤트 송신 (스펙 §4.5, Task 9): 서비스가 200ms 코얼레싱
+        // 으로 내보낸 media.changed JSON을 구독 연결에 푸시한다. 구독자 집합은
+        // clientsMutex_ 아래에서 지역 사본으로 뜨고, 송신은 락 밖에서 한다 —
+        // 락 보유 중 클라 I/O(역방향 락 순서) 금지.
+        if (media_) {
+            std::vector<std::string> mediaEvents;
+            media_->PollEvents(&mediaEvents);
+            if (!mediaEvents.empty()) {
+                std::vector<JKClientConnection*> targets;
+                {
+                    std::lock_guard<std::mutex> lock(clientsMutex_);
+                    for (auto& c : clients_) {
+                        if (!c || c->IsDisconnected()) continue;
+                        if (mediaEventSubscribers_.count(c->Id()) != 0)
+                            targets.push_back(c.get());
+                    }
+                }
+                for (JKClientConnection* c : targets) {
+                    for (const std::string& e : mediaEvents)
+                        ipc::WriteMediaEvent(c->Transport(), e);
+                }
+                activity = true;
+            }
+        }
+
+        // 주기 재조정(스펙 §4.5): 구독자가 있을 때만 10분마다 소스 재발견 +
+        // 전체 스캔을 요청한다. 구독자가 없으면 타이머를 현재로 밀어 일시정지
+        // 상태를 유지한다(감시 자체는 계속 돈다).
+        if (media_) {
+            const Uint32 recNow = SDL_GetTicks();
+            bool hasMediaSubscriber = false;
+            {
+                std::lock_guard<std::mutex> lock(clientsMutex_);
+                hasMediaSubscriber = !mediaEventSubscribers_.empty();
+            }
+            if (!hasMediaSubscriber) {
+                lastMediaReconcileMs_ = recNow;
+            } else if (recNow - lastMediaReconcileMs_ >= 10u * 60u * 1000u) {
+                lastMediaReconcileMs_ = recNow;
+                media_->RequestReconcile();
+            }
+        }
+
         // 활동 게이트: 이번 이터레이션에 SDL 이벤트·클라 메시지·신규 접수가
         // 있었거나 마지막 합성에서 watchdog 5s 가 지났을 때만 합성. 서버 화면의
         // 모든 실변화는 클라 메시지(workTick_)나 SDL 이벤트로 도달한다 — 폴백은

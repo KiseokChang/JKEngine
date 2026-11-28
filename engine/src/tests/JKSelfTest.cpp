@@ -64,6 +64,7 @@ extern "C" __declspec(dllimport) int __stdcall closesocket(
 #include <media/JKMediaScanner.h>  // selftest media-4a~4d — 스캐너 열거·제외·깊이·취소(스펙 §4.3)
 #include <media/JKMediaThumb.h>  // selftest media-5a~5f — 썸네일 키·렌디션·방향(스펙 §4.6)
 #include <media/JKMediaJson.h>   // selftest media-6a~6c — 쿼리/응답 JSON 계약(스펙 §4.4)
+#include <media/JKMediaWatcher.h>    // selftest media-9a — 디바운스 큐(스펙 §4.5, Task 9)
 #include <server/JKMediaService.h>   // selftest media-7a — 서버 미디어 서비스 쿼리 경로
 #include <server/JKMediaSources.h>   // selftest media-7b — 소스 발견(gallery.dirs + 안정 id)
 
@@ -10501,10 +10502,12 @@ int RunAppSelfTest() {
         check(MediaScanner::ScanRoot(root.string(), 1, 16, st, &stats, nullptr, &err),
               "media-4a: scan returns true");
         check(st.Size() == 2, "media-4b: only media outside ignore list");
-        MediaQuery q; MediaQueryResult r = st.Query(q);
+        // 방금 만든 파일은 500ms 안정화 전이라 is_pending이고 기본 Query 목록
+        // 에서 숨는다(Task 9 §4.5 pending 규칙). 이 단정의 대상은 "열거가 중첩
+        // 미디어를 인덱스에 넣었는가"이므로 저장소 원본을 본다.
         bool sawPng = false, sawMp4 = false;
-        for (auto& it : r.items) { sawPng |= it.path.find("a.png") != std::string::npos;
-                                   sawMp4 |= it.path.find("b.mp4") != std::string::npos; }
+        for (auto& it : st.Items()) { sawPng |= it.path.find("a.png") != std::string::npos;
+                                     sawMp4 |= it.path.find("b.mp4") != std::string::npos; }
         check(sawPng && sawMp4, "media-4b: nested media found");
         MediaStore st0;
         MediaScanner::ScanRoot(root.string(), 1, 0, st0, &stats, nullptr, &err);
@@ -10871,6 +10874,129 @@ int RunAppSelfTest() {
         check(all.size() == 2 && all[1].id == b.id, "media-8b: page merge appends");
         jk::apps::MergeTimelinePage(&all, { a });
         check(all.size() == 2, "media-8b: merge dedupes by id");
+    }
+
+    // [스펙 2026-11-28-media-index-gallery-design §4.5] 감시·이벤트·pending
+    // 즉시 확정(Task 9) — 순수 부품만 단정한다: 디바운스 큐, gallery.dirs
+    // JSON-aware 재작성(대괄호 포함 경로), media.changed 이벤트 JSON,
+    // pending 기본 쿼리 제외. 실시간 반영/폭주는 Task 10 프로브 몫.
+    {
+        using namespace jk::media;
+        // 디바운스 큐 순수 부품
+        std::vector<std::string> out;
+        jk::media::DebounceQueue q(200);
+        q.Push("a.png", 1000); q.Push("a.png", 1100); q.Push("b.png", 1200);
+        q.TakeReady(1300, &out);
+        check(out.size() == 1 && out[0] == "a.png",
+              "media-9a: debounce holds young path");
+        out.clear();
+        q.TakeReady(1500, &out);
+        check(out.size() == 1 && out[0] == "b.png",
+              "media-9a: debounce releases settled path");
+    }
+    {
+        // JSON-aware gallery.dirs 재작성 — raw find('[')/find(']')는 경로 안의
+        // 대괄호에서 배열 끝을 오인한다. 다른 키/중첩 객체는 보존돼야 한다.
+        std::string text =
+            "{\"theme\":{\"v\":1},\"gallery.dirs\":[\"C:/Photos/[2023]\"],"
+            "\"mute\":false}";
+        const std::vector<std::string> dirs = { "C:/Photos/[2023]", "D:/x]y" };
+        const std::string expect =
+            std::string("\"gallery.dirs\":[") + jk::json::Quote(dirs[0]) +
+            "," + jk::json::Quote(dirs[1]) + "]";
+        check(jk::server::RewriteGalleryDirsText(&text, dirs) &&
+                  text.find(expect) != std::string::npos &&
+                  text.find("\"theme\":{\"v\":1}") != std::string::npos &&
+                  text.find("\"mute\":false") != std::string::npos,
+              "media-9b: gallery dirs rewritten json-aware");
+        // 재작성 멱등 — 두 번째 호출이 같은 텍스트를 만든다(배열 경계 오인 없음).
+        const std::string first = text;
+        check(jk::server::RewriteGalleryDirsText(&text, dirs) && text == first,
+              "media-9b: gallery dirs rewrite idempotent");
+        // 키가 배열이 아니면 거부 — 문자열 값을 배열로 덮어쓰지 않는다.
+        std::string bad = "{\"gallery.dirs\":\"oops\",\"keep\":1}";
+        check(!jk::server::RewriteGalleryDirsText(&bad, dirs) &&
+                  bad.find("\"keep\":1") != std::string::npos,
+              "media-9b: non-array gallery.dirs refused");
+    }
+    {
+        // media.changed 이벤트 JSON — 64비트 id는 문자열 배열(전역 계약),
+        // 토픽 이름 포함. 앱은 id만 받고 한 번의 ids 쿼리로 보강한다.
+        const std::string ev = jk::server::MediaChangedEventToJson(
+            42, { 1, 2 }, { 3 }, { 4, 5 }, false);
+        check(ev.find("\"topic\":\"media.changed\"") != std::string::npos &&
+                  ev.find("\"generation\":\"42\"") != std::string::npos &&
+                  ev.find("\"added\":[\"1\",\"2\"]") != std::string::npos &&
+                  ev.find("\"updated\":[\"3\"]") != std::string::npos &&
+                  ev.find("\"removed\":[\"4\",\"5\"]") != std::string::npos &&
+                  ev.find("\"scanning\":false") != std::string::npos,
+              "media-9c: media.changed event JSON");
+    }
+    {
+        // pending(500ms 안정화 대기) 항목은 기본 목록 쿼리에서 제외하되 id
+        // 직접 조회로는 볼 수 있다(앱이 이벤트 id로 보강할 때의 경로).
+        jk::media::MediaStore st;
+        jk::media::MediaItem pend;
+        pend.id = 1; pend.path = "p.png"; pend.kind = jk::media::MediaKind::Image;
+        pend.is_pending = true;
+        st.Upsert(pend);
+        jk::media::MediaItem ready;
+        ready.id = 2; ready.path = "r.png"; ready.kind = jk::media::MediaKind::Image;
+        st.Upsert(ready);
+        const jk::media::MediaQueryResult def = st.Query(jk::media::MediaQuery{});
+        check(def.items.size() == 1 && def.items[0].id == 2,
+              "media-9d: pending item excluded from default query");
+        jk::media::MediaQuery byId;
+        byId.ids = { 1 };
+        const jk::media::MediaQueryResult hit = st.Query(byId);
+        check(hit.items.size() == 1 && hit.items[0].id == 1,
+              "media-9d: pending item addressable by id");
+    }
+    {
+        // media-9e: 단일 경로 증분(ScanPath)도 전체 스캐너의 제외 이름/깊이
+        // 계약을 지킨다 — Windows 감시 subtree가 node_modules/build/깊이 초과
+        // 경로를 통지해도 인덱스에 넣지 않는다(리뷰 R1 Important 2).
+        namespace fs = std::filesystem;
+        using namespace jk::media;
+        const fs::path root = "test_media_scanpath";
+        std::error_code ec;
+        fs::remove_all(root, ec);
+        fs::create_directories(root / "node_modules", ec);
+        fs::create_directories(root / "build", ec);
+        fs::path deep = root;
+        for (int i = 0; i < 17; ++i) deep /= ("d" + std::to_string(i));
+        fs::create_directories(deep, ec);
+        auto touch = [](const fs::path& p) {
+            std::FILE* f = std::fopen(p.string().c_str(), "wb");
+            if (f) {
+                std::fputs("x", f);
+                std::fclose(f);
+            }
+        };
+        touch(root / "node_modules" / "x.png");
+        touch(root / "build" / "y.png");
+        touch(deep / "z.png");
+        touch(root / "ok.png");
+
+        MediaStore st;
+        ScanStats stats;
+        std::string err;
+        const std::string rootStr = root.generic_string();
+        const bool skippedOk =
+            MediaScanner::ScanPath((root / "node_modules" / "x.png")
+                                       .generic_string(),
+                                   1, st, &stats, &err, false, rootStr) &&
+            MediaScanner::ScanPath((root / "build" / "y.png").generic_string(),
+                                   1, st, &stats, &err, false, rootStr) &&
+            MediaScanner::ScanPath((deep / "z.png").generic_string(), 1, st,
+                                   &stats, &err, false, rootStr);
+        check(skippedOk && st.Size() == 0,
+              "media-9e: scan path skips ignored/depth paths");
+        check(MediaScanner::ScanPath((root / "ok.png").generic_string(), 1, st,
+                                     &stats, &err, false, rootStr) &&
+                  st.Size() == 1,
+              "media-9e: scan path still indexes normal file");
+        fs::remove_all(root, ec);
     }
 
     std::printf("AppSelfTest: %d failure(s)\n", failures);

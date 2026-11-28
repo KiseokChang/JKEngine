@@ -423,6 +423,9 @@ private:
     //    썸네일은 이 연결들에만 송신한다(다른 앱에 무관 트래픽 금지).
     std::set<uint32_t> mediaEventSubscribers_;
     std::set<uint32_t> mediaThumbClients_;
+    // 주기 재조정 스탬프(ms) — 구독자가 존재할 때만 10분 간격으로 전진한다
+    // (스펙 §4.5, Task 9). 구독자가 없으면 매 이터레이션 현재로 밀어 일시정지.
+    uint32_t lastMediaReconcileMs_ = 0;
 
     std::string pipeName_;
     std::atomic<bool> running_{false};

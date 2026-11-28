@@ -119,20 +119,49 @@ std::string SettingsPath(const std::string& stateDir) {
     return dir + "/settings.json";
 }
 
-std::string ReadAllText(const std::string& path) {
+constexpr std::size_t kMaxSettingsBytes = 1024 * 1024;
+constexpr std::size_t kMaxEventIds = 2000;  // 이벤트 배열 상한(대량 변경)
+constexpr int64_t kEventCoalesceMs = 200;   // 스펙 §4.5
+constexpr int64_t kPendingRetryMs = 500;    // 외부 쓰기 안정화 대기
+constexpr const char* kTopicMediaChanged = "media.changed";
+
+int64_t NowMs() {
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(steady_clock::now().time_since_epoch())
+        .count();
+}
+
+enum class SettingsReadStatus { Missing, Ok, Failed };
+
+// 설정 파일 전체 읽기 — **부분 읽기 금지**. 부재 = Missing(신규 {} 허용),
+// 열기 실패·읽기 오류·1MiB 초과 = Failed(호출자는 변경을 거부해야 한다:
+// 잘린 텍스트를 "{}"로 대체하면 다른 키를 통째로 덮어쓴다 — Task 9 rider).
+SettingsReadStatus ReadSettingsFile(const std::string& path, std::string* out) {
+    out->clear();
     std::FILE* f = nullptr;
-    if (jk::crt::FopenS(&f, path.c_str(), "rb") != 0 || f == nullptr)
-        return std::string();
-    std::string text;
+    if (jk::crt::FopenS(&f, path.c_str(), "rb") != 0 || f == nullptr) {
+        std::error_code ec;
+        if (!std::filesystem::exists(std::filesystem::path(path), ec) && !ec)
+            return SettingsReadStatus::Missing;
+        return SettingsReadStatus::Failed;
+    }
     char chunk[4096];
     std::size_t n = 0;
     while ((n = std::fread(chunk, 1, sizeof(chunk), f)) > 0) {
-        text.append(chunk, n);
-        if (text.size() > 1024 * 1024) break;  // 설정 폭주 방어
+        out->append(chunk, n);
+        if (out->size() > kMaxSettingsBytes) {
+            std::fclose(f);
+            out->clear();
+            return SettingsReadStatus::Failed;  // 상한 초과 = 읽기 실패
+        }
     }
     const bool ok = std::ferror(f) == 0;
     std::fclose(f);
-    return ok ? text : std::string();
+    if (!ok) {
+        out->clear();
+        return SettingsReadStatus::Failed;
+    }
+    return SettingsReadStatus::Ok;
 }
 
 // 원자적 쓰기 — JKMediaSnapshot::WriteAtomic과 같은 .tmp→rename(.bak 사다리)
@@ -191,31 +220,8 @@ std::vector<std::string> ReadGalleryDirs(const std::string& text) {
     return out;
 }
 
-// 배열만 교체하고 나머지 설정/주석은 보존한다. 키가 없으면 } 앞에 삽입.
-bool RewriteGalleryDirsText(std::string* text,
-                            const std::vector<std::string>& dirs) {
-    std::string array = "[";
-    for (std::size_t i = 0; i < dirs.size(); ++i) {
-        if (i != 0) array += ',';
-        array += jk::json::Quote(dirs[i]);
-    }
-    array += "]";
-    const std::string key = "\"gallery.dirs\"";
-    const auto kp = text->find(key);
-    if (kp != std::string::npos) {
-        const auto lb = text->find('[', kp);
-        const auto rb = text->find(']', lb == std::string::npos ? kp : lb);
-        if (lb == std::string::npos || rb == std::string::npos) return false;
-        text->replace(lb, rb - lb + 1, array);
-        return true;
-    }
-    const auto rb = text->rfind('}');
-    if (rb == std::string::npos) return false;
-    const std::string add =
-        (text->find('{') + 1 == rb ? "" : ",") + key + ":" + array;
-    text->insert(rb, add);
-    return true;
-}
+// RewriteGalleryDirsText는 settings.json의 단일 소유 모듈(JKMediaSources.cpp)로
+// 이동했다(Task 9 rider) — 문자열 리터럴을 존중하는 JSON-aware 교체.
 
 // 파일 unlink — Windows는 UTF-8 → UTF-16 경유(한글 경로). 이미 없는 파일은
 // "제거 성공"으로 본다(휴지통 비우기의 멱등 계약).
@@ -287,13 +293,92 @@ std::string MutateReply(const std::string& op, int changed, int failed) {
     return out;
 }
 
+// 정규화 경로가 어느 소스 아래인가(루트 자신 포함). 비활성 소스는 제외.
+// root가 주어지면 매칭된 소스 루트 경로도 돌려준다 — ScanPath의 제외/깊이
+// 판정이 전체 스캐너와 같은 기준(루트 상대)을 쓰게 하기 위함.
+bool FindSourceForPath(const std::vector<media::MediaSource>& sources,
+                       const std::string& normalized, std::uint32_t* out,
+                       std::string* root) {
+    if (out == nullptr) return false;
+    for (const media::MediaSource& src : sources) {
+        if (!src.enabled || src.path.empty()) continue;
+        if (normalized == src.path ||
+            (normalized.size() > src.path.size() &&
+             normalized.compare(0, src.path.size(), src.path) == 0 &&
+             normalized[src.path.size()] == '/')) {
+            *out = src.id;
+            if (root != nullptr) *root = src.path;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool SourceIdForPathList(const std::vector<media::MediaSource>& sources,
+                         const std::string& normalized,
+                         std::uint32_t* out) {
+    std::string ignored;
+    return FindSourceForPath(sources, normalized, out, &ignored);
+}
+
+std::vector<std::string> WatchRoots(const std::vector<media::MediaSource>& sources) {
+    std::vector<std::string> out;
+    for (const media::MediaSource& src : sources) {
+        if (!src.enabled || src.path.empty()) continue;
+        out.push_back(src.path);
+    }
+    return out;
+}
+
+const media::MediaItem* FindItemByPath(const media::MediaStore& store,
+                                       const std::string& path,
+                                       std::uint32_t sourceId) {
+    for (const media::MediaItem& it : store.Items()) {
+        if (it.source_id == sourceId && it.path == path) return &it;
+    }
+    return nullptr;
+}
+
+std::string IdArrayJson(const std::vector<std::uint64_t>& ids) {
+    std::string out = "[";
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        if (i != 0) out += ',';
+        out += jk::json::Quote(std::to_string(ids[i]));
+    }
+    out += "]";
+    return out;
+}
+
 }  // namespace
+
+std::string MediaChangedEventToJson(std::uint64_t generation,
+                                    const std::vector<std::uint64_t>& added,
+                                    const std::vector<std::uint64_t>& updated,
+                                    const std::vector<std::uint64_t>& removed,
+                                    bool scanning, bool truncated) {
+    std::string out = "{\"topic\":";
+    out += jk::json::Quote(kTopicMediaChanged);
+    out += ",\"generation\":";
+    out += jk::json::Quote(std::to_string(generation));
+    out += ",\"added\":";
+    out += IdArrayJson(added);
+    out += ",\"updated\":";
+    out += IdArrayJson(updated);
+    out += ",\"removed\":";
+    out += IdArrayJson(removed);
+    out += ",\"scanning\":";
+    out += scanning ? "true" : "false";
+    if (truncated) out += ",\"truncated\":true";
+    out += "}";
+    return out;
+}
 
 MediaService::~MediaService() { Stop(); }
 
 void MediaService::Start(const std::string& stateDir) {
     Stop();  // 재호출 안전 — 기존 워커 join + 이전 스냅샷 저장.
 
+    std::vector<std::string> roots;
     {
         std::lock_guard<std::mutex> lock(mu_);
         stateDir_ = stateDir;
@@ -310,6 +395,17 @@ void MediaService::Start(const std::string& stateDir) {
         mutationVersion_ = 0;
         storeOverride_ = nullptr;
         store_ = media::MediaStore{};
+        // 이벤트/감시 상태 초기화(재시작에서 이전 창의 잔재를 물려받지 않는다).
+        eventPending_ = false;
+        eventDueMs_ = 0;
+        eventGeneration_ = 0;
+        eventAdded_.clear();
+        eventUpdated_.clear();
+        eventRemoved_.clear();
+        eventTruncated_ = false;
+        lastSnapshotMs_ = 0;
+        debounce_ = media::DebounceQueue(500);
+        immediatePaths_.clear();
 
         sources_ = BuildMediaSources(stateDir_);
         std::string err;
@@ -321,6 +417,7 @@ void MediaService::Start(const std::string& stateDir) {
             std::fprintf(stderr, "media: snapshot ignored (%s)\n", err.c_str());
         }
         store_.SetSources(sources_);
+        roots = WatchRoots(sources_);
         scanRequested_ = true;
         // 요청 시점부터 "스캔 중"으로 정직하게 표시한다 — 워커가 집기 전에
         // 들어온 쿼리가 완료 상태로 오인해 앱이 폴링을 멈추는 레이스를 막는다.
@@ -328,10 +425,14 @@ void MediaService::Start(const std::string& stateDir) {
     }
 
     thumbs_.Start(stateDir_, 1);
+    RestartWatcher(std::move(roots));
     scanThread_ = std::thread([this] { ScanLoop(); });
 }
 
 void MediaService::Stop() {
+    // 감시를 먼저 멈춘다 — 콜백이 디바운스 큐에 더 넣지 않게(join 후 스캔
+    // 워커 종료). watcher_.Stop은 mu_를 잡지 않으므로 콜백과 교착 없음.
+    watcher_.Stop();
     {
         std::lock_guard<std::mutex> lock(mu_);
         stop_ = true;
@@ -365,16 +466,50 @@ void MediaService::Stop() {
 
 void MediaService::ScanLoop() {
     for (;;) {
+        bool full = false;
+        std::vector<std::string> ready;
+        std::vector<std::string> immediate;
         {
             std::unique_lock<std::mutex> lock(mu_);
-            scanCv_.wait(lock, [this] { return stop_.load() || scanRequested_; });
-            if (stop_.load()) return;
-            scanRequested_ = false;
-            scanning_ = true;
-            scanned_ = 0;
-            totalHint_ = 0;
+            for (;;) {
+                if (stop_.load()) return;
+                if (scanRequested_) {
+                    scanRequested_ = false;
+                    scanning_ = true;
+                    scanned_ = 0;
+                    totalHint_ = 0;
+                    full = true;
+                    break;
+                }
+                // 즉시 확정(NotifyWritten)이 디바운스를 앞선다.
+                if (!immediatePaths_.empty()) {
+                    immediate.assign(immediatePaths_.begin(),
+                                     immediatePaths_.end());
+                    immediatePaths_.clear();
+                    debounce_.TakeReady(NowMs(), &ready);
+                    break;
+                }
+                int64_t due = 0;
+                if (!debounce_.EarliestDueMs(&due)) {
+                    scanCv_.wait(lock);
+                    continue;
+                }
+                const int64_t now = NowMs();
+                if (now >= due) {
+                    debounce_.TakeReady(now, &ready);
+                    if (!ready.empty()) break;
+                    // 마감이 now와 같았던 경계 — 시계 눈금 하나만 기다린다.
+                    scanCv_.wait_for(lock, std::chrono::milliseconds(1));
+                    continue;
+                }
+                scanCv_.wait_for(lock, std::chrono::milliseconds(due - now));
+            }
         }
-        RunScanPass();
+        if (full) {
+            RunScanPass();
+        } else {
+            RunIncrementalPass(std::move(ready), std::move(immediate));
+        }
         {
             std::lock_guard<std::mutex> lock(mu_);
             // 방금 패스 도중 새 요청(NotifyWritten/reload/rescan)이 들어왔으면
@@ -448,6 +583,7 @@ void MediaService::RunScanPass() {
             scanRequested_ = true;
             retry = true;
         } else {
+            const std::uint64_t prevGen = store_.generation();
             store_ = std::move(local);
             sources_ = sources;
             // 패스 도중 들어온 재스캔 요청이 있으면 계속 "스캔 중" — 교체 직후
@@ -455,6 +591,8 @@ void MediaService::RunScanPass() {
             scanning_ = scanRequested_;
             scanned_ = ClampToU32(store_.Size());
             totalHint_ = scanned_;
+            if (prevGen != store_.generation())
+                QueueEventLocked(store_.Since(prevGen));
             snap = MakeSnapshot(&store_);
         }
     }
@@ -462,7 +600,245 @@ void MediaService::RunScanPass() {
     std::string err;
     if (!media::SaveMediaSnapshot(snap, SnapshotPath(stateDir_), &err)) {
         std::fprintf(stderr, "media: snapshot save failed (%s)\n", err.c_str());
+    } else {
+        std::lock_guard<std::mutex> lock(mu_);
+        lastSnapshotMs_ = NowMs();
     }
+}
+
+void MediaService::RunIncrementalPass(std::vector<std::string> paths,
+                                      std::vector<std::string> stablePaths) {
+    // 전체 패스와 같은 복제-교체 계약 — 복제는 락 안, I/O는 락 밖.
+    media::MediaStore local;
+    std::vector<media::MediaSource> sources;
+    std::uint64_t versionAtCopy = 0;
+    std::string stateDir;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        local = store_;
+        sources = sources_;
+        versionAtCopy = mutationVersion_;
+        stateDir = stateDir_;
+    }
+
+    std::set<std::string> stable;
+    std::vector<std::string> work;
+    std::set<std::string> seen;
+    for (const std::string& raw : paths) {
+        const std::string p = NormalizePath(raw);
+        if (!p.empty() && seen.insert(p).second) work.push_back(p);
+    }
+    for (const std::string& raw : stablePaths) {
+        const std::string p = NormalizePath(raw);
+        if (p.empty()) continue;
+        stable.insert(p);  // 정규화 키로 비교(작업 목록과 같은 표기)
+        if (seen.insert(p).second) work.push_back(p);
+    }
+
+    bool needFullScan = false;
+    bool didWork = false;
+    for (int round = 0; round < 3 && !work.empty(); ++round) {
+        // 존재하는 경로를 먼저 반영한다 — 이름변경(OLD_NAME/NEW_NAME)이 한
+        // 배치에 오면 새 경로의 정체성 Upsert가 id를 잇고, 사라진 옛 경로는
+        // 나중에 정리된다(순서를 뒤집으면 id가 새로 배정된다).
+        std::vector<std::string> present;
+        std::vector<std::string> missing;
+        for (const std::string& p : work) {
+            std::error_code ec;
+            const std::filesystem::path fp(p);
+            if (std::filesystem::is_directory(fp, ec) && !ec) {
+                needFullScan = true;  // 디렉터리/루트 통지 = 소스 전체 재스캔
+                continue;
+            }
+            const bool exists = std::filesystem::exists(fp, ec);
+            if (ec) {
+                missing.push_back(p);  // 접근 불가 — 삭제 아님, 스캐너가 보존
+                continue;
+            }
+            (exists ? present : missing).push_back(p);
+        }
+
+        std::vector<std::string> stillPending;
+        for (const std::string& p : present) {
+            std::uint32_t sourceId = 0;
+            std::string sourceRoot;
+            if (!FindSourceForPath(sources, p, &sourceId, &sourceRoot)) continue;
+            media::ScanStats stats;
+            std::string err;
+            const bool stableNow = stable.count(p) != 0;
+            didWork = true;
+            // sourceRoot를 넘겨 전체 스캐너의 제외 이름/깊이 계약을 그대로
+            // 적용한다(감시 subtree 통지가 node_modules 등으로 새는 것 방지).
+            if (!media::MediaScanner::ScanPath(p, sourceId, local, &stats, &err,
+                                               stableNow, sourceRoot)) {
+                continue;  // 일시 오류 — 기존 항목 보존
+            }
+            if (!stableNow) {
+                const media::MediaItem* it =
+                    FindItemByPath(local, p, sourceId);
+                if (it != nullptr && it->is_pending) stillPending.push_back(p);
+            }
+        }
+        for (const std::string& p : missing) {
+            std::uint32_t sourceId = 0;
+            std::string sourceRoot;
+            if (!FindSourceForPath(sources, p, &sourceId, &sourceRoot)) continue;
+            // 사라진 경로가 미디어 파일명도 아니고 인덱스 항목도 아니면
+            // 삭제된 **디렉터리**일 수 있다(감시는 디렉터리 삭제에서 그 경로
+            // 하나만 보고하고 하위 파일은 보고하지 않는다 — rename은 NEW_NAME
+            // 쪽이 디렉터리로 잡혀 아래 needFullScan 경로를 탄다). 하위 항목
+            // 정리는 전체 재스캔에 맡긴다.
+            const bool mediaName =
+                media::ClassifyMediaPath(p, nullptr, nullptr);
+            // 확장자가 없으면 디렉터리 이름일 가능성이 높다(삭제된 .txt 같은
+            // 비미디어 파일마다 전체 스캔을 돌리지 않기 위한 노이즈 상한).
+            const std::size_t slash = p.find_last_of("/\\");
+            const bool dotInLeaf =
+                p.find('.', slash == std::string::npos ? 0 : slash + 1) !=
+                std::string::npos;
+            const bool hadItem = FindItemByPath(local, p, sourceId) != nullptr;
+            media::ScanStats stats;
+            std::string err;
+            didWork = true;
+            media::MediaScanner::ScanPath(p, sourceId, local, &stats, &err,
+                                          false, sourceRoot);
+            if (!mediaName && !dotInLeaf && !hadItem) needFullScan = true;
+        }
+
+        if (stillPending.empty()) break;
+        stable.clear();  // 이후 라운드는 일반 pending 판정
+        // 외부 쓰기는 size+mtime이 500ms 안정된 뒤에만 노출한다(스펙 §4.5).
+        bool cancelled = false;
+        for (int waited = 0; waited < kPendingRetryMs; waited += 100) {
+            if (stop_.load()) {
+                cancelled = true;
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        if (cancelled) return;  // 교체하지 않는다(기존 스냅샷 유지)
+        work = std::move(stillPending);
+    }
+
+    if (!didWork) {
+        if (needFullScan) {
+            {
+                std::lock_guard<std::mutex> lock(mu_);
+                // overflow/디렉터리 통지는 파일 작업과 같은 배치에 오는 것이
+                // 정상이다 — didWork와 무관하게 요청을 세운다.
+                scanRequested_ = true;
+                scanning_ = true;
+            }
+            scanCv_.notify_one();
+        }
+        return;
+    }
+
+    media::MediaSnapshot snap;
+    bool haveSnap = false;
+    bool requestFull = needFullScan;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (stop_.load()) return;
+        if (mutationVersion_ != versionAtCopy) {
+            // 복제 이후 변경(휴지통 표시/소스 교체)이 있었다 — 증분 결과로
+            // 덮지 않고 전체 재스캔에 맡긴다(전체 패스 가드와 같은 규칙).
+            requestFull = true;
+        } else {
+            const std::uint64_t prevGen = store_.generation();
+            local.BumpGeneration();
+            store_ = std::move(local);
+            scanning_ = scanRequested_;
+            scanned_ = ClampToU32(store_.Size());
+            totalHint_ = scanned_;
+            QueueEventLocked(store_.Since(prevGen));
+            // 증분 저장 스로틀 — 디바운스마다 전체 인덱스를 쓰지 않는다.
+            const std::int64_t now = NowMs();
+            if (lastSnapshotMs_ == 0 || now - lastSnapshotMs_ >= 5000) {
+                snap = MakeSnapshot(&store_);
+                haveSnap = true;
+                lastSnapshotMs_ = now;
+            }
+        }
+        // 전체 재스캔 요청은 **락 안에서** 세운다 — 증분 파일 작업이 같은
+        // 배치에 있어도 ScanLoop이 scanRequested_로만 깨어나므로, 밖에서
+        // notify만 하면 요청이 조용히 드롭된다(버퍼 오버플로 = 플러드 중
+        // 발생해 거의 항상 파일 경로와 같은 배치).
+        if (requestFull) {
+            scanRequested_ = true;
+            scanning_ = true;
+        }
+    }
+    if (requestFull) scanCv_.notify_one();
+    if (haveSnap && !stateDir.empty()) {
+        std::string err;
+        if (!media::SaveMediaSnapshot(snap, SnapshotPath(stateDir), &err)) {
+            std::fprintf(stderr, "media: snapshot save failed (%s)\n",
+                         err.c_str());
+        }
+    }
+}
+
+void MediaService::RestartWatcher(std::vector<std::string> roots) {
+    if (stop_.load()) return;
+    watcher_.Start(roots, [this](const std::string& path) {
+        const std::string normalized = NormalizePath(path);
+        if (normalized.empty()) return;
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            if (stop_.load()) return;
+            debounce_.Push(normalized, NowMs());
+        }
+        scanCv_.notify_one();
+    });
+}
+
+void MediaService::QueueEventLocked(const media::MediaDiff& diff) {
+    auto contains = [](const std::vector<std::uint64_t>& v, std::uint64_t id) {
+        return std::find(v.begin(), v.end(), id) != v.end();
+    };
+    auto eraseId = [](std::vector<std::uint64_t>* v, std::uint64_t id) {
+        v->erase(std::remove(v->begin(), v->end(), id), v->end());
+    };
+    // 상한 초과는 잘라내고 truncated 표식을 남긴다 — 앱은 이벤트 id만 쓰므로
+    // 잘려도 resync/재조회로 수렴한다(와이어 페이로드 폭주 방지).
+    auto push = [this, &contains](std::vector<std::uint64_t>* acc,
+                                  std::uint64_t id) {
+        if (contains(*acc, id)) return;
+        if (acc->size() >= kMaxEventIds) {
+            eventTruncated_ = true;
+            return;
+        }
+        acc->push_back(id);
+    };
+
+    // 한 창 안에서 제거가 최종 상태다 — added/updated에서 지우고 removed에.
+    for (std::uint64_t id : diff.removed) {
+        eraseId(&eventAdded_, id);
+        eraseId(&eventUpdated_, id);
+        push(&eventRemoved_, id);
+    }
+    for (std::uint64_t id : diff.added) {
+        if (contains(eventRemoved_, id)) continue;
+        push(&eventAdded_, id);
+        eraseId(&eventUpdated_, id);  // added가 updated를 이긴다
+    }
+    for (std::uint64_t id : diff.updated) {
+        if (contains(eventRemoved_, id) || contains(eventAdded_, id)) continue;
+        push(&eventUpdated_, id);
+    }
+    if (eventAdded_.empty() && eventUpdated_.empty() && eventRemoved_.empty())
+        return;
+    eventGeneration_ = diff.generation;
+    if (!eventPending_) {
+        eventPending_ = true;
+        eventDueMs_ = NowMs() + kEventCoalesceMs;
+    }
+}
+
+bool MediaService::SourceIdForPathLocked(const std::string& normalized,
+                                         std::uint32_t* out) const {
+    return SourceIdForPathList(sources_, normalized, out);
 }
 
 void MediaService::HandleQuery(const std::string& json, std::string* reply) {
@@ -502,8 +878,20 @@ void MediaService::HandleMutate(const std::string& json, std::string* reply) {
         const std::string settingsPath = SettingsPath(stateDir_);
         if (settingsPath.empty() || storeOverride_ != nullptr) return;
 
-        std::string text = ReadAllText(settingsPath);
-        if (text.empty()) text = "{}";
+        // 부분 읽기 금지(Task 9 rider): 파일이 상한(1MiB)을 넘거나 읽기가
+        // 실패하면 "{}"로 대체하지 않고 변경을 거부한다 — 잘린 텍스트에
+        // 배열을 다시 쓰면 무관한 키가 통째로 사라진다.
+        std::string text;
+        const SettingsReadStatus readStatus =
+            ReadSettingsFile(settingsPath, &text);
+        if (readStatus == SettingsReadStatus::Failed) {
+            std::fprintf(stderr,
+                         "media: settings unreadable, refusing %s\n",
+                         op.c_str());
+            return;  // 빈 응답 = 실패(ok=0)
+        }
+        if (readStatus == SettingsReadStatus::Missing || text.empty())
+            text = "{}";
         std::vector<std::string> dirs = ReadGalleryDirs(text);
         bool changed = false;
         if (op == "add_source") {
@@ -531,20 +919,23 @@ void MediaService::HandleMutate(const std::string& json, std::string* reply) {
             dirs = std::move(kept);
         }
         if (changed) {
-            if (!RewriteGalleryDirsText(&text, dirs) ||
+            if (!jk::server::RewriteGalleryDirsText(&text, dirs) ||
                 !WriteAtomicSettings(settingsPath, text)) {
                 return;  // 빈 응답 = 실패(ok=0) — 부분 갱신 금지
             }
         }
+        std::vector<std::string> roots;
         {
             std::lock_guard<std::mutex> lock(mu_);
             sources_ = BuildMediaSources(stateDir_);
             store_.SetSources(sources_);
+            roots = WatchRoots(sources_);
             ++mutationVersion_;  // 진행 중 패스가 옛 소스로 교체하지 않게
             scanRequested_ = true;
             scanning_ = true;
         }
         scanCv_.notify_one();
+        RestartWatcher(std::move(roots));  // 소스 집합이 바뀜 — 감시 재시작
         *reply = "{\"ok\":true,\"op\":";
         *reply += jk::json::Quote(op);
         *reply += "}";
@@ -557,11 +948,15 @@ void MediaService::HandleMutate(const std::string& json, std::string* reply) {
     // rescan: 현재 소스 목록 그대로 스캔 워커를 다시 깨운다.
     // 둘 다 스캔 요청만 세우고 즉시 응답한다 — 쿼리는 스캔을 기다리지 않는다.
     if (op == "reload_sources" || op == "rescan") {
+        std::vector<std::string> roots;
+        bool reloaded = false;
         {
             std::lock_guard<std::mutex> lock(mu_);
             if (op == "reload_sources" && storeOverride_ == nullptr) {
                 sources_ = BuildMediaSources(stateDir_);
                 store_.SetSources(sources_);
+                roots = WatchRoots(sources_);
+                reloaded = true;
                 // 진행 중인 스캔 패스가 옛 소스 복제본으로 교체하는 것을
                 // 막는다(RunScanPass의 mutationVersion_ 가드가 재시도를 건다).
                 ++mutationVersion_;
@@ -570,6 +965,7 @@ void MediaService::HandleMutate(const std::string& json, std::string* reply) {
             scanning_ = true;
         }
         scanCv_.notify_one();
+        if (reloaded) RestartWatcher(std::move(roots));
         *reply = "{\"ok\":true,\"op\":";
         *reply += jk::json::Quote(op);
         *reply += "}";
@@ -662,6 +1058,9 @@ void MediaService::HandleThumbWanted(const std::string& json) {
         for (std::uint64_t id : ids) {
             const media::MediaItem* it = store->Get(id);
             if (it == nullptr) continue;
+            // pending(외부 쓰기 안정화 전)은 썸네일을 만들지 않는다 — 디코드
+            // 대상이 반쯤 쓰인 파일이면 실패 타일만 남는다(스펙 §4.5, Task 9).
+            if (it->is_pending) continue;
             media::MediaKind kind = media::MediaKind::Image;
             bool decodable = false;
             if (!media::ClassifyMediaPath(it->path, &kind, &decodable)) continue;
@@ -689,27 +1088,90 @@ void MediaService::PollThumbReady(std::vector<media::ThumbReady>* out) {
     thumbs_.PollReady(out);
 }
 
+bool MediaService::PollEvents(std::vector<std::string>* out) {
+    if (out == nullptr) return false;
+    out->clear();
+    std::lock_guard<std::mutex> lock(mu_);
+    if (!eventPending_) return false;
+    if (NowMs() < eventDueMs_) return false;  // 200ms 코얼레싱 창
+    out->push_back(MediaChangedEventToJson(eventGeneration_, eventAdded_,
+                                           eventUpdated_, eventRemoved_,
+                                           scanning_, eventTruncated_));
+    eventPending_ = false;
+    eventTruncated_ = false;
+    eventAdded_.clear();
+    eventUpdated_.clear();
+    eventRemoved_.clear();
+    return true;
+}
+
+void MediaService::RequestReconcile() {
+    std::string stateDir;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (storeOverride_ != nullptr) return;  // 테스트/무워커 모드
+        stateDir = stateDir_;
+    }
+    if (stateDir.empty()) return;
+    // 소스 재발견은 디스크 I/O — 락 밖에서. (스크린샷 폴더가 첫 캡처에서
+    // 생긴 경우처럼 기동 뒤 새 폴더가 소스가 되는 경로를 회수한다.)
+    std::vector<media::MediaSource> rebuilt = BuildMediaSources(stateDir);
+    std::vector<std::string> roots;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (stop_.load()) return;
+        sources_ = rebuilt;
+        store_.SetSources(sources_);
+        ++mutationVersion_;
+        scanRequested_ = true;
+        scanning_ = true;
+        roots = WatchRoots(sources_);
+    }
+    scanCv_.notify_one();
+    RestartWatcher(std::move(roots));
+}
+
 bool MediaService::NotifyWritten(const std::string& path) {
     const std::string normalized = NormalizePath(path);
     if (normalized.empty()) return false;
-    std::lock_guard<std::mutex> lock(mu_);
-    bool underSource = false;
-    for (const media::MediaSource& src : sources_) {
-        if (normalized == src.path) {
-            underSource = true;
-            break;
-        }
-        if (normalized.size() > src.path.size() &&
-            normalized.compare(0, src.path.size(), src.path) == 0 &&
-            normalized[src.path.size()] == '/') {
-            underSource = true;
-            break;
-        }
+    bool under = false;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        std::uint32_t sourceId = 0;
+        under = SourceIdForPathLocked(normalized, &sourceId);
+        if (under) immediatePaths_.insert(normalized);
     }
-    if (!underSource) return false;
-    scanRequested_ = true;
-    scanning_ = true;
+    if (under) {
+        scanCv_.notify_one();
+        return true;
+    }
+
+    // 미등록 경로 — 첫 캡처가 state/screenshots 폴더를 만든 경우 등. 소스를
+    // 재발견해 다시 판정한다(설정 텍스트는 건드리지 않는다). 테스트 모드
+    // (storeOverride_)에서는 워커가 없으므로 false.
+    std::string stateDir;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (storeOverride_ != nullptr) return false;
+        stateDir = stateDir_;
+    }
+    if (stateDir.empty()) return false;
+    std::vector<media::MediaSource> rebuilt = BuildMediaSources(stateDir);  // 락 밖
+    std::vector<std::string> roots;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (stop_.load()) return false;
+        sources_ = rebuilt;
+        store_.SetSources(sources_);
+        ++mutationVersion_;
+        std::uint32_t sourceId = 0;
+        under = SourceIdForPathLocked(normalized, &sourceId);
+        if (under) immediatePaths_.insert(normalized);
+        roots = WatchRoots(sources_);
+    }
+    if (!under) return false;
     scanCv_.notify_one();
+    RestartWatcher(std::move(roots));
     return true;
 }
 

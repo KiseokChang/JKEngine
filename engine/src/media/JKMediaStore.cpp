@@ -135,6 +135,10 @@ MediaQueryResult MediaStore::Query(const MediaQuery& q) const {
     picked.reserve(items_.size());
     for (const MediaItem& m : items_) {
         if (!q.include_trashed && m.is_trashed) continue;
+        // pending(외부 쓰기 500ms 안정화 대기)은 기본 목록에서 숨긴다 — 아직
+        // 쓰이는 파일을 보여주면 깨진 썸네일/항목이 노출된다(스펙 §4.5,
+        // Task 9). id 직접 조회는 예외(이벤트 보강 경로).
+        if (!by_ids && m.is_pending) continue;
         if (!by_ids && !q.kinds.empty() && !IsKindIn(q.kinds, m.kind)) continue;
         if (!q.source_ids.empty() && !IsIdIn(q.source_ids, m.source_id)) continue;
         if (by_ids && !IsIdIn(q.ids, m.id)) continue;

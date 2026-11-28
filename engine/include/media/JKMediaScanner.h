@@ -71,6 +71,26 @@ public:
     static bool ScanRoot(const std::string& root, std::uint32_t source_id,
                          int max_depth, MediaStore& store, ScanStats* stats,
                          std::function<bool()> cancel, std::string* err);
+
+    // 단일 경로 증분 반영(Task 9 감시·NotifyWritten). 존재하는 미디어 파일이면
+    // 정체성/메타를 다시 읽어 Upsert한다(정체성/경로로 기존 id 유지 — 전체
+    // 패스와 같은 규칙). 사라졌으면 경로로 기존 항목을 Remove하고, 미디어가
+    // 아니게 바뀌었으면 기존 항목을 정리한다. stable=true는 pending(500ms
+    // 안정화) 판정을 끈다 — 내부 캡처는 이미 안정본으로 확정한다.
+    //
+    // 제외/깊이 계약: Windows 감시는 하위 트리 전체를 보고하므로 전체 스캐너가
+    // 절대 들어가지 않는 경로(node_modules/build/$Recycle.Bin 등 제외 이름,
+    // 깊이 16 초과)가 통지될 수 있다. scanRoot가 주어지면 루트 기준 구성요소로
+    // 전체 스캐너와 같은 판정을 하고, 초과 경로는 인덱스에 넣지 않는다.
+    // scanRoot가 비면(루트 미상) 제외 이름 검사만 수행하고 깊이는 보수적으로
+    // 판정하지 않는다.
+    //
+    // 반환: 일시 접근 실패(EACCES/잠김/I/O)면 false(기존 항목 보존). 정리/
+    // 갱신/제외 스킵 성공은 true.
+    static bool ScanPath(const std::string& path, std::uint32_t source_id,
+                         MediaStore& store, ScanStats* stats, std::string* err,
+                         bool stable = false,
+                         const std::string& scanRoot = std::string());
 };
 
 }  // namespace jk::media

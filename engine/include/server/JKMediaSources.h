@@ -35,6 +35,15 @@ namespace jk::server {
 
 std::vector<media::MediaSource> BuildMediaSources(const std::string& stateDir);
 
+// settings.json 텍스트의 평면 "gallery.dirs" 배열만 JSON-aware로 교체한다
+// (Task 9 rider). 문자열 리터럴을 존중해 배열 경계를 찾으므로 경로 안의
+// '['/']'가 배열 끝으로 오인되지 않고, 다른 키·중첩 객체·주석은 바이트 그대로
+// 보존된다. 키의 값이 배열이 아니면(문자열/객체) false — 부분 수정 없이
+// 텍스트를 그대로 둔다. 키가 없으면 최상위 객체의 닫는 '}' 앞에 삽입한다.
+// 실패 시 *text는 변경되지 않는다(호출자가 원자 쓰기 여부를 결정).
+bool RewriteGalleryDirsText(std::string* text,
+                            const std::vector<std::string>& dirs);
+
 }  // namespace jk::server
 
 #endif  // JKMEDIASOURCES_H

@@ -618,4 +618,137 @@ bool MediaScanner::ScanRoot(const std::string& root, std::uint32_t source_id,
     return true;
 }
 
+namespace {
+
+// 감시 통지 경로가 전체 스캐너의 제외/깊이 계약 밖인가(Task 9 리뷰 R1).
+// root가 주어지면 루트 기준 상대 구성요소로 판정한다 — 루트 자신의 이름은
+// 검사하지 않는다(사용자가 루트로 등록한 `D:/build` 폴더는 전체 스캐너도
+// 스캔한다). 마지막 구성요소는 파일명이므로 제외 이름 검사에서 뺀다.
+// 깊이 = 루트 기준 디렉터리 수(파일 포함 깊이 d는 d개 디렉터리 아래).
+// max_depth=16이면 디렉터리 16단까지 내려가므로 17단 이상 파일은 스킵.
+constexpr int kScanPathMaxDepth = 16;
+
+bool IsExcludedWatchPath(const std::string& path, const std::string& root) {
+    std::string rel = path;
+    if (!root.empty() && rel.size() > root.size() &&
+        rel.compare(0, root.size(), root) == 0 &&
+        (rel[root.size()] == '/' || rel[root.size()] == '\\')) {
+        rel = rel.substr(root.size() + 1);
+    }
+    std::size_t dirs = 0;
+    std::size_t start = 0;
+    while (start < rel.size()) {
+        std::size_t end = rel.find_first_of("/\\", start);
+        if (end == std::string::npos) end = rel.size();
+        const bool last = (end == rel.size());
+        const std::string component = rel.substr(start, end - start);
+        if (!component.empty() && !last) {
+            if (IsIgnoredDirName(component)) return true;
+            ++dirs;
+        }
+        if (last) break;
+        start = end + 1;
+    }
+    if (!root.empty() &&
+        dirs > static_cast<std::size_t>(kScanPathMaxDepth))
+        return true;
+    return false;
+}
+
+}  // namespace
+
+bool MediaScanner::ScanPath(const std::string& path, std::uint32_t source_id,
+                            MediaStore& store, ScanStats* stats,
+                            std::string* err, bool stable,
+                            const std::string& scanRoot) {
+    if (err != nullptr) err->clear();
+    ScanStats local;
+    ScanCtx ctx;
+    ctx.store = &store;
+    ctx.stats = stats != nullptr ? stats : &local;
+    ctx.source_id = source_id;
+    ctx.max_depth = 0;  // 단일 경로 — 하위 열거 없음
+    ctx.cancel = nullptr;
+    BuildKnownIds(ctx);
+
+    const fs::path p(path);
+    const std::string norm = p.generic_string();  // 스캔 경로 키와 같은 표기
+
+    // 전체 스캐너가 절대 들어가지 않는 경로(제외 이름/깊이 초과)는 감시 subtree
+    // 통지로만 도달한다 — 인덱스에 넣지 않는다(다음 전체 스캔에서 사라질
+    // 항목의 깜빡임 방지).
+    if (IsExcludedWatchPath(norm, scanRoot)) {
+        std::uint64_t doomed = 0;
+        for (const MediaItem& it : store.Items()) {
+            if (it.source_id == source_id && it.path == norm) {
+                doomed = it.id;
+                break;
+            }
+        }
+        if (doomed != 0) store.Remove(doomed);
+        ++ctx.stats->skipped;
+        return true;
+    }
+
+    std::error_code ec;
+    const bool exists = fs::exists(p, ec);
+    if (ec) {
+        ++ctx.stats->errors;
+        if (err != nullptr) *err = "io";
+        return false;  // 일시 오류 — 기존 항목 보존
+    }
+    if (!exists) {
+        // 삭제/이름변경(OLD_NAME) — 경로 키로 기존 항목만 정리한다.
+        auto known = ctx.idsByPath.find(norm);
+        if (known != ctx.idsByPath.end()) store.Remove(known->second);
+        return true;
+    }
+
+    if (!ClassifyMediaPath(norm, nullptr, nullptr)) {
+        // 미디어가 아니게 바뀐 경로(확장자 변경 등) — 잔재 정리.
+        std::uint64_t doomed = 0;
+        for (const MediaItem& it : store.Items()) {
+            if (it.source_id == source_id && it.path == norm) {
+                doomed = it.id;
+                break;
+            }
+        }
+        if (doomed != 0) store.Remove(doomed);
+        ++ctx.stats->skipped;
+        return true;
+    }
+
+    const std::uint32_t errorsBefore = ctx.stats->errors;
+    fs::directory_entry entry(p, ec);
+    if (ec) {
+        ++ctx.stats->errors;
+        if (err != nullptr) *err = "io";
+        return false;
+    }
+    HandleFile(ctx, entry);
+    if (ctx.stats->errors != errorsBefore) {
+        if (err != nullptr) *err = "io";  // 접근 실패 — 기존 항목 보존
+        return false;
+    }
+    if (stable) {
+        // 내부 캡처(NotifyWritten)는 mtime이 방금이어도 확정이다 — pending을
+        // 내리고 다시 Upsert한다(썸네일/쿼리 대상으로 즉시 편입).
+        std::uint64_t id = 0;
+        for (const MediaItem& it : store.Items()) {
+            if (it.source_id == source_id && it.path == norm) {
+                id = it.id;
+                break;
+            }
+        }
+        if (id != 0) {
+            MediaItem copy = *store.Get(id);
+            if (copy.is_pending) {
+                copy.is_pending = false;
+                store.Upsert(copy);
+            }
+        }
+    }
+    return true;
+}
+
 }  // namespace jk::media
