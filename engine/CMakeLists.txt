@@ -361,6 +361,8 @@ add_library(jkserver STATIC
     src/media/JKMediaStore.cpp
     # [스펙 §4.5] 스냅샷 영속성 — 원자적 저장 + 손상/스키마 복구
     src/media/JKMediaSnapshot.cpp
+    # [스펙 §4.3] 촬영시각 파서 — EXIF DateTimeOriginal / MP4 mvhd (순수)
+    src/media/JKMediaMeta.cpp
 )
 target_link_libraries(jkserver PUBLIC jkcore)
 

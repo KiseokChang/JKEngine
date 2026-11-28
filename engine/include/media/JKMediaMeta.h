@@ -1,0 +1,44 @@
+#ifndef JKMEDIAMETA_H
+#define JKMEDIAMETA_H
+
+// jk::media — 촬영시각 메타데이터 파서 (스펙
+// 2026-11-28-media-index-gallery-design §4.3).
+//
+// 셋 다 순수 함수다: 파일 I/O 없음. 스캐너(Task 4)가 파일 머리 바이트를 읽어
+// 넘기고, 이 모듈은 바이트열만 해석한다. 실패는 fail-closed — false를
+// 돌려주고 *out은 건드리지 않는다(부분 출력 금지). 성공 시에만 기록한다.
+//
+//  - EXIF 날짜 문자열은 시간대 표기가 없는 벽시계 값이다. EXIF 2.3 계약대로
+//    **UTC로 해석**한다(로컬 TZ 미적용) — TZ가 다른 기기에서도 정렬·표시가
+//    같아야 한다. timegm/_mkgmtime 가용성에 기대지 않고 civil-days
+//    알고리즘으로 계산한다(플랫폼 편차 제거, mktime 금지).
+//  - MP4는 ISO BMFF(QuickTime) 1904-01-01 epoch의 초를 저장한다. Unix epoch
+//    차이 상수 2082844800을 뺀다.
+//  - 0/음수 촬영시각은 여기서 "미상"으로 바꾸지 않는다 — 후보 우선순위
+//    선택은 ChooseCapturedAt(JKMediaModel.h)의 몫이다.
+
+#include <cstddef>
+#include <cstdint>
+
+namespace jk::media {
+
+// "YYYY:MM:DD HH:MM:SS" (EXIF DateTime / DateTimeOriginal 형식) → Unix 초
+// (UTC 해석). 형식·범위(달력 포함) 검사 실패면 false. out은 null 불가.
+bool ParseExifDateString(const char* s, std::int64_t* out);
+
+// TIFF 블록(II/MM + 42 + IFD offset)에서 tag 0x9003(DateTimeOriginal, ASCII)을
+// 찾아 Unix 초로 변환한다. 입력은 EXIF APP1 페이로드의 TIFF 블록 시작을
+// 가정한다. IFD0에 직접 있거나, Exif SubIFD(tag 0x8769) 한 단계 안쪽도 본다.
+// 매직 불일치·경계 침범·태그 부재 = false.
+bool ParseExifDateTimeOriginal(const std::uint8_t* data, std::size_t n,
+                               std::int64_t* out);
+
+// ISO BMFF(MP4/MOV) 상자(box)를 걸어 `mvhd`의 creation_time을 Unix 초로
+// 변환한다. version 0 = 32비트, version 1 = 64비트. moov/trak 등 컨테이너
+// 안쪽도 재귀한다. 상자 크기·경계가 깨지면 false.
+bool ParseMp4CreationTime(const std::uint8_t* data, std::size_t n,
+                          std::int64_t* out);
+
+}  // namespace jk::media
+
+#endif  // JKMEDIAMETA_H

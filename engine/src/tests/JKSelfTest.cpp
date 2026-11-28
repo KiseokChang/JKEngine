@@ -60,6 +60,7 @@ extern "C" __declspec(dllimport) int __stdcall closesocket(
 #include <media/JKMediaModel.h>  // selftest media-1a~1e — 미디어 모델 순수 규칙(스펙 2026-11-28-media-index-gallery-design §4.3)
 #include <media/JKMediaStore.h>  // selftest media-2a~2e — 인메모리 저장소·쿼리·세대/diff
 #include <media/JKMediaSnapshot.h>  // selftest media-3a~3c — 스냅샷 영속성·손상/스키마 복구
+#include <media/JKMediaMeta.h>  // selftest media-4a1~4a3 — EXIF/MP4 촬영시각 파서(스펙 §4.3)
 
 #include <client/JKActivityGate.h>  // selftest 2i — 클라 활동 게이트 순수 부품(#89 T1)
 #include <client/JKClientSurface.h>
@@ -10386,6 +10387,39 @@ int RunAppSelfTest() {
                   "media-3d: save to directory path fails closed");
             fs::remove_all(dir);
         }
+    }
+
+    // [스펙 2026-11-28-media-index-gallery-design §4.3] 촬영시각 메타데이터
+    // 파서 — EXIF 문자열(UTC 해석)·TIFF DateTimeOriginal·MP4 mvhd
+    // creation_time(1904 epoch). 전부 순수 함수(파일 I/O 없음)이며 손상
+    // 입력은 fail-closed(false, 출력 미변경).
+    {
+        using namespace jk::media;
+        int64_t t = -1;
+        check(ParseExifDateString("1970:01:01 00:00:00", &t) && t == 0,
+              "media-4a1: exif string epoch (UTC)");
+        check(ParseExifDateString("2024:05:06 07:08:09", &t) && t > 1700000000,
+              "media-4a1: exif string valid");
+        check(!ParseExifDateString("garbage", &t), "media-4a1: exif string rejects garbage");
+        uint8_t tiff[] = {
+            'I','I',42,0, 8,0,0,0,
+            1,0,
+            0x03,0x90, 2,0, 20,0,0,0, 26,0,0,0,
+            0,0,0,0,
+            '1','9','7','0',':','0','1',':','0','1',' ','0','0',':','0','0',':','0','0',0
+        };
+        check(ParseExifDateTimeOriginal(tiff, sizeof tiff, &t) && t == 0,
+              "media-4a2: exif TIFF walk finds DateTimeOriginal");
+        uint8_t bad[] = { 1,2,3,4 };
+        check(!ParseExifDateTimeOriginal(bad, sizeof bad, &t),
+              "media-4a2: exif garbage rejected");
+        const uint32_t creation = 2082844800u + 1700000000u;  // 1904 epoch + unix
+        uint8_t mp4[16] = { 0,0,0,16, 'm','v','h','d', 0,0,0,0,
+            (uint8_t)(creation>>24), (uint8_t)(creation>>16),
+            (uint8_t)(creation>>8), (uint8_t)creation };
+        check(ParseMp4CreationTime(mp4, sizeof mp4, &t) && t == 1700000000,
+              "media-4a3: mp4 mvhd creation_time");
+        check(!ParseMp4CreationTime(bad, sizeof bad, &t), "media-4a3: mp4 garbage rejected");
     }
 
     std::printf("AppSelfTest: %d failure(s)\n", failures);
