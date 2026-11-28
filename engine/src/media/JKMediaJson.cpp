@@ -142,9 +142,11 @@ void AppendItem(std::string& out, const MediaItem& it) {
     out += std::to_string(static_cast<int>(it.kind));
     out += ",\"path\":";
     out += jk::json::Quote(it.path);
-    out += ",\"source_id\":";
+    // 32비트 source_id도 다른 64비트 스칼라 계약과 같은 **문자열**이다 —
+    // FNV-1a 32 소스 id는 INT_MAX 위에 흔히 걸린다(예: 3849184336).
+    out += ",\"source_id\":\"";
     out += std::to_string(it.source_id);
-    out += ",\"size\":\"";
+    out += "\",\"size\":\"";
     out += std::to_string(it.size);
     out += "\",\"mtime\":\"";
     out += std::to_string(it.mtime);
@@ -173,6 +175,25 @@ void AppendItem(std::string& out, const MediaItem& it) {
     out += '}';
 }
 
+// 배열 원소 안의 32비트 스칼라(id/source_id) 판독. 정본 표기는 문자열이지만
+// 구 생산자의 숫자 표기도 받는다(GetArrRaw는 문자열을 따옴표 포함으로,
+// 숫자를 원문 그대로 돌려준다). 0xFFFFFFFF 초과/음수/비수치는 fail-closed.
+// present=false면 필드 부재 — 호출부가 필수/선택을 가른다.
+bool ReadU32Field(const agent::AgentJson& doc, const char* array, int i,
+                  const char* field, bool* present, std::uint32_t* out) {
+    if (present != nullptr) *present = false;
+    std::string raw;
+    if (!doc.GetArrRaw(array, i, field, raw)) return true;  // 부재
+    if (present != nullptr) *present = true;
+    std::string token = raw;
+    if (token.size() >= 2 && token.front() == '"' && token.back() == '"')
+        token = token.substr(1, token.size() - 2);  // 문자열 정본 → 수치
+    std::uint64_t v = 0;
+    if (!ParseU64(token, &v) || v > 0xFFFFFFFFull) return false;
+    if (out != nullptr) *out = static_cast<std::uint32_t>(v);
+    return true;
+}
+
 // 배열 원소 객체 하나를 판독한다. 코어 필드는 필수(스냅샷 로더와 같은
 // 엄격도), 나머지는 부재/불량 시 기본값.
 bool ReadItem(const agent::AgentJson& doc, int i, MediaItem* it) {
@@ -189,8 +210,11 @@ bool ReadItem(const agent::AgentJson& doc, int i, MediaItem* it) {
     if (!doc.GetArrInt("items", i, "kind", iv) || iv < 0 || iv > 2) return false;
     it->kind = static_cast<MediaKind>(iv);
     if (!doc.GetArrStr("items", i, "path", it->path)) return false;
-    if (doc.GetArrInt("items", i, "source_id", iv) && iv >= 0)
-        it->source_id = static_cast<std::uint32_t>(iv);
+    bool hasSourceId = false;
+    std::uint32_t sourceId = 0;
+    if (!ReadU32Field(doc, "items", i, "source_id", &hasSourceId, &sourceId))
+        return false;
+    if (hasSourceId) it->source_id = sourceId;
     if (!doc.GetArrStr("items", i, "size", tmp) || !ParseU64(tmp, &u)) return false;
     it->size = u;
     if (!doc.GetArrStr("items", i, "mtime", tmp) || !ParseI64(tmp, &sv)) return false;
@@ -219,9 +243,10 @@ bool ReadItem(const agent::AgentJson& doc, int i, MediaItem* it) {
 }
 
 void AppendSource(std::string& out, const MediaSource& s) {
-    out += "{\"id\":";
+    // id는 32비트지만 FNV-1a 32 값이 INT_MAX를 넘는다 — 문자열 정본.
+    out += "{\"id\":\"";
     out += std::to_string(s.id);
-    out += ",\"path\":";
+    out += "\",\"path\":";
     out += jk::json::Quote(s.path);
     out += ",\"user\":";
     out += s.user ? "true" : "false";
@@ -244,8 +269,11 @@ void AppendSource(std::string& out, const MediaSource& s) {
 bool ReadSource(const agent::AgentJson& doc, int i, MediaSource* s) {
     std::string tmp;
     int iv = 0;
-    if (!doc.GetArrInt("sources", i, "id", iv) || iv < 0) return false;
-    s->id = static_cast<std::uint32_t>(iv);
+    bool hasId = false;
+    std::uint32_t sourceId = 0;
+    if (!ReadU32Field(doc, "sources", i, "id", &hasId, &sourceId) || !hasId)
+        return false;
+    s->id = sourceId;
     if (!doc.GetArrStr("sources", i, "path", s->path)) return false;
     if (doc.GetArrInt("sources", i, "user", iv)) s->user = (iv != 0);
     if (doc.GetArrInt("sources", i, "enabled", iv)) s->enabled = (iv != 0);

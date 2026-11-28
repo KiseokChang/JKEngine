@@ -10740,6 +10740,33 @@ int RunAppSelfTest() {
               "media-6c: ids query bumps default limit");
         check(!MediaQueryFromJson("not json", &idback),
               "media-6c: malformed query rejected");
+        // 32비트 source id(sources[].id / items[].source_id)도 문자열 정본 —
+        // FNV-1a 32 소스 id는 INT_MAX 위에 흔히 걸린다(실응답 3849184336 /
+        // 3494922553). 숫자 표기 시 GetArrInt가 음수로 접혀 파싱 전체가
+        // 실패하던 결함의 회귀 가드.
+        MediaQueryResult big;
+        MediaItem bigItem;
+        bigItem.id = 9;
+        bigItem.path = "big.png";
+        bigItem.kind = MediaKind::Image;
+        bigItem.captured_at = 7;
+        bigItem.source_id = 4000000000u;
+        big.items.push_back(bigItem);
+        MediaSource bigSource;
+        bigSource.id = 3849184336u;
+        bigSource.path = "C:/pics";
+        bigSource.item_count = 1;
+        big.sources.push_back(bigSource);
+        const std::string bigJson = MediaItemsToJson(big);
+        MediaQueryResult bigBack;
+        check(MediaItemsFromJson(bigJson, &bigBack) && bigBack.items.size() == 1 &&
+                  bigBack.sources.size() == 1 &&
+                  bigBack.items[0].source_id == 4000000000u &&
+                  bigBack.sources[0].id == 3849184336u,
+              "media-6c: 32-bit source ids roundtrip as strings");
+        check(bigJson.find("\"source_id\":\"4000000000\"") != std::string::npos &&
+                  bigJson.find("\"id\":\"3849184336\"") != std::string::npos,
+              "media-6c: 32-bit source ids quoted as strings");
     }
 
     // [스펙 2026-11-28-media-index-gallery-design §4.4/§4.7] 서버 미디어 서비스
