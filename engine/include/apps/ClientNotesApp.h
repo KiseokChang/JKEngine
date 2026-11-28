@@ -46,6 +46,8 @@ private:
 
     bool frameDirty_ = true;
     uint64_t lastWinPollMs_ = 0;   // [2026-11-24] 창 목록 재조회 시각
+    long long confirmId_ = 0;          // [2026-11-28] 삭제 2단계 확인 대상
+    uint64_t confirmUntil_ = 0;
     bool imguiReady_ = false;
     bool koreanFont_ = false;   // Malgun Gothic (한글 폰트, notify 선례)
     int tab_ = 0;               // 활성 탭 — BuildUi의 BeginTabItem이 기록

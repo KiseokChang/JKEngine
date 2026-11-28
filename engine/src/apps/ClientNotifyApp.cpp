@@ -148,8 +148,24 @@ void ClientNotifyApp::BuildUi(int w, int h) {
         if (ImGui::Button(koreanFont_ ? "모두 읽음" : "Mark read") && unread_ > 0)
             MarkAllRead();
         ImGui::SameLine();
-        if (ImGui::Button(koreanFont_ ? "지우기" : "Clear") && !history_.empty())
-            ClearHistory();
+        // [2026-11-28 감사] 파괴 조작 2단계 확인 — 5초 내 재클릭 시에만 지운다.
+        if (ImGui::Button(confirmClear_ ? (koreanFont_ ? "정말 지우기" : "Confirm")
+                                        : (koreanFont_ ? "지우기" : "Clear")) &&
+            !history_.empty()) {
+            const uint64_t nowMs = static_cast<uint64_t>(SDL_GetTicks());
+            if (!confirmClear_ || nowMs > confirmClearUntil_) {
+                confirmClear_ = true;
+                confirmClearUntil_ = nowMs + 5000;
+                frameDirty_ = true;
+            } else {
+                confirmClear_ = false;
+                ClearHistory();
+            }
+        }
+        if (confirmClear_ &&
+            static_cast<uint64_t>(SDL_GetTicks()) > confirmClearUntil_) {
+            confirmClear_ = false;
+        }
         ImGui::Separator();
         // History, newest first; unread entries highlighted amber
         if (ImGui::BeginChild("history", ImVec2(0, -32),

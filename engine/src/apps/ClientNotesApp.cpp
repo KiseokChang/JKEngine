@@ -301,10 +301,23 @@ void ClientNotesApp::BuildCommentsTab() {
             ImGui::SameLine();
             const float right = ImGui::GetWindowWidth() - 30.0f;
             if (ImGui::GetCursorPosX() < right) ImGui::SetCursorPosX(right);
-            if (ImGui::SmallButton(koreanFont_ ? "삭제" : "del")) {
-                const std::string args =
-                    "{\"op\":\"del\",\"id\":" + std::to_string(r.id) + "}";
-                SendQuery("notes_write", args, Query::Write);
+            // [2026-11-28 감사] 삭제 2단계 확인(5초) — 되돌릴 수 없는 조작.
+            {
+                const uint64_t nowMs = static_cast<uint64_t>(SDL_GetTicks());
+                const bool armed = (confirmId_ == r.id && nowMs <= confirmUntil_);
+                if (ImGui::SmallButton(armed ? (koreanFont_ ? "정말 삭제" : "sure?")
+                                             : (koreanFont_ ? "삭제" : "del"))) {
+                    if (!armed) {
+                        confirmId_ = r.id;
+                        confirmUntil_ = nowMs + 5000;
+                        frameDirty_ = true;
+                    } else {
+                        confirmId_ = 0;
+                        const std::string args =
+                            "{\"op\":\"del\",\"id\":" + std::to_string(r.id) + "}";
+                        SendQuery("notes_write", args, Query::Write);
+                    }
+                }
             }
             ImGui::Separator();
             ImGui::PopID();
@@ -402,10 +415,22 @@ void ClientNotesApp::BuildBacklogTab() {
                 }
                 ImGui::SameLine();
             }
-            if (ImGui::SmallButton(koreanFont_ ? "삭제" : "del")) {
-                const std::string args =
-                    "{\"op\":\"del\",\"id\":" + std::to_string(it.id) + "}";
-                SendQuery("notes_write", args, Query::Write);
+            {
+                const uint64_t nowMs = static_cast<uint64_t>(SDL_GetTicks());
+                const bool armed = (confirmId_ == it.id && nowMs <= confirmUntil_);
+                if (ImGui::SmallButton(armed ? (koreanFont_ ? "정말 삭제" : "sure?")
+                                             : (koreanFont_ ? "삭제" : "del"))) {
+                    if (!armed) {
+                        confirmId_ = it.id;
+                        confirmUntil_ = nowMs + 5000;
+                        frameDirty_ = true;
+                    } else {
+                        confirmId_ = 0;
+                        const std::string args =
+                            "{\"op\":\"del\",\"id\":" + std::to_string(it.id) + "}";
+                        SendQuery("notes_write", args, Query::Write);
+                    }
+                }
             }
             ImGui::PopID();
             ImGui::Separator();

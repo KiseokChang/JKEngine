@@ -58,6 +58,8 @@ private:
     static uint64_t NowMs();
 
     bool frameDirty_ = true;
+    bool confirmClear_ = false;          // [2026-11-28] 2단계 확인
+    uint64_t confirmClearUntil_ = 0;
     bool imguiReady_ = false;
     bool koreanFont_ = false;   // Malgun Gothic loaded (hangul-capable)
 
