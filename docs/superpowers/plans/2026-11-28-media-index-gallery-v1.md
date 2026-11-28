@@ -857,6 +857,10 @@ Expected: 구현 전이면 FAIL(스캔/이벤트 미동작) 또는 서버 부재
 
 `probe_media_index.ps1` ×2, `probe_gallery_media.ps1` ×2, 기존 `jkdesktop.exe test` 0 failure, `probe_app_tools` 1회.
 
+**배포 게이트(레슨 18)**: 앱 DLL을 바꾼 뒤에는 반드시 `--target jkx_packages`로 재팩하고
+`apps/gallery.jkx` mtime > `jkapp_gallery.dll` mtime을 확인한다. 재팩 없이 프로브를 돌리면
+구 MODL이 스폰되어 "픽스 실패"로 오판한다(이번 Task 8 실측).
+
 - [ ] **Step 5: as-built 문서 + 커밋**
 
 `docs/119_media_index_asbuilt.md`에 결정·실측·레슨 기록.
