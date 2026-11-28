@@ -57,6 +57,7 @@ extern "C" __declspec(dllimport) int __stdcall closesocket(
 #include <JKTextAtlas.h>  // selftest: SfntFaceHasCff 가드 (docs/70 §8.4 판정 2)
 #include <JKWindow.h>
 #include <fs/JKFs.h>
+#include <media/JKMediaModel.h>  // selftest media-1a~1e — 미디어 모델 순수 규칙(스펙 2026-11-28-media-index-gallery-design §4.3)
 
 #include <client/JKActivityGate.h>  // selftest 2i — 클라 활동 게이트 순수 부품(#89 T1)
 #include <client/JKClientSurface.h>
@@ -10222,6 +10223,38 @@ int RunAppSelfTest() {
         } else {
             std::remove(themePath.c_str());
         }
+    }
+
+    // [스펙 2026-11-28-media-index-gallery-design §4.3] 미디어 모델 순수 규칙 —
+    // 확장자 매트릭스(인식/디코드 분리), 제외 이름, captured_at 우선순위,
+    // 썸네일 캐시 키, 휴지통 만료. 플랫폼 파일 I/O 없음(순수 헤더).
+    {
+        using namespace jk::media;
+        MediaKind k{}; bool dec = false;
+        check(ClassifyMediaPath("a/b/photo.JPG", &k, &dec) && k == MediaKind::Image && dec,
+              "media-1a: jpg = image decodable");
+        check(ClassifyMediaPath("x.heic", &k, &dec) && k == MediaKind::Image && !dec,
+              "media-1a: heic = image not decodable");
+        check(ClassifyMediaPath("clip.MP4", &k, &dec) && k == MediaKind::Video && dec,
+              "media-1a: mp4 = video");
+        check(ClassifyMediaPath("notes.txt", &k, &dec) == false,
+              "media-1a: non-media rejected");
+        check(IsIgnoredDirName("node_modules") && IsIgnoredDirName("$RECYCLE.BIN") &&
+                  !IsIgnoredDirName("Pictures"),
+              "media-1b: ignore names");
+        check(IsIgnoredPath("C:/Windows/Web/x.png") && !IsIgnoredPath("C:/Users/me/Pictures/x.png"),
+              "media-1b: ignore path components");
+        CapturedSrc src{};
+        check(ChooseCapturedAt(100, 200, 300, 400, &src) == 100 && src == CapturedSrc::Exif,
+              "media-1c: exif first");
+        check(ChooseCapturedAt(0, 200, 300, 400, &src) == 200 && src == CapturedSrc::Container,
+              "media-1c: container second");
+        check(ChooseCapturedAt(0, 0, 0, 400, &src) == 400 && src == CapturedSrc::Mtime,
+              "media-1c: mtime fallback");
+        check(ThumbCacheKey(7, "cell", 99) != ThumbCacheKey(7, "view", 99),
+              "media-1d: class separates keys");
+        check(TrashExpiresAt(1000) == 1000 + 30LL * 24 * 3600,
+              "media-1e: 30-day trash expiry");
     }
 
     std::printf("AppSelfTest: %d failure(s)\n", failures);
