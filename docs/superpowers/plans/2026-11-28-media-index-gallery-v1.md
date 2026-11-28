@@ -596,6 +596,8 @@ git commit -m "feat(media): query/items JSON + wire messages + client surface AP
 **Files:**
 - Create: `engine/include/server/JKMediaService.h`
 - Create: `engine/src/server/JKMediaService.cpp`
+- Create: `engine/include/server/JKMediaSources.h`
+- Create: `engine/src/server/JKMediaSources.cpp`
 - Modify: `engine/CMakeLists.txt` (`jkserver`)
 - Modify: `engine/src/server/JKWindowServer.cpp` (`#include`, 멤버, `ProcessClientMessage` 분기)
 - Modify: `engine/include/server/JKWindowServer.h` (멤버)
@@ -603,6 +605,7 @@ git commit -m "feat(media): query/items JSON + wire messages + client surface AP
 **Interfaces:**
 - Consumes: `MediaStore`, `MediaScanner`, `JKMediaSnapshot`, `JKClientSurface` 와이어 타입 (Task 2-6).
 - Produces:
+  - `std::vector<MediaSource> BuildMediaSources(const std::string& stateDir);` — 기본 시스템 폴더 + `settings.json`의 `gallery.dirs`, 경로 정규화 후 중복 제거, `id = FNV32(normalized_path)`(재시작 간 안정).
   - `class MediaService { public: void Start(const std::string& stateDir); void Stop(); void HandleQuery(const std::string& json, std::string* reply); void HandleMutate(const std::string& json, std::string* reply); void HandleThumbWanted(const std::string& json); void PollThumbReady(std::vector<ThumbReady>* out); bool NotifyWritten(const std::string& path); void SetStoreForTest(MediaStore* store); };`
   - `JKWindowServer::media_` 멤버(`std::unique_ptr<MediaService>`).
 
@@ -623,6 +626,25 @@ git commit -m "feat(media): query/items JSON + wire messages + client surface AP
     check(jk::media::MediaItemsFromJson(reply, &r) && r.items.size() == 1,
           "media-7a: service query returns item");
 }
+{
+    namespace fs = std::filesystem;
+    const std::string dir = "test_media_sources";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    std::FILE* f = std::fopen((dir + "/settings.json").c_str(), "wb");
+    std::fputs("{\"gallery.dirs\":[\"X:/pics_a\",\"X:/pics_b\"]}", f);
+    std::fclose(f);
+    auto src = jk::server::BuildMediaSources(dir);
+    int found = 0;
+    for (const auto& s : src)
+        if (s.path == "X:/pics_a" || s.path == "X:/pics_b") ++found;
+    check(found == 2, "media-7b: gallery.dirs become sources");
+    auto src2 = jk::server::BuildMediaSources(dir);
+    check(src.size() == src2.size() && src[0].id == src2[0].id,
+          "media-7b: source ids deterministic");
+    fs::remove_all(dir, ec);
+}
 ```
 
 - [ ] **Step 2: 실패를 확인한다**
@@ -631,7 +653,14 @@ Step 2 명령. Expected: 빌드 실패/FAIL.
 
 - [ ] **Step 3: 구현한다**
 
-- `Start`: `StateDir()`에서 스냅샷 로드(손상 시 무시+로그), 감시 시작, 배경 스캔 시작.
+- `BuildMediaSources`: 기본 시스템 폴더(Windows: `%USERPROFILE%/Pictures`, `Videos`, `Downloads` +
+  `stateDir/screenshots`; posix: `$HOME` 동형) + `settings.json`의 `gallery.dirs`
+  (`jk::agent::AgentJson`의 `GetArraySize("gallery.dirs")` + `GetArrValStr`).
+  경로 구분자 정규화 후 중복 제거, `id = FNV32(normalized_path)`. 기본 폴더가 없으면 건너뛰고,
+  **사용자가 등록한 폴더가 없으면 `status=Offline`으로 유지**(UI가 정직하게 표시).
+- `Start`: `BuildMediaSources(StateDir())` → 스냅샷 로드(손상 시 무시+로그) →
+  각 소스를 워커에서 `ScanRoot`(루트 전체·기본 깊이·제외 규칙 동일) → status/item_count/generation
+  갱신 → 스냅샷 원자 저장. `Stop()`은 워커 join + 저장.
 - `HandleQuery`: JSON → `MediaQuery` → `MediaStore::Query` → `MediaItemsToJson`.
 - `HandleMutate`: `op=trash|restore|empty` 파싱. `trash/restore`는 상태 전이, `empty`는 명시 ids만 unlink + `Remove`.
 - `JKWindowServer::ProcessClientMessage`:
@@ -649,7 +678,7 @@ Step 2 명령 + `--target jkwinserver` 빌드. Expected: `0 failure(s)`, RC=0.
 - [ ] **Step 5: 커밋**
 
 ```bash
-git add engine/include/server/JKMediaService.h engine/src/server/JKMediaService.cpp engine/src/server/JKWindowServer.cpp engine/include/server/JKWindowServer.h engine/CMakeLists.txt engine/src/tests/JKSelfTest.cpp
+git add engine/include/server/JKMediaService.h engine/src/server/JKMediaService.cpp engine/include/server/JKMediaSources.h engine/src/server/JKMediaSources.cpp engine/src/server/JKWindowServer.cpp engine/include/server/JKWindowServer.h engine/CMakeLists.txt engine/src/tests/JKSelfTest.cpp
 git commit -m "feat(media): server media service wiring (query/mutate/subscribe)"
 ```
 
