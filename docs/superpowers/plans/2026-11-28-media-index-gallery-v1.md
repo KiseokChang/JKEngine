@@ -425,6 +425,8 @@ git commit -m "feat(media): scanner with ignore rules, depth, identity and cance
 **Files:**
 - Create: `engine/include/media/JKMediaThumb.h`
 - Create: `engine/src/media/JKMediaThumb.cpp`
+- Modify: `engine/include/media/JKMediaMeta.h` / `engine/src/media/JKMediaMeta.cpp` (orientation parser)
+- Modify: `engine/src/media/JKMediaScanner.cpp` (stamp `MediaItem.orientation`)
 - Modify: `engine/CMakeLists.txt` (`jkserver`)
 - Modify: `engine/src/tests/JKSelfTest.cpp`
 
@@ -435,6 +437,9 @@ git commit -m "feat(media): scanner with ignore rules, depth, identity and cance
   - `ThumbFit FitView(int srcW, int srcH, int capLong = 2560);`
   - `std::string ThumbPath(const std::string& stateDir, uint64_t id, const char* cls, uint64_t stamp);`
   - `uint64_t MediaStamp(uint64_t size, int64_t mtime);`
+  - `bool ParseExifOrientation(const uint8_t* data, size_t n, uint8_t* out);` (TIFF tag 0x0112, 1..8)
+  - `ThumbFit RotateDims(int srcW, int srcH, uint8_t orientation);` (5..8 swap)
+  - `bool ApplyOrientation(std::vector<uint8_t>* rgba, int* w, int* h, uint8_t orientation);` (RGBA8 in place)
   - `struct ThumbRequest { uint64_t id; std::string path; uint64_t stamp; std::string cls; int w, h; };`
   - `struct ThumbReady { uint64_t id; std::string cls; std::string cache_path; int w, h; bool ok; };`
   - `class ThumbService { public: void Start(const std::string& stateDir, int workers = 1); void Stop(); void SetWanted(const std::vector<ThumbRequest>&); void PollReady(std::vector<ThumbReady>*); };`
@@ -453,6 +458,26 @@ git commit -m "feat(media): scanner with ignore rules, depth, identity and cance
     check(ThumbPath("state", 7, "cell", 42) != ThumbPath("state", 7, "view", 42),
           "media-5c: class in path");
     check(MediaStamp(10, 20) != MediaStamp(11, 20), "media-5c: stamp changes with size");
+    // synthetic TIFF: 1 entry, tag 0x0112 (Orientation), SHORT, count 1, inline value 6
+    uint8_t tiff[] = {
+        'I','I',42,0, 8,0,0,0,
+        1,0,
+        0x12,0x01, 3,0, 1,0,0,0, 6,0,0,0,
+        0,0,0,0
+    };
+    uint8_t o = 0;
+    check(ParseExifOrientation(tiff, sizeof tiff, &o) && o == 6,
+          "media-5d: exif orientation tag");
+    check(!ParseExifOrientation((const uint8_t*)"x", 1, &o),
+          "media-5d: orientation garbage rejected");
+    check(RotateDims(4000, 2000, 6).w == 2000 && RotateDims(4000, 2000, 6).h == 4000,
+          "media-5e: orientation 5-8 swaps dims");
+    check(RotateDims(4000, 2000, 1).w == 4000, "media-5e: orientation 1 unchanged");
+    std::vector<uint8_t> px = { 1,0,0,255, 2,0,0,255, 3,0,0,255, 4,0,0,255 };  // 2x2 RGBA
+    int pw = 2, ph = 2;
+    check(ApplyOrientation(&px, &pw, &ph, 3) && pw == 2 && ph == 2 &&
+              px[0] == 4 && px[12] == 1,
+          "media-5f: orientation 3 reverses pixels");
 }
 ```
 
@@ -465,8 +490,14 @@ Step 2 명령. Expected: FAIL/빌드 실패.
 - `FitCell`/`FitView`: 비율 유지, `FitView`는 긴 변만 상한, 업스케일 없음, 정수 내림.
 - `ThumbPath`: `stateDir + "/media/thumbs/" + id + "_" + cls + "_" + stamp + ".png"`.
 - `MediaStamp`: FNV-1a(size, mtime) — 기존 `ThumbKey` 선례.
+- `ParseExifOrientation`: `ParseExifDateTimeOriginal`의 TIFF walk를 재사용해 tag **0x0112**
+  (SHORT) 값을 읽는다. 1..8만 유효, 그 외/실패 = false.
+- 스캐너: jpg/jpeg 머리에서 orientation을 파싱해 `item.orientation`에 스탬프(실패=0).
+- `RotateDims`: 5..8은 w/h 교환, 1..4는 그대로.
+- `ApplyOrientation`: RGBA8 버퍼를 임시 버퍼로 8방향 변환(2/4/5/7 거울 포함).
+  0/범위 밖 = false(호출자는 원본 유지).
 - `ThumbService`: 워커 스레드가 `SetWanted` 최신 배치를 소비. 배치에 없는 진행 요청은 버린다.
-  캐시 파일이 있으면 재생성 생략. 없으면 `LoadImageFile(path)` → orientation 적용 →
+  캐시 파일이 있으면 재생성 생략. 없으면 `LoadImageFile(path)` → `ApplyOrientation` →
   `FitCell`/`FitView` 축소 → `jk::SaveImageFile(cachePath)` → `ThumbReady`.
   디코드 실패 = `ok=false`(1회 재시도 금지 — 서비스 수준에서 금지, 앱은 기본 타일).
 
@@ -477,8 +508,8 @@ Step 2 명령. Expected: `0 failure(s)`.
 - [ ] **Step 5: 커밋**
 
 ```bash
-git add engine/include/media/JKMediaThumb.h engine/src/media/JKMediaThumb.cpp engine/CMakeLists.txt engine/src/tests/JKSelfTest.cpp
-git commit -m "feat(media): thumbnail keys, cell/view fit and stamp"
+git add engine/include/media/JKMediaThumb.h engine/src/media/JKMediaThumb.cpp engine/include/media/JKMediaMeta.h engine/src/media/JKMediaMeta.cpp engine/src/media/JKMediaScanner.cpp engine/CMakeLists.txt engine/src/tests/JKSelfTest.cpp
+git commit -m "feat(media): thumbnail keys, cell/view fit, orientation and service"
 ```
 
 ---
