@@ -240,9 +240,11 @@ MediaProvider 업스트림은 후속이다.
 ### 8.1 소스·권한·상태
 - `BuildMediaSources` Android 분기: `/sdcard/DCIM`, `/sdcard/Pictures`, `/sdcard/Movies`,
   `/sdcard/Download`(존재하는 것만) + app-private `state/screenshots`(절대 경로 고정).
-  전제 = `MANAGE_EXTERNAL_STORAGE`(기기에서 allow 실측).
-- 상태 디렉터리는 APK 계약대로 `.`(app-private files). 미디어 소켓은
-  `$TMPDIR/JKWindowServerPipe.sock` = `cache/JKWindowServerPipe.sock`.
+  전제 = `MANAGE_EXTERNAL_STORAGE`(기기에서 allow 실측). 권한이 없으면 외부 소스만
+  0건이 되고, 앱 내부 screenshots 소스는 그대로 남는다(소스 전체 0건이 아님).
+- CWD = app-private files(`jksrv_main` chdir). `StateDir()` = `./state` → `files/state`.
+  미디어 소켓은 실측 `$TMPDIR/JKWindowServerPipe.sock` = `cache/JKWindowServerPipe.sock`
+  (Android가 TMPDIR=cache를 준다 — run-as `ls`로 확인).
 - Android 감시는 POSIX 폴링 폴백을 **15초**로 늘리고 파일 맵을 **미디어 확장자만**으로
   제한했다. `/sdcard` 전체 재귀를 4초마다 도는 비용을 피하기 위함. MediaStore
   ContentObserver는 후속.
@@ -265,12 +267,25 @@ MediaProvider 업스트림은 후속이다.
 헤더·파일명이 모두 읽힌다(폰 캡처).
 
 ### 8.4 빌드·배포 경로 (메모리 제약)
-- Gradle APK 빌드는 두 번 시스템 메모리 부족으로 중단됐다. 우회 = **ninja로 갤러리
-  `.so`만 직접 빌드** → 기존 APK에서 해당 엔트리만 교체(Python zip) → `zipalign -p 4`
-  → `apksigner`(디버그 키, 기존 APK와 인증서 SHA-256 등호 확인) → `adb install -r`.
-- 설치 후 `BUILD_SHA=89c184e0`이 찍혔다. 이는 **빌드 시점의 git HEAD**이며 Android leg
-  변경은 그 뒤 커밋이라 SHA가 실제 트리와 1:1이 아니다(추적성 원장행). 정식 Gradle
-  재빌드가 가능해지면 새 SHA로 재배포한다.
+배포는 **두 번의 Gradle 빌드 + 마지막 1회의 경량 패치**로 이뤄졌다. 어느 산출물에
+무엇이 들어갔는지가 추적성의 핵심이라 순서대로 적는다.
+
+1. **Gradle A (10:47)** — Android 소스/CMake/워처 변경. APK에 서버 미디어 인덱스
+   (`libjkdesk.so`/`libjkc.so`)와 전 앱 모듈이 포함된다.
+2. **Gradle B (11:01)** — ImGui 폰트 병합(헤더 인라인)이 **모든 ImGui 모듈**에
+   컴파일된다. 설치된 APK의 기준 = 이 빌드.
+3. **경량 패치 (11:15)** — 갤러리 텍스트 토큰만 바뀐 `ClientGalleryApp.cpp`를 ninja로
+   갤러리 `.so`만 빌드 → Gradle B APK에서 해당 엔트리만 교체(Python zip) →
+   `zipalign -p 4` → `apksigner`(디버그 키, 기존 APK와 인증서 SHA-256 등호) →
+   `adb install -r`. **미디어 인덱스와 폰트는 Gradle B에 이미 들어 있으므로**
+   "갤러리 .so만"은 이 마지막 단계의 범위다.
+
+- 폰트 배포 증거: 갤러리뿐 아니라 **설정 앱(ImGui, 비-갤러리)** 을 띄워 캡처 —
+  탭·항목·권한 표가 모두 한글로 표시된다(`apk_settings.png`, 900×620). 인라인
+  헤더 수정이 전 모듈에 적용됐다는 증거.
+- `BUILD_SHA=89c184e0`은 **Gradle B 시점의 git HEAD**다. 이후 커밋(94f431e9 및 잔여
+  보수)은 설치 APK에 1:1 대응하지 않는다. 잔여 보수(읽기 상한·휴지통 영속·이벤트
+  diff 등)는 아직 폰에 없다 — **정식 Gradle 재빌드가 가능해지면 새 SHA로 재배포**한다.
 - 검증: `capture_window`로 폰 갤러리 720×560 캡처 — 칩 `전체/사진/영상/휴지통`,
   `선택/폴더`, 날짜 헤더 `오늘/어제`, 파일명, 썸네일 전부 표시.
 
@@ -281,3 +296,25 @@ MediaProvider 업스트림은 후속이다.
   직접 명령해 수행했다. Termux 스택 정리는 사용자 판단(별도 마일스톤).
 - 갤러리 실행 문구는 영문 키 `gallery`만 서버에서 유효했다. `갤러리 켜줘`는
   `unknown_app` — 한국어 별명이 표시명을 그대로 넘기는 라우터 갭(원장행).
+
+### 8.6 후속 보수 (Android leg와 같은 세션)
+
+- **첫 전체 스캔 비용(PC)**: `state/screenshots` 221장의 PNG 메타 읽기 + Defender
+  on-access로 첫 패스가 20초를 넘겼다(프로브 setup 20초 상한 실패, 기능 시나리오는
+  이후 전부 PASS). 제품은 백그라운드 스캔이라 화면은 스냅샷을 유지하므로 사용자
+  차단은 아니지만, 프로브 setup 상한을 60초로 올리고 **경과를 출력**하게 했다.
+  폰은 34항목이라 수 초 내 정착.
+- **읽기 상한**: 스냅샷 64MiB, 썸네일 원본 512MiB — 손상/악의 입력의 OOM 방어.
+- **휴지통 영속**: trash/restore/empty 직후 스냅샷을 저장한다(다음 스캔/Stop까지
+  기다리면 크래시에서 상태가 사라짐).
+- **동일 재기록 = 변경 아님**: `MediaStore::Upsert`가 필드 동일이면 diff에 올리지
+  않는다 — 10분 재조정이 전 항목을 `updated`로 폭주시키던 문제 제거(media-2f).
+- **삭제 디렉터리 휴리스틱**: 점이 있는 폴더(`2024.11`) 삭제도 하위 항목이 있으면
+  전체 재스캔을 요청한다(기존 점 유무 판정은 놓쳤다).
+- **썸네일 클라 집합**: 새 배치에서 이전 요청자 등록을 지워 집합 무한 성장을 막는다.
+- **`sources[].item_count`**: int 캐스트 대신 uint32 파서(2^31 이상 절단 방지).
+- **말줄임 글리프**: Android 폰트 범위에 U+2026(`…`)을 추가 — 기본 범위에 없어
+  라벨 끝이 두부가 되던 문제.
+- **`ClientModulePath`**: Windows 구분자 `'\'`도 인식(단일 `'/'` 판정은 exe-dir
+  접두를 잃었다).
+- **settings 경로(Android)**: 스크린샷과 같은 절대 `stateUtf8` 기준으로 통일.

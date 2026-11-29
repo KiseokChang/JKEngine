@@ -493,7 +493,7 @@ static void MirrorClientStderr(const char*) {}
 // "./jkapp_...")와 동형으로 cwd 절대화한다).
 static std::string ClientModulePath(const char* appName) {
     const std::string exe = jk::fs::GetExecutablePath();
-    const size_t slash = exe.find_last_of('/');
+    const size_t slash = exe.find_last_of("/\\");
     const std::string prefix =
         (slash == std::string::npos) ? std::string("./") : exe.substr(0, slash + 1);
 #if defined(__ANDROID__)

@@ -10300,6 +10300,24 @@ int RunAppSelfTest() {
         check(d.generation == st.generation() && d.removed.empty(),
               "media-2e: generation monotonic");
     }
+    {
+        using namespace jk::media;
+        MediaStore st2;
+        MediaItem same;
+        same.id = st2.NextId();
+        same.path = "same.png";
+        same.size = 1;
+        same.mtime = 2;
+        same.captured_at = 2;
+        st2.Upsert(same);
+        st2.Upsert(same);  // 동일 필드 재기록 = 변경 아님
+        st2.BumpGeneration();
+        MediaDiff d2 = st2.Since(0);
+        bool updatedSame = false;
+        for (std::uint64_t id : d2.updated)
+            if (id == same.id) updatedSame = true;
+        check(!updatedSame, "media-2f: identical upsert is not an update");
+    }
 
     // [스펙 §4.4 "기본 200, 최대 500"] limit 상한 강제, ids 직접 조회는
     // kinds/sort 우회(id 오름차순).

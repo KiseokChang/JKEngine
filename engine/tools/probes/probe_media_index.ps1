@@ -308,12 +308,14 @@ function Wait-ScanSettled([string]$prefix, [int]$timeoutMs) {
                 foreach ($s in $o.sources) {
                     if ((($s.path -replace '\\', '/')) -eq $prefix) { $row = $s }
                 }
-                if ($row -ne $null -and [int64]$row.last_scan -gt 0) { return $true }
+                if ($row -ne $null -and [int64]$row.last_scan -gt 0) {
+                    return @{ ok = $true; ms = $sw.ElapsedMilliseconds }
+                }
             }
         }
         Start-Sleep -Milliseconds 100
     }
-    return $false
+    return @{ ok = $false; ms = $sw.ElapsedMilliseconds }
 }
 function Wait-CountUnder([string]$prefix, [int]$want, [int]$timeoutMs) {
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -426,8 +428,12 @@ try {
     $addDetail = "reply=<timeout>"
     if ($addReply -ne $null) { $addDetail = "reply=" + $addReply.json }
     Check "setup-add-source" ($addReply -ne $null -and $addReply.ok -ne 0) $addDetail
-    $settled = Wait-ScanSettled $srcNorm 20000
-    Check "setup-source-settled" $settled "initial full scan + src last_scan (bounded 20s)"
+    # 초기 전체 패스는 state/screenshots(수백 장)의 PNG 메타 읽기 + Defender
+    # on-access로 20초를 넘길 수 있다(2026-11-29 실측: 20초 내 미정착, 기능
+    # 시나리오는 이후 전부 PASS). 제품은 백그라운드 스캔이라 화면은 스냅샷을
+    # 유지하므로, 하네스 대기만 60초로 늘리고 경과를 출력한다.
+    $settled = Wait-ScanSettled $srcNorm 60000
+    Check "setup-source-settled" $settled.ok ("initial full scan + src last_scan, elapsed=" + $settled.ms + "ms (bounded 60s)")
 
     # --- scenario 1: 3 pngs appear through the watcher within 2 s ---------
     New-TestPng (Join-Path $srcDir "a.png") 220 40 40

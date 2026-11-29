@@ -3088,6 +3088,9 @@ void JKWindowServer::ProcessClientMessage(JKClientConnection& client, const ipc:
         bool ok = false;
         std::string json;
         if (ipc::ReadMediaJson(msg, id, ok, json)) {
+            // v1은 서버 전체 최신 배치 1개 — 이전 요청자의 등록을 남기면
+            // 접속했던 모든 클라가 이후 결과를 계속 받는다(집합 무한 성장).
+            mediaThumbClients_.clear();
             mediaThumbClients_.insert(client.Id());
             if (media_) media_->HandleThumbWanted(json);
         }

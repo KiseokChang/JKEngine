@@ -76,11 +76,18 @@ bool ReadAllBytes(const std::string& path, std::vector<std::uint8_t>* out) {
     std::FILE* f = std::fopen(path.c_str(), "rb");
 #endif
     if (f == nullptr) return false;
+    // 원본 미디어가 비정상적으로 크면 디코드 전에 거부한다(서버 OOM 방어).
+    constexpr std::size_t kMaxSourceBytes = 512u * 1024u * 1024u;
     std::vector<std::uint8_t> bytes;
     std::uint8_t chunk[64 * 1024];
     std::size_t got = 0;
-    while ((got = std::fread(chunk, 1, sizeof chunk, f)) > 0)
+    while ((got = std::fread(chunk, 1, sizeof chunk, f)) > 0) {
         bytes.insert(bytes.end(), chunk, chunk + got);
+        if (bytes.size() > kMaxSourceBytes) {
+            std::fclose(f);
+            return false;
+        }
+    }
     const bool ok = std::ferror(f) == 0;
     std::fclose(f);
     if (!ok) return false;

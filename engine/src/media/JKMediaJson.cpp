@@ -282,8 +282,9 @@ bool ReadSource(const agent::AgentJson& doc, int i, MediaSource* s) {
         s->status = static_cast<MediaSource::Status>(iv);
     }
     doc.GetArrStr("sources", i, "last_error", s->last_error);  // 선택 필드
-    if (doc.GetArrInt("sources", i, "item_count", iv) && iv >= 0)
-        s->item_count = static_cast<std::uint32_t>(iv);
+    // count도 uint32 계약 — int 캐스트로 2^31 이상이 음수 절단되지 않게.
+    if (!ReadU32Field(doc, "sources", i, "item_count", nullptr, &s->item_count))
+        return false;
     std::uint64_t u = 0;
     if (doc.GetArrStr("sources", i, "generation", tmp) && ParseU64(tmp, &u))
         s->generation = u;

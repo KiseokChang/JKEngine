@@ -34,6 +34,22 @@ bool IsIdIn(const std::vector<std::uint64_t>& ids, std::uint64_t id) {
     return false;
 }
 
+// 재스캔이 같은 값을 다시 Upsert하는 것은 "변경"이 아니다. 필드가 전부
+// 같으면 diff에 올리지 않는다 — 10분 전체 재조정이 전 항목을 updated로
+// 폭주시키던 문제(최종 리뷰 Minor)를 막는다.
+bool SameItemFields(const MediaItem& a, const MediaItem& b) {
+    return a.kind == b.kind && a.path == b.path &&
+           a.source_id == b.source_id && a.size == b.size &&
+           a.mtime == b.mtime && a.captured_at == b.captured_at &&
+           a.captured_src == b.captured_src && a.width == b.width &&
+           a.height == b.height && a.duration_ms == b.duration_ms &&
+           a.orientation == b.orientation && a.is_trashed == b.is_trashed &&
+           a.trashed_at == b.trashed_at && a.expires_at == b.expires_at &&
+           a.is_pending == b.is_pending && a.poster_key == b.poster_key &&
+           a.identity_dev == b.identity_dev &&
+           a.identity_ino == b.identity_ino;
+}
+
 // 정렬 규칙(브리프 Step 3): captured_at desc/asc, 동률 id asc, NameAsc는 path.
 bool ItemLess(const MediaItem& a, const MediaItem& b, MediaQuery::Sort sort) {
     switch (sort) {
@@ -58,6 +74,7 @@ MediaItem* MediaStore::Upsert(MediaItem item) {
     auto found = index_.find(id);
     if (found != index_.end()) {
         const std::size_t pos = found->second;
+        if (SameItemFields(items_[pos], item)) return &items_[pos];
         items_[pos] = std::move(item);
         MarkUpdated(id);
         return &items_[pos];

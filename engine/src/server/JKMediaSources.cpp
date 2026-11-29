@@ -322,8 +322,16 @@ std::vector<media::MediaSource> BuildMediaSources(const std::string& stateDir) {
 
     // 사용자 등록 폴더 — 평면 키 "gallery.dirs". 존재하지 않아도 보존하고
     // status=Offline으로 UI에 정직하게 표시한다.
-    if (!stateDir.empty()) {
-        const std::string settingsPath = JoinGeneric(stateDir, "settings.json");
+    // Android는 위에서 stateUtf8을 절대 경로로 고정했으므로 settings도 그
+    // 기준을 쓴다(스크린샷 소스와 같은 CWD 해석).
+#if defined(__ANDROID__)
+    const std::string settingsBase = stateUtf8;
+#else
+    const std::string settingsBase = stateDir;
+#endif
+    if (!settingsBase.empty()) {
+        const std::string settingsPath =
+            JoinGeneric(settingsBase, "settings.json");
         for (const std::string& dir : UserDirsFromSettings(ReadSettingsText(settingsPath)))
             add(dir, true, false);
     }

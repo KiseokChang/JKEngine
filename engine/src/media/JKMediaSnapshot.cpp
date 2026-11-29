@@ -103,12 +103,21 @@ bool WriteAtomic(const std::string& path, const std::string& data,
 }
 
 bool ReadAll(const std::string& path, std::string* out) {
+    // 손상/악의 스냅샷이 수 GB가 되어도 서버가 OOM으로 죽지 않게 상한을 둔다.
+    constexpr std::size_t kMaxBytes = 64u * 1024u * 1024u;
     std::FILE* f = nullptr;
     if (jk::crt::FopenS(&f, path.c_str(), "rb") != 0 || f == nullptr)
         return false;
     char buf[4096];
     std::size_t n = 0;
-    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) out->append(buf, n);
+    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) {
+        out->append(buf, n);
+        if (out->size() > kMaxBytes) {
+            std::fclose(f);
+            out->clear();
+            return false;
+        }
+    }
     const bool ok = std::ferror(f) == 0;
     std::fclose(f);
     return ok;

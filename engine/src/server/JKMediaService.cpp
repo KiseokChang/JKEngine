@@ -697,12 +697,28 @@ void MediaService::RunIncrementalPass(std::vector<std::string> paths,
                 p.find('.', slash == std::string::npos ? 0 : slash + 1) !=
                 std::string::npos;
             const bool hadItem = FindItemByPath(local, p, sourceId) != nullptr;
+            // 삭제된 경로가 인덱스 항목은 아니지만 **하위 항목을 가진 디렉터리**
+            // 였다면(예: "2024.11"처럼 점이 있는 폴더) 하위 정리를 위해 전체
+            // 재스캔이 필요하다. 점 유무만 보던 판정은 이런 폴더를 놓쳤다.
+            bool hadChildren = false;
+            if (!hadItem) {
+                const std::string prefix = p + "/";
+                for (const media::MediaItem& m : local.Items()) {
+                    if (m.source_id != sourceId) continue;
+                    if (m.path.size() > prefix.size() &&
+                        m.path.compare(0, prefix.size(), prefix) == 0) {
+                        hadChildren = true;
+                        break;
+                    }
+                }
+            }
             media::ScanStats stats;
             std::string err;
             didWork = true;
             media::MediaScanner::ScanPath(p, sourceId, local, &stats, &err,
                                           false, sourceRoot);
-            if (!mediaName && !dotInLeaf && !hadItem) needFullScan = true;
+            if (!mediaName && !hadItem && (hadChildren || !dotInLeaf))
+                needFullScan = true;
         }
 
         if (stillPending.empty()) break;
@@ -1044,6 +1060,8 @@ void MediaService::HandleMutate(const std::string& json, std::string* reply) {
 
     if (op == "trash" || op == "restore") {
         int changed = 0;
+        media::MediaSnapshot snap;
+        bool haveSnap = false;
         {
             std::lock_guard<std::mutex> lock(mu_);
             media::MediaStore* store = storeOverride_ ? storeOverride_ : &store_;
@@ -1058,7 +1076,20 @@ void MediaService::HandleMutate(const std::string& json, std::string* reply) {
                 // 상태 전이 후 diff를 이벤트로 알린다(§4.5).
                 QueueEventLocked(store->Since(prevGen));
                 ++mutationVersion_;
+                // 휴지통 상태는 사용자 조작 직후 영속한다 — 다음 스캔/Stop까지
+                // 기다리면 크래시에서 상태가 사라진다.
+                if (storeOverride_ == nullptr && !stateDir_.empty()) {
+                    snap = MakeSnapshot(store);
+                    haveSnap = true;
+                }
             }
+        }
+        if (haveSnap) {
+            std::string saveErr;
+            if (!media::SaveMediaSnapshot(snap, SnapshotPath(stateDir_),
+                                          &saveErr))
+                std::fprintf(stderr, "media: snapshot save failed (%s)\n",
+                             saveErr.c_str());
         }
         *reply = MutateReply(op, changed, static_cast<int>(ids.size()) - changed);
         return;
@@ -1126,6 +1157,8 @@ void MediaService::HandleMutate(const std::string& json, std::string* reply) {
         removed.push_back(entry.id);
     }
     int changed = 0;
+    media::MediaSnapshot snap;
+    bool haveSnap = false;
     {
         std::lock_guard<std::mutex> lock(mu_);
         media::MediaStore* store = storeOverride_ ? storeOverride_ : &store_;
@@ -1137,7 +1170,17 @@ void MediaService::HandleMutate(const std::string& json, std::string* reply) {
             store->BumpGeneration();
             QueueEventLocked(store->Since(prevGen));
             ++mutationVersion_;
+            if (storeOverride_ == nullptr && !stateDir_.empty()) {
+                snap = MakeSnapshot(store);
+                haveSnap = true;
+            }
         }
+    }
+    if (haveSnap) {
+        std::string saveErr;
+        if (!media::SaveMediaSnapshot(snap, SnapshotPath(stateDir_), &saveErr))
+            std::fprintf(stderr, "media: snapshot save failed (%s)\n",
+                         saveErr.c_str());
     }
     *reply = MutateReply(op, changed, failed);
 }

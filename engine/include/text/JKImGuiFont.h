@@ -34,9 +34,16 @@ inline bool AddImGuiKoreanFont(ImFontAtlas* atlas, float sizePx = 16.0f) {
         0xAC00, 0xD7A3,  // Hangul Syllables
         0,
     };
+    // Basic Latin + Latin Supplement + …(U+2026). 말줄임 글리프는 기본 범위에
+    // 없어 갤러리 라벨 끝이 두부가 된다 — DroidSans에 글리프가 있으므로 범위만
+    // 넓힌다.
+    static const ImWchar kBaseRanges[] = {
+        0x0020, 0x00FF,
+        0x2026, 0x2026,
+        0,
+    };
     ImFont* base = atlas->AddFontFromFileTTF(
-        "/system/fonts/DroidSans.ttf", sizePx, nullptr,
-        atlas->GetGlyphRangesDefault());
+        "/system/fonts/DroidSans.ttf", sizePx, nullptr, kBaseRanges);
     if (!base) {
         std::fprintf(stderr, "[imgui-font] android base FAILED\n");
         return false;
