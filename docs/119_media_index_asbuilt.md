@@ -337,17 +337,18 @@ MediaProvider 업스트림은 후속이다.
 
 ### 8.8 폰 설치본의 정확한 범위 (2026-11-29 마감)
 
-- **설치된 APK** = Gradle B(11:01) + 경량 패치 2회:
-  1) 갤러리 텍스트 토큰(94f431e9) — 갤러리 `.so`만 교체.
-  2) 잔여 보수(437a9112) — `libjkdesk.so`·`libjkc.so`·`libjkapp_gallery.so` 교체.
-  따라서 폰에는 437a9112까지 들어 있다.
-- **미반영**: af4775d4(스냅샷 writer 직렬화·경로 접두 정규화). Android 서버
-  라이브러리 재빌드가 메모리 부족으로 중단됐다. 정상 사용에는 영향이 적지만
-  (mutate와 스캔 저장이 겹치는 드문 경쟁), **정식 Gradle 재빌드 때 함께 배포**한다.
-- **BUILD_SHA**: 설치본은 89c184e0(Gradle B의 HEAD)으로 찍힌다. 이후 커밋과
-  1:1이 아니므로, 폰의 문제를 커밋 SHA로 추적하지 말고 이 절의 범위 표를 쓴다.
+- **최종 설치본 = 전체 Gradle 빌드** (`assembleDebug --max-workers=1`, 17:23).
+  `BUILD_SHA=ad926a79` — 빌드 시점 HEAD와 일치한다. 네이티브는 af4775d4(스냅샷
+  writer 직렬화·경로 접두 정규화)와 휴지통 액션 바(ad926a79)까지, Java는
+  `MainActivity.onBackPressed` 수정까지 포함한다.
+- 그 이전의 경량 패치 2회(94f431e9 갤러리 토큰, 437a9112 잔여 보수)는 최종
+  Gradle 빌드가 전부 흡수했다 — 폰의 SHA 추적은 이제 커밋으로 가능하다.
+- **시스템 뒤로가기 검증**: `adb shell input keyevent 4` 후에도
+  `topResumedActivity=chang.jkdesktop/.MainActivity`, pid 동일 — 데스크탑이
+  닫히지 않는다. 테스크바 `뒤` 셀은 별도로 `:8091/talk`의 `브라우저 뒤로`를 쓴다.
 - **PC/폰 게이트**: Windows 셀프테스트 1,123 PASS, 미디어 프로브 ALL PASS
-  (초기 스캔 5.3-16.7초 변동 — Defender/콜드 캐시), 갤러리 프로브 ALL PASS.
+  (초기 스캔 5.3-16.7초 변동 — Defender/콜드 캐시), 갤러리 프로브 ALL PASS,
+  폰 갤러리 캡처(칩·날짜·파일명·썸네일 정상).
 
 ### 8.9 실사용 피드백 2건 (2026-11-29)
 
