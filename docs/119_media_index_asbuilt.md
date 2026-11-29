@@ -334,3 +334,17 @@ MediaProvider 업스트림은 후속이다.
   접두 비교.
 - 남은 Minor(512MiB 상한의 사전 크기 검사, `mediaThumbClients_` 락 가시성,
   손상 item_count의 소스 드롭)는 동작상 fail-closed이며 후속 후보로 기록.
+
+### 8.8 폰 설치본의 정확한 범위 (2026-11-29 마감)
+
+- **설치된 APK** = Gradle B(11:01) + 경량 패치 2회:
+  1) 갤러리 텍스트 토큰(94f431e9) — 갤러리 `.so`만 교체.
+  2) 잔여 보수(437a9112) — `libjkdesk.so`·`libjkc.so`·`libjkapp_gallery.so` 교체.
+  따라서 폰에는 437a9112까지 들어 있다.
+- **미반영**: af4775d4(스냅샷 writer 직렬화·경로 접두 정규화). Android 서버
+  라이브러리 재빌드가 메모리 부족으로 중단됐다. 정상 사용에는 영향이 적지만
+  (mutate와 스캔 저장이 겹치는 드문 경쟁), **정식 Gradle 재빌드 때 함께 배포**한다.
+- **BUILD_SHA**: 설치본은 89c184e0(Gradle B의 HEAD)으로 찍힌다. 이후 커밋과
+  1:1이 아니므로, 폰의 문제를 커밋 SHA로 추적하지 말고 이 절의 범위 표를 쓴다.
+- **PC/폰 게이트**: Windows 셀프테스트 1,123 PASS, 미디어 프로브 ALL PASS
+  (초기 스캔 5.3-16.7초 변동 — Defender/콜드 캐시), 갤러리 프로브 ALL PASS.
