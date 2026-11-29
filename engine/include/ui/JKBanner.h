@@ -11,13 +11,12 @@
 #define JK_UI_BANNER_H
 
 #include <imgui.h>
+#include <ui/JKUIKit.h>  // BannerKind + banner*Bg/bannerText 토큰 계약
 
 #include <string>
 
 namespace jk {
 namespace ui {
-
-enum class BannerKind { Info, Ok, Warn, Err };
 
 class Banner {
 public:
@@ -38,10 +37,13 @@ public:
             msg_.clear();
             return;
         }
-        ImVec4 bg = ImVec4(0.16f, 0.18f, 0.22f, 0.95f);
-        if (kind_ == BannerKind::Ok) bg = ImVec4(0.13f, 0.35f, 0.20f, 0.95f);
-        else if (kind_ == BannerKind::Warn) bg = ImVec4(0.45f, 0.35f, 0.10f, 0.95f);
-        else if (kind_ == BannerKind::Err) bg = ImVec4(0.45f, 0.15f, 0.15f, 0.95f);
+        // 색은 테마 토큰만 (docs/120) — 종전 리터럴 4색을 banner*Bg로 승격.
+        const theme::JKTheme& t = theme::current();
+        SDL_Color bgc = t.bannerInfoBg;
+        if (kind_ == BannerKind::Ok) bgc = t.bannerOkBg;
+        else if (kind_ == BannerKind::Warn) bgc = t.bannerWarnBg;
+        else if (kind_ == BannerKind::Err) bgc = t.bannerErrBg;
+        const ImVec4 bg = theme::ToImVec4(bgc, 0.95f);
 
         const ImGuiViewport* vp = ImGui::GetMainViewport();
         const float w = vp->WorkSize.x * 0.36f;
@@ -49,13 +51,14 @@ public:
                                        vp->WorkPos.y + 12));
         ImGui::SetNextWindowSize(ImVec2(w, 0));
         ImGui::PushStyleColor(ImGuiCol_WindowBg, bg);
+        ImGui::PushStyleColor(ImGuiCol_Text, theme::ToImVec4(t.bannerText));
         ImGui::Begin("##jkbanner", nullptr,
                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
                          ImGuiWindowFlags_NoSavedSettings |
                          ImGuiWindowFlags_AlwaysAutoResize);
         ImGui::TextWrapped("%s", msg_.c_str());
         ImGui::End();
-        ImGui::PopStyleColor();
+        ImGui::PopStyleColor(2);
     }
 
 private:

@@ -289,9 +289,14 @@ void ClientStyleGuideApp::BuildUi(int w, int h) {
             // ------------------------------------------------------------
             // 7. 결과 배너
             // ------------------------------------------------------------
-            ui::SectionHeader("결과 배너 · 성공 · 오류 (자동 페이드 5초)");
-            ui::BannerStrip("5개 항목을 휴지통으로 이동했습니다", false);
-            ui::BannerStrip("소스가 오프라인입니다 · 변경하지 않았습니다", true);
+            ui::SectionHeader("결과 배너 · 정보 · 성공 · 경고 · 오류");
+            ui::BannerStrip("다시 스캔합니다", ui::BannerKind::Info);
+            ui::BannerStrip("5개 항목을 휴지통으로 이동했습니다",
+                            ui::BannerKind::Ok);
+            ui::BannerStrip("일부 폴더를 읽을 수 없습니다",
+                            ui::BannerKind::Warn);
+            ui::BannerStrip("소스가 오프라인입니다 · 변경하지 않았습니다",
+                            ui::BannerKind::Err);
 
             // ------------------------------------------------------------
             // 8. 셸 표면 · 창 크롬 / 작업표시줄 / 갤러리 셀

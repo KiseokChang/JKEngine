@@ -61,6 +61,13 @@ struct JKTheme {
     // 없을 때만 소비(시딩) — 사용자 지정 키가 있으면 그 값이 우선한다.
     SDL_Color terminalBg;       // 터미널 배경 (kDefault/kClassic = 구값 #0C0C0C 불변)
     SDL_Color terminalFg;       // 터미널 전경 (kDefault/kClassic = 구값 #CCCCCC 불변)
+    // 상태 배너 — ui::Banner / ui::BannerStrip 의 4종 면과 공통 글자.
+    // (docs/120: 공용 부품의 리터럴 색 금지 — 배너가 마지막 예외였다.)
+    SDL_Color bannerInfoBg;
+    SDL_Color bannerOkBg;
+    SDL_Color bannerWarnBg;
+    SDL_Color bannerErrBg;
+    SDL_Color bannerText;       // 네 면 모두와 짝 — 4.5:1 이상
 };
 
 inline constexpr JKTheme kDefault = {
@@ -108,6 +115,11 @@ inline constexpr JKTheme kDefault = {
     .appClearBg       = {32, 32, 32, 255},
     .terminalBg       = {12, 12, 12, 255},       // #0C0C0C (구값 불변)
     .terminalFg       = {204, 204, 204, 255},    // #CCCCCC (구값 불변)
+    .bannerInfoBg     = {43, 48, 58, 255},
+    .bannerOkBg       = {30, 92, 54, 255},
+    .bannerWarnBg     = {112, 86, 24, 255},
+    .bannerErrBg      = {120, 40, 38, 255},
+    .bannerText       = {240, 240, 240, 255},
 };
 
 // --- 프리셋 (단계 2 스펙 §1b) ---
@@ -158,6 +170,11 @@ inline constexpr JKTheme kLight = {
     .appClearBg       = {240, 240, 240, 255},
     .terminalBg       = {250, 250, 250, 255},
     .terminalFg       = {31, 31, 31, 255},
+    .bannerInfoBg     = {232, 234, 238, 255},
+    .bannerOkBg       = {223, 241, 229, 255},
+    .bannerWarnBg     = {252, 243, 214, 255},
+    .bannerErrBg      = {252, 225, 223, 255},
+    .bannerText       = {24, 24, 24, 255},
 };
 
 inline constexpr JKTheme kClassic = {
@@ -206,6 +223,11 @@ inline constexpr JKTheme kClassic = {
     .appClearBg       = {192, 192, 192, 255},
     .terminalBg       = {12, 12, 12, 255},       // 구값 불변 (kDefault와 동일)
     .terminalFg       = {204, 204, 204, 255},    // 구값 불변 (kDefault와 동일)
+    .bannerInfoBg     = {64, 64, 64, 255},
+    .bannerOkBg       = {0, 96, 48, 255},
+    .bannerWarnBg     = {128, 96, 0, 255},
+    .bannerErrBg      = {160, 32, 24, 255},
+    .bannerText       = {255, 255, 255, 255},
 };
 
 // --- 스위칭 봉합 ---

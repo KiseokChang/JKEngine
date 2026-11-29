@@ -24,6 +24,10 @@
 namespace jk {
 namespace ui {
 
+// 상태 배너의 4종 — ui::Banner(자동 페이드)와 BannerStrip(정적 견본)이 같은
+// 어휘를 쓴다. 색은 테마의 banner*Bg/bannerText 토큰이 유일한 출처다.
+enum class BannerKind { Info, Ok, Warn, Err };
+
 inline ImU32 KitColor(SDL_Color c, int alpha = -1) {
     return IM_COL32(c.r, c.g, c.b, alpha < 0 ? c.a : alpha);
 }
@@ -168,17 +172,22 @@ inline bool EmptyState(const char* title, const char* hint,
     return clicked;
 }
 
-// 결과 배너 — 성공/오류 1줄. 실제 앱은 jk::ui::Banner를 쓰고, 이 부품은
-// 디자인 검토용 정적 견본이다.
-inline void BannerStrip(const char* text, bool error) {
+// 결과 배너 — 4종 1줄. 실제 앱은 ui::Banner(자동 페이드)를 쓰고, 이 부품은
+// 디자인 검토용 정적 견본이다. 두 부품이 같은 토큰과 BannerKind를 공유한다.
+inline void BannerStrip(const char* text, BannerKind kind) {
     const auto& t = theme::current();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 p = ImGui::GetCursorScreenPos();
     const float w = ImGui::GetContentRegionAvail().x;
-    const ImU32 bg = error ? KitColor(t.chromeCloseHover, 200)
-                           : KitColor(t.selectionBg, 200);
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + 36.0f), bg, 8.0f);
-    dl->AddText(ImVec2(p.x + 12.0f, p.y + 10.0f), KitColor(t.selectionText),
+    SDL_Color bg = t.bannerInfoBg;
+    switch (kind) {
+        case BannerKind::Ok:   bg = t.bannerOkBg; break;
+        case BannerKind::Warn: bg = t.bannerWarnBg; break;
+        case BannerKind::Err:  bg = t.bannerErrBg; break;
+        case BannerKind::Info: break;
+    }
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + 36.0f), KitColor(bg), 8.0f);
+    dl->AddText(ImVec2(p.x + 12.0f, p.y + 10.0f), KitColor(t.bannerText),
                 text);
     ImGui::Dummy(ImVec2(w, 36.0f));
 }

@@ -56,6 +56,7 @@ JKUIKit (공용 부품)         ← 버튼/칩/행/빈 상태/배너/섹션 헤�
 | 본문 | `widgetText` | 모든 텍스트·글리프·캐럿 | 벽지 위 직접 합성 |
 | 액센트 | `selectionBg` + `selectionText` | 선택·활성 칩·주 버튼 | 일반 본문 |
 | 위험 | `chromeCloseHover` | 삭제/비우기(2단 확인) | 일반 강조 |
+| 상태 배너 | `bannerInfoBg` / `bannerOkBg` / `bannerWarnBg` / `bannerErrBg` + `bannerText` | `ui::Banner`(자동 페이드) · `ui::BannerStrip`(견본) | 앱 자체 상태 색 |
 | 창 크롬 | `chromeTitleBg/Text`, `chromeButtonFace/Glyph` | 서버 크롬, 목업 | 앱 본문 |
 | 셸 | `taskbar*` 9종 | 작업표시줄 | 앱 본문 |
 | 런처/벽지 | `launcherLabelText`, `launcherCellOutline` | **벽지 위 직접 합성만** | 앱 창 안 텍스트·테두리 |
@@ -146,11 +147,13 @@ JKUIKit (공용 부품)         ← 버튼/칩/행/빈 상태/배너/섹션 헤�
 - 빈 상태는 **이유별로 4종**: 무항목 / 무소스(폴더 추가) / 검색 0건(조건
   지우기) / 휴지통 비움(안내만). 하나의 "없습니다"로 뭉치지 않는다.
 
-### BannerStrip(text, error)
-- 36px 1줄. 성공 = `selectionBg`, 오류 = `chromeCloseHover`, 글자 =
-  `selectionText`.
-- 실제 앱은 자동 페이드(5초)와 함께 쓴다. 배너는 **결과 통보**이지 확인
-  대화상자가 아니다 — 파괴 동작 확인은 버튼 2단 확인으로.
+### Banner / BannerStrip(text, BannerKind)
+- 4종: Info / Ok / Warn / Err. 면은 `bannerInfoBg`·`bannerOkBg`·
+  `bannerWarnBg`·`bannerErrBg`, 글자는 `bannerText` (전 조합 4.5:1 이상).
+- 실제 앱은 `ui::Banner`(자동 페이드: Info/Ok 3초, Warn 5초, Err 6초)를,
+  견본은 정적 `BannerStrip`을 쓴다 — 같은 `BannerKind`와 토큰을 공유한다.
+- 배너는 **결과 통보**이지 확인 대화상자가 아니다 — 파괴 동작 확인은 버튼
+  2단 확인으로.
 
 ### 셸 표면(부품 아님, 규칙만)
 - 창 크롬은 서버(컴포지터) 소유. 앱은 `WA_CHROMELESS`로 서버 버튼만 쓴다.
@@ -219,8 +222,8 @@ JKUIKit (공용 부품)         ← 버튼/칩/행/빈 상태/배너/섹션 헤�
 
 1. **갤러리** — 완료(2026-11-29, `0a8e5eb3`). 칩과 빈 상태를 부품으로 치환하고
    회귀 게이트(셀프테스트·갤러리 프로브·키트 프로브)를 통과했다. 배너는
-   자동 페이드가 있는 `ui::Banner`가 이미 앱 소유라 정적 `BannerStrip`과
-   역할이 다르다 — 통합은 `ui::Banner`를 부품으로 승격할 때 한다.
+   `ui::Banner`(자동 페이드)와 `ui::BannerStrip`(정적 견본)이 `BannerKind`와
+   `banner*` 토큰을 공유한다 — 리터럴 색은 제거됐다(2026-11-29).
 2. **파일** — 목록이 ImGui 위젯 기반(ListBox/표)이라 지금 `ListRow`로 바꾸면
    재작성이다. 파일 브라우저를 카드/행 뷰로 다시 그릴 때 `ListRow`·`EmptyState`를
    적용하고, 그 전에는 경로/개수 표기를 보조 스타일로 통일하는 것까지만.
