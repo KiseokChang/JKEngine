@@ -231,3 +231,53 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ../tools/probes/probe_galler
   원복). **exe-dir state(`engine/build/state`)는 실제 런타임 그대로 인덱싱된다** —
   `state/screenshots`·settings·스냅샷은 실사용 데이터이며, settings/스냅샷만
   백업·복원한다. 그 사이 스냅샷·썸네일 캐시는 갱신될 수 있다(파일 삭제 없음).
+
+## 8. Android leg — APK 배포 (2026-11-29)
+
+Windows 구현을 폰 APK로 이식·배포했다. 범위는 **인덱스·갤러리 v1의 Android 실행**이며
+MediaProvider 업스트림은 후속이다.
+
+### 8.1 소스·권한·상태
+- `BuildMediaSources` Android 분기: `/sdcard/DCIM`, `/sdcard/Pictures`, `/sdcard/Movies`,
+  `/sdcard/Download`(존재하는 것만) + app-private `state/screenshots`(절대 경로 고정).
+  전제 = `MANAGE_EXTERNAL_STORAGE`(기기에서 allow 실측).
+- 상태 디렉터리는 APK 계약대로 `.`(app-private files). 미디어 소켓은
+  `$TMPDIR/JKWindowServerPipe.sock` = `cache/JKWindowServerPipe.sock`.
+- Android 감시는 POSIX 폴링 폴백을 **15초**로 늘리고 파일 맵을 **미디어 확장자만**으로
+  제한했다. `/sdcard` 전체 재귀를 4초마다 도는 비용을 피하기 위함. MediaStore
+  ContentObserver는 후속.
+- 실측: 인덱스 34항목(스크린샷 24, Movies 3, Download 3, DCIM 2, Pictures 2),
+  width/height 1920×1080까지 채워짐.
+
+### 8.2 폰트 — 전면 두부의 진원 (stb 실측)
+폰 ImGui 앱이 전부 □로 보인 원인을 stb_truetype으로 확정했다.
+- `SECCJK-Regular-Extra.ttf`: init=1이지만 **모든 글리프 인덱스 0(.notdef)** — 빈 cmap.
+- `OneUISansKR-VF.ttf`: ASCII=0, 한글 글리프 존재.
+- `DroidSans.ttf`: ASCII 존재, 한글=0.
+→ 공용 `AddImGuiKoreanFont` Android 분기를 **DroidSans(기본 ASCII) + OneUI(한글 범위
+병합)** 으로 바꿨다. 병합 범위에서 Basic Latin을 제외해 OneUI의 .notdef가 라틴을 덮지
+않게 한다. PC에서 같은 ImGui atlas로 `IsGlyphInFont` 재현: 13/16/20px 모두 A=1·가=1.
+
+### 8.3 텍스트 색 토큰
+폰 테마가 `classic`(은색 배경)인데 갤러리가 벽지용 `launcherLabelText`(밝은 색)와
+테두리 토큰 `launcherCellOutline`을 글자에 써서 글자가 묻혔다. 갤러리 텍스트를 배경과
+짝인 `widgetText`, 활성 칩은 `selectionText`로 바꿨다. classic/light에서 칩·날짜
+헤더·파일명이 모두 읽힌다(폰 캡처).
+
+### 8.4 빌드·배포 경로 (메모리 제약)
+- Gradle APK 빌드는 두 번 시스템 메모리 부족으로 중단됐다. 우회 = **ninja로 갤러리
+  `.so`만 직접 빌드** → 기존 APK에서 해당 엔트리만 교체(Python zip) → `zipalign -p 4`
+  → `apksigner`(디버그 키, 기존 APK와 인증서 SHA-256 등호 확인) → `adb install -r`.
+- 설치 후 `BUILD_SHA=89c184e0`이 찍혔다. 이는 **빌드 시점의 git HEAD**이며 Android leg
+  변경은 그 뒤 커밋이라 SHA가 실제 트리와 1:1이 아니다(추적성 원장행). 정식 Gradle
+  재빌드가 가능해지면 새 SHA로 재배포한다.
+- 검증: `capture_window`로 폰 갤러리 720×560 캡처 — 칩 `전체/사진/영상/휴지통`,
+  `선택/폴더`, 날짜 헤더 `오늘/어제`, 파일명, 썸네일 전부 표시.
+
+### 8.5 환경 관찰
+- 폰에는 **구 Termux 데스크톱 스택**(`jkdesktop --server` + `jkweb --port 8090`)이
+  아직 별도로 떠 있다. APK 스택은 다른 소켓(`cache/…sock`)을 쓰므로 공존한다.
+  `/talk`(8090)은 Termux 쪽이고, APK 갤러리 검증은 APK 소켓에 `libjkc.so agentctl`로
+  직접 명령해 수행했다. Termux 스택 정리는 사용자 판단(별도 마일스톤).
+- 갤러리 실행 문구는 영문 키 `gallery`만 서버에서 유효했다. `갤러리 켜줘`는
+  `unknown_app` — 한국어 별명이 표시명을 그대로 넘기는 라우터 갭(원장행).

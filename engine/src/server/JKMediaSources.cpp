@@ -262,7 +262,17 @@ std::vector<media::MediaSource> BuildMediaSources(const std::string& stateDir) {
     // posix=UTF-8)이다. 소스 경로는 UTF-8 정본으로 정규화해야 하므로 Windows
     // 에서만 AnsiToUtf8로 승격한다(posix는 항등). 설정 파일 fopen은 네이티브
     // 바이트열 그대로 쓴다 — 기존 state 파일 소비처와 같은 CRT 계약.
-    const std::string stateUtf8 = jk::text::AnsiToUtf8(stateDir);
+    std::string stateUtf8 = jk::text::AnsiToUtf8(stateDir);
+#if defined(__ANDROID__)
+    // APK의 StateDir()는 "."(app-private files CWD). 클라/서버의 CWD 해석 차이를
+    // 없애기 위해 소스 경로는 절대 경로로 고정한다.
+    {
+        std::error_code absEc;
+        const auto absState =
+            std::filesystem::absolute(std::filesystem::path(stateUtf8), absEc);
+        if (!absEc) stateUtf8 = absState.generic_string();
+    }
+#endif
 
     auto add = [&out](const std::string& raw, bool user, bool requireExisting) {
         const std::string path = NormalizePath(raw);
@@ -285,6 +295,15 @@ std::vector<media::MediaSource> BuildMediaSources(const std::string& stateDir) {
     if (!stateUtf8.empty())
         add(JoinGeneric(stateUtf8, "screenshots"), false, true);
 
+#if defined(__ANDROID__)
+    // Android 기본 미디어 폴더 — MANAGE_EXTERNAL_STORAGE(전체 파일 접근) 전제.
+    // 존재하는 폴더만 추가한다. 권한이 없으면 소스가 0건이 되고 앱이 그 상태를
+    // "소스 없음/권한 없음"으로 정직하게 표시한다.
+    static const char* kAndroidRoots[] = {
+        "/sdcard/DCIM", "/sdcard/Pictures", "/sdcard/Movies", "/sdcard/Download",
+    };
+    for (const char* root : kAndroidRoots) add(root, false, true);
+#else
     // 기본 사용자 폴더 — 플랫폼 홈. 존재하는 것만.
     const char* home = std::getenv(
 #ifdef _WIN32
@@ -299,6 +318,7 @@ std::vector<media::MediaSource> BuildMediaSources(const std::string& stateDir) {
         add(JoinGeneric(homeUtf8, "Videos"), false, true);
         add(JoinGeneric(homeUtf8, "Downloads"), false, true);
     }
+#endif
 
     // 사용자 등록 폴더 — 평면 키 "gallery.dirs". 존재하지 않아도 보존하고
     // status=Offline으로 UI에 정직하게 표시한다.

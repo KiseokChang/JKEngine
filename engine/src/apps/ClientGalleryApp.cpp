@@ -816,7 +816,9 @@ void ClientGalleryApp::BuildTopBar(int /*w*/) {
     const ImU32 outline = Col(t.launcherCellOutline);
     const ImU32 hoverOutline = Col(jk::theme::Lighten(t.launcherCellOutline, 0.10f));
     const ImU32 selFace = Col(t.selectionBg);
-    const ImU32 label = Col(t.launcherLabelText);
+    // 텍스트는 배경과 짝인 위젯 토큰 — 런처 벽지용 launcherLabelText를 쓰면
+    // classic/light에서 밝은 글자가 은색 배경에 묻힌다(폰 실측).
+    const ImU32 label = Col(t.widgetText);
 
     auto chip = [&](const char* text, Filter f) {
         ImGui::PushID(text);
@@ -836,7 +838,7 @@ void ClientGalleryApp::BuildTopBar(int /*w*/) {
         dl->AddText(font, 14.0f,
                     ImVec2(vp.x + (chipW - ts.x) * 0.5f,
                            vp.y + (32.0f - ts.y) * 0.5f),
-                    active ? label : outline, text);
+                    active ? Col(t.selectionText) : label, text);
         ImGui::PopID();
         if (clicked && filter_ != f) {
             filter_ = f;
@@ -1079,12 +1081,12 @@ void ClientGalleryApp::BuildTimeline() {
     {
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const auto& t = jk::theme::current();
-        const ImU32 headerCol = Col(t.launcherCellOutline);
+        const ImU32 headerCol = Col(t.widgetText, 180);
         const ImU32 faceCol = Col(t.launcherCellFace);
         const ImU32 outlineCol = Col(t.launcherCellOutline);
         const ImU32 outlineHover =
             Col(jk::theme::Lighten(t.launcherCellOutline, 0.10f));
-        const ImU32 labelCol = Col(t.launcherLabelText);
+        const ImU32 labelCol = Col(t.widgetText);
         const ImU32 selCol = Col(t.selectionBg);
         const ImU32 badgeBg = Col(t.appClearBg, 178);   // 검정 70% 기능색(토큰 파생)
         const ImU32 badgeText = Col(t.selectionText);

@@ -50,7 +50,13 @@ int64_t SteadyNowMs() {
 }
 
 constexpr std::size_t kWatchBufferBytes = 64 * 1024;  // 스펙 §4.5
+#if defined(__ANDROID__)
+// Android /sdcard 전체 순회는 비싸다 — 주기를 늘리고 수동 새로고침을 출구로
+// 둔다(MediaStore 관측자는 후속).
+constexpr int kPollIntervalMs = 15000;
+#else
 constexpr int kPollIntervalMs = 4000;                 // posix 3-5초 폴백
+#endif
 constexpr int kScanMaxDepth = 16;
 
 std::string NormalizeJoin(const std::string& root, const std::string& rel) {
@@ -154,14 +160,17 @@ struct MediaWatcherImpl {
     }
 };
 
-#if defined(_WIN32)
-
 namespace {
-
+// 플랫폼 공통 — Windows 워처와 posix 폴링이 같은 콜백 경로를 쓴다.
 void Emit(void* self, const std::string& path) {
     auto* impl = static_cast<MediaWatcherImpl*>(self);
     if (impl != nullptr && impl->onChange) impl->onChange(path);
 }
+}  // namespace
+
+#if defined(_WIN32)
+
+namespace {
 
 void WatchWindowsRoot(MediaWatcherImpl* impl, std::string root) {
     const std::wstring wide = jk::text::Utf8ToUtf16(root);
@@ -278,6 +287,10 @@ void CollectFiles(const std::string& root,
         }
         std::error_code fileEc;
         if (!entry.is_regular_file(fileEc) || fileEc) continue;
+        // 미디어만 추적한다 — /sdcard 전체 파일 맵은 비용·메모리가 크다.
+        MediaKind kind{};
+        bool decodable = false;
+        if (!ClassifyMediaPath(path, &kind, &decodable)) continue;
         std::error_code timeEc;
         const auto wt = entry.last_write_time(timeEc);
         std::error_code sizeEc;

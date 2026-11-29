@@ -22,6 +22,33 @@ namespace text {
 // 반환 = 등록 성공(폰트 부재/로드 실패 = false — 호출자는 기본 글리프로 계속).
 inline bool AddImGuiKoreanFont(ImFontAtlas* atlas, float sizePx = 16.0f) {
     if (!atlas) return false;
+#if defined(__ANDROID__)
+    // Android stb 실측(2026-11-29): SECCJK-Regular-Extra는 cmap 글리프가 전부 0
+    // (.notdef — 단독 사용 시 전면 두부), OneUISansKR-VF는 ASCII가 0이고 한글만
+    // 있다. DroidSans는 ASCII만 있다. 따라서 **DroidSans 베이스 + OneUI 한글
+    // 병합**이 유일하게 둘 다 렌더한다. 병합 범위에서 Basic Latin을 제외해야
+    // OneUI의 .notdef가 라틴 글리프를 덮지 않는다.
+    static const ImWchar kHangulOnly[] = {
+        0x1100, 0x11FF,  // Hangul Jamo
+        0x3131, 0x318E,  // Compatibility Jamo
+        0xAC00, 0xD7A3,  // Hangul Syllables
+        0,
+    };
+    ImFont* base = atlas->AddFontFromFileTTF(
+        "/system/fonts/DroidSans.ttf", sizePx, nullptr,
+        atlas->GetGlyphRangesDefault());
+    if (!base) {
+        std::fprintf(stderr, "[imgui-font] android base FAILED\n");
+        return false;
+    }
+    ImFontConfig merge;
+    merge.MergeMode = true;
+    ImFont* kor = atlas->AddFontFromFileTTF(
+        "/system/fonts/OneUISansKR-VF.ttf", sizePx, &merge, kHangulOnly);
+    std::fprintf(stderr, "[imgui-font] android base=1 merge=%d\n",
+                 kor != nullptr ? 1 : 0);
+    return kor != nullptr;
+#else
     const std::string fontPath = ResolveDesktopFontPath();
     if (fontPath.empty()) {
         // [2026-11-25 진단] 폰에서 앱 내부 한글이 깨질 때 원인 판별용 1줄.
@@ -34,6 +61,7 @@ inline bool AddImGuiKoreanFont(ImFontAtlas* atlas, float sizePx = 16.0f) {
     std::fprintf(stderr, "[imgui-font] %s -> %s (%.0fpx)\n",
                  ok ? "loaded" : "FAILED", fontPath.c_str(), sizePx);
     return ok;
+#endif
 }
 
 // 커스텀 글리프 범위(예: 브라우저의 ★☆ 북마크 토글) — 범위 계약은 호출자 소관,
@@ -41,10 +69,17 @@ inline bool AddImGuiKoreanFont(ImFontAtlas* atlas, float sizePx = 16.0f) {
 inline bool AddImGuiKoreanFont(ImFontAtlas* atlas, float sizePx,
                                const ImWchar* ranges) {
     if (!atlas || !ranges) return false;
+#if defined(__ANDROID__)
+    // Android에서는 커스텀 범위(★☆ 등)보다 ASCII+한글 기본 병합이 우선이다.
+    // 단독 한글 폰트/빈 폰트 선택은 전면 두부를 만든다(위 실측).
+    (void)ranges;
+    return AddImGuiKoreanFont(atlas, sizePx);
+#else
     const std::string fontPath = ResolveDesktopFontPath();
     if (fontPath.empty()) return false;
     return atlas->AddFontFromFileTTF(fontPath.c_str(), sizePx, nullptr, ranges) !=
            nullptr;
+#endif
 }
 
 }  // namespace text

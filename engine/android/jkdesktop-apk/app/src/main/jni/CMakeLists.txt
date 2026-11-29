@@ -178,6 +178,16 @@ add_library(jkserver STATIC
     ${ENG}/src/server/JKCompositor.cpp
     ${ENG}/src/server/JKCompositorOutput.cpp
     ${ENG}/src/server/JKFrameDirty.cpp
+    # 미디어 인덱스 (2026-11-28-media-index-gallery-design) — 서버 소유.
+    ${ENG}/src/server/JKMediaSources.cpp
+    ${ENG}/src/server/JKMediaService.cpp
+    ${ENG}/src/media/JKMediaStore.cpp
+    ${ENG}/src/media/JKMediaSnapshot.cpp
+    ${ENG}/src/media/JKMediaMeta.cpp
+    ${ENG}/src/media/JKMediaScanner.cpp
+    ${ENG}/src/media/JKMediaThumb.cpp
+    ${ENG}/src/media/JKMediaJson.cpp
+    ${ENG}/src/media/JKMediaWatcher.cpp
 )
 target_link_libraries(jkserver PUBLIC jkcore)
 
@@ -201,6 +211,7 @@ add_library(jkclient SHARED
     ${ENG}/src/terminal/JKGlyphAtlas.cpp
     ${ENG}/src/apps/JKTerminalConfig.cpp
     ${ENG}/src/apps/JKWorkshopSeed.cpp
+    ${ENG}/src/apps/GalleryTimeline.cpp   # 셀프테스트(jkc/jkdesk) + 갤러리 공용
 )
 target_link_libraries(jkclient PUBLIC jkcore)
 
@@ -487,7 +498,8 @@ target_link_libraries(jkapp_snap PRIVATE jkclient imgui)
 set_target_properties(jkapp_snap PROPERTIES PREFIX "lib")
 add_library(jkapp_gallery SHARED
     ${ENG}/src/apps/JKAppModule_gallery.cpp
-    ${ENG}/src/apps/ClientGalleryApp.cpp)
+    ${ENG}/src/apps/ClientGalleryApp.cpp
+    ${ENG}/src/media/JKMediaJson.cpp)
 target_compile_definitions(jkapp_gallery PRIVATE JKAPP_MODULE_BUILD)
 target_link_libraries(jkapp_gallery PRIVATE jkclient imgui)
 set_target_properties(jkapp_gallery PROPERTIES PREFIX "lib")
