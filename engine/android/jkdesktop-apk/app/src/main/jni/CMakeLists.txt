@@ -512,6 +512,13 @@ add_library(jkapp_music SHARED
 target_compile_definitions(jkapp_music PRIVATE JKAPP_MODULE_BUILD)
 target_link_libraries(jkapp_music PRIVATE jkclient imgui)
 set_target_properties(jkapp_music PROPERTIES PREFIX "lib")
+# UI Kit (docs/120) - design-system living specimen, dev-only launcher cell.
+add_library(jkapp_styleguide SHARED
+    ${ENG}/src/apps/JKAppModule_styleguide.cpp
+    ${ENG}/src/apps/ClientStyleGuideApp.cpp)
+target_compile_definitions(jkapp_styleguide PRIVATE JKAPP_MODULE_BUILD)
+target_link_libraries(jkapp_styleguide PRIVATE jkclient imgui)
+set_target_properties(jkapp_styleguide PROPERTIES PREFIX "lib")
 add_library(jkapp_shot SHARED
     ${ENG}/src/apps/JKAppModule_shot.cpp
     ${ENG}/src/apps/ClientShotApp.cpp)

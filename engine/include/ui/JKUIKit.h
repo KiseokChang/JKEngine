@@ -1,0 +1,167 @@
+// include/ui/JKUIKit.h — 공용 UI 부품의 단일 계약 (2026-11-29)
+//
+// 왜: 앱마다 버튼/칩/행/빈 상태를 조금씩 다르게 그리면 "같은 시스템"으로 보이지
+// 않는다. 색은 JKTheme 토큰만 쓰고, 기하·상태·대비 검사는 이 헤더 하나를
+// 공유한다. 새 앱은 이 부품을 소비하고, 부품이 부족하면 여기에 추가한 뒤
+// 모든 앱이 같은 변경을 얻는다(앱별 복제 금지).
+//
+// 규칙:
+//  - 리터럴 색 금지 — theme::current() 토큰만.
+//  - 히트 영역 44px 이상(10-foot), 칩 32px 시각 높이.
+//  - 대비는 KitContrast로 검사(본문 4.5:1, UI/큰글자 3:1).
+//  - 포커스/호버/선택 3상태를 컴포넌트가 스스로 표현한다.
+#ifndef JK_UI_KIT_H
+#define JK_UI_KIT_H
+
+#include <imgui.h>
+#include <theme/JKTheme.h>
+#include <theme/JKThemeImGui.h>  // theme::Lighten — 상태 변주도 토큰의 파생만
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+namespace jk {
+namespace ui {
+
+inline ImU32 KitColor(SDL_Color c, int alpha = -1) {
+    return IM_COL32(c.r, c.g, c.b, alpha < 0 ? c.a : alpha);
+}
+
+inline float KitLinear(float channel) {
+    const float c = channel / 255.0f;
+    return c <= 0.03928f ? c / 12.92f
+                         : std::pow((c + 0.055f) / 1.055f, 2.4f);
+}
+
+inline float KitLuminance(SDL_Color c) {
+    return 0.2126f * KitLinear(static_cast<float>(c.r)) +
+           0.7152f * KitLinear(static_cast<float>(c.g)) +
+           0.0722f * KitLinear(static_cast<float>(c.b));
+}
+
+// WCAG 대비비. 본문 4.5:1, 큰 글자/UI 경계 3:1.
+inline float KitContrast(SDL_Color a, SDL_Color b) {
+    const float la = KitLuminance(a);
+    const float lb = KitLuminance(b);
+    const float hi = std::max(la, lb);
+    const float lo = std::min(la, lb);
+    return (hi + 0.05f) / (lo + 0.05f);
+}
+
+inline void SectionHeader(const char* text) {
+    ImGui::Spacing();
+    ImGui::SeparatorText(text);
+    ImGui::Spacing();
+}
+
+// 칩 — 32px 시각 높이, 44px 히트. 활성 = selectionBg + selectionText.
+inline bool Chip(const char* label, bool active) {
+    ImGui::PushID(label);
+    ImFont* font = ImGui::GetFont();
+    const ImVec2 ts = font->CalcTextSizeA(14.0f, FLT_MAX, 0.0f, label);
+    const float w = ts.x + 28.0f;
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const bool clicked = ImGui::InvisibleButton("##chip", ImVec2(w, 44.0f));
+    const bool hovered = ImGui::IsItemHovered();
+    const auto& t = theme::current();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 a{ p.x, p.y + 6.0f };
+    const ImVec2 q{ p.x + w, p.y + 38.0f };
+    if (active) dl->AddRectFilled(a, q, KitColor(t.selectionBg), 16.0f);
+    dl->AddRect(a, q,
+                active ? KitColor(t.selectionBg)
+                       : KitColor(hovered
+                                      ? theme::Lighten(t.launcherCellOutline, 0.10f)
+                                      : t.launcherCellOutline),
+                16.0f, 0, 1.0f);
+    dl->AddText(font, 14.0f,
+                ImVec2(a.x + 14.0f, a.y + (32.0f - ts.y) * 0.5f),
+                active ? KitColor(t.selectionText) : KitColor(t.widgetText),
+                label);
+    ImGui::PopID();
+    return clicked;
+}
+
+// 색 견본 — 라벨과 함께 한 토큰을 보여 준다.
+inline void Swatch(SDL_Color c, const char* label) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const ImVec2 q{ p.x + 28.0f, p.y + 28.0f };
+    dl->AddRectFilled(p, q, KitColor(c), 6.0f);
+    dl->AddRect(p, q, KitColor(theme::current().launcherCellOutline), 6.0f);
+    ImGui::Dummy(ImVec2(34.0f, 28.0f));
+    ImGui::SameLine();
+    ImGui::TextUnformatted(label);
+}
+
+// 리스트 행 — 52px, 좌 아이콘 32 + 제목/보조. 선택 = selectionBg.
+inline bool ListRow(const char* title, const char* sub, bool selected) {
+    ImGui::PushID(title);
+    const float w = ImGui::GetContentRegionAvail().x;
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const bool clicked = ImGui::InvisibleButton("##row", ImVec2(w, 52.0f));
+    const bool hovered = ImGui::IsItemHovered();
+    const auto& t = theme::current();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (selected || hovered) {
+        dl->AddRectFilled(
+            p, ImVec2(p.x + w, p.y + 52.0f),
+            KitColor(selected ? t.selectionBg : t.launcherCellFace,
+                     selected ? 255 : 120),
+            8.0f);
+    }
+    dl->AddRectFilled(ImVec2(p.x + 10.0f, p.y + 10.0f),
+                       ImVec2(p.x + 42.0f, p.y + 42.0f),
+                       KitColor(t.launcherCellFace), 6.0f);
+    dl->AddText(ImVec2(p.x + 52.0f, p.y + 9.0f),
+                KitColor(selected ? t.selectionText : t.widgetText), title);
+    dl->AddText(ImVec2(p.x + 52.0f, p.y + 27.0f),
+                selected ? KitColor(t.selectionText, 220)
+                         : KitColor(t.widgetText, 150),
+                sub);
+    ImGui::PopID();
+    return clicked;
+}
+
+// 빈 상태 — 가운데 아이콘 + 제목 + 힌트. 행동 버튼은 호출자가 아래에 둔다.
+inline void EmptyState(const char* title, const char* hint) {
+    const float w = ImGui::GetContentRegionAvail().x;
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImGui::Dummy(ImVec2(w, 126.0f));
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const auto& t = theme::current();
+    const ImVec2 c{ p.x + w * 0.5f, p.y + 34.0f };
+    dl->AddRectFilled(ImVec2(c.x - 24.0f, c.y - 24.0f),
+                       ImVec2(c.x + 24.0f, c.y + 24.0f),
+                       KitColor(t.launcherCellFace), 8.0f);
+    dl->AddRect(ImVec2(c.x - 24.0f, c.y - 24.0f),
+                ImVec2(c.x + 24.0f, c.y + 24.0f),
+                KitColor(t.launcherCellOutline), 8.0f);
+    const ImVec2 ts = ImGui::CalcTextSize(title);
+    dl->AddText(ImVec2(c.x - ts.x * 0.5f, c.y + 34.0f),
+                KitColor(t.widgetText), title);
+    const ImVec2 hs = ImGui::CalcTextSize(hint);
+    dl->AddText(ImVec2(c.x - hs.x * 0.5f, c.y + 54.0f),
+                KitColor(t.widgetText, 150), hint);
+}
+
+// 결과 배너 — 성공/오류 1줄. 실제 앱은 jk::ui::Banner를 쓰고, 이 부품은
+// 디자인 검토용 정적 견본이다.
+inline void BannerStrip(const char* text, bool error) {
+    const auto& t = theme::current();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float w = ImGui::GetContentRegionAvail().x;
+    const ImU32 bg = error ? KitColor(t.chromeCloseHover, 200)
+                           : KitColor(t.selectionBg, 200);
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + 36.0f), bg, 8.0f);
+    dl->AddText(ImVec2(p.x + 12.0f, p.y + 10.0f), KitColor(t.selectionText),
+                text);
+    ImGui::Dummy(ImVec2(w, 36.0f));
+}
+
+}  // namespace ui
+}  // namespace jk
+
+#endif  // JK_UI_KIT_H

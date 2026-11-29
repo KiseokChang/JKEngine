@@ -243,7 +243,7 @@ SDL_Texture* JKDesktopShell::LoadTextureScaled(const char* assetBase) {
 const char* const kDevOnlyApps[] = {
     "imguidemo", "jango",      "occ",        "pcx",        "recog",
     "vector",    "vfont",      "vpres",      "testwin",    "sampletodo",
-    "passworddemo", "scriptdemo", "lf",      "helix",
+    "passworddemo", "scriptdemo", "lf",      "helix",      "styleguide",
     // TUI 런처 셀은 "terminal:<cmd>" 키를 쓴다(위 lf/helix는 폴백 이름).
     "terminal:lf", "terminal:hx",
 };
@@ -262,6 +262,7 @@ const char* DisplayTitleFor(const std::string& name) {
         {"pcx", "PCX"}, {"vector", "벡터"}, {"vfont", "V폰트"},
         {"vpres", "프리젠"}, {"recog", "인식"}, {"jango", "잔고"},
         {"imguidemo", "ImGui"}, {"testwin", "테스트"},
+        {"styleguide", "UI 키트"},
     };
     for (const auto& e : kMap) {
         if (name == e.k) return e.t;

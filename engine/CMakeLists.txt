@@ -773,6 +773,17 @@ target_compile_definitions(jkapp_music PRIVATE JKAPP_MODULE_BUILD)
 target_link_libraries(jkapp_music PRIVATE jkclient imgui)
 set_target_properties(jkapp_music PROPERTIES PREFIX "")
 
+# UI Kit module (docs/120): 디자인 시스템의 살아 있는 견본 — 테마 3프리셋,
+# 공용 부품(include/ui/JKUIKit.h), 대비 감사. 출하 앱이 아니라 개발자 전용
+# 참조 표면(런처 kDevOnlyApps). Windows AND posix legs(gate 없음).
+add_library(jkapp_styleguide SHARED
+    src/apps/JKAppModule_styleguide.cpp
+    src/apps/ClientStyleGuideApp.cpp
+)
+target_compile_definitions(jkapp_styleguide PRIVATE JKAPP_MODULE_BUILD)
+target_link_libraries(jkapp_styleguide PRIVATE jkclient imgui)
+set_target_properties(jkapp_styleguide PROPERTIES PREFIX "")
+
 # Spatial playback leg (spec 2026-10-10-music-spatial-leg-design, T1 —
 # fail-closed wiring, D2): the spatial-player repository (its audio_core
 # static lib — mp3/flac/ogg/wav streaming + POSITIONAL OpenAL Soft, which it
@@ -1381,6 +1392,11 @@ add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/apps/music.jkx"
     DEPENDS jkdesktop jkapp_music
     COMMENT "Repacking apps/music.jkx"
     VERBATIM)
+add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/apps/styleguide.jkx"
+    COMMAND "$<TARGET_FILE:jkdesktop>" jkx-pack styleguide
+    DEPENDS jkdesktop jkapp_styleguide
+    COMMENT "Repacking apps/styleguide.jkx"
+    VERBATIM)
 # Browser needs libcef.dll next to jkdesktop.exe at pack time (the packer
 # LoadLibraryA's the module), hence the cef_deploy dependency. Windows-only
 # (docs/69 stage-3): jkapp_browser/cefosr/cef_deploy are excluded from Linux,
@@ -1441,6 +1457,7 @@ add_custom_target(jkx_packages ALL
             "${CMAKE_BINARY_DIR}/apps/shot.jkx"
             "${CMAKE_BINARY_DIR}/apps/gallery.jkx"
             "${CMAKE_BINARY_DIR}/apps/music.jkx"
+            "${CMAKE_BINARY_DIR}/apps/styleguide.jkx"
             "${CMAKE_BINARY_DIR}/apps/settings.jkx"
             "${CMAKE_BINARY_DIR}/apps/notes.jkx"
             "${CMAKE_BINARY_DIR}/apps/files.jkx"
