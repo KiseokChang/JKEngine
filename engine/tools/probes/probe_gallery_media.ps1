@@ -462,8 +462,15 @@ try {
     $addDetail = "reply=<timeout>"
     if ($add -ne $null) { $addDetail = "reply=" + $add.json }
     Check "setup-add-source" ($add -ne $null -and $add.ok -ne 0) $addDetail
-    $settled = Wait-ScanSettled $srcNorm 20000
-    Check "setup-source-settled" $settled "initial full scan + src last_scan (bounded 20s)"
+    # First full scan reads every PNG's metadata; Defender on-access + a growing
+    # state/screenshots can push it past 20s (docs/119 §8.6 measured 2.5-3.0s on
+    # a quiet pass, 20s+ on a cold/Defender pass). Bound 60s and report elapsed
+    # so a slow environment is visible, not silently retried.
+    $swSettle = [System.Diagnostics.Stopwatch]::StartNew()
+    $settled = Wait-ScanSettled $srcNorm 60000
+    Check "setup-source-settled" $settled `
+        ("initial full scan + src last_scan (elapsed=" + $swSettle.ElapsedMilliseconds +
+         "ms, bound 60s)")
     # violet/ochre are stamped one day in the FUTURE so they always sort above
     # the real state/screenshots (which are dated "today" and grow over time);
     # the date-rows check must not depend on how many user screenshots exist.
