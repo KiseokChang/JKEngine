@@ -318,3 +318,19 @@ MediaProvider 업스트림은 후속이다.
 - **`ClientModulePath`**: Windows 구분자 `'\'`도 인식(단일 `'/'` 판정은 exe-dir
   접두를 잃었다).
 - **settings 경로(Android)**: 스크린샷과 같은 절대 `stateUtf8` 기준으로 통일.
+
+### 8.7 잔여 보수 리뷰 라운드 (2026-11-29)
+
+잔여 보수 커밋(437a9112)의 스코프 리뷰가 두 가지를 더 잡았다.
+
+- **스냅샷 writer 경쟁**: mutate 요청 스레드의 즉시 저장과 스캔 워커의 저장이
+  같은 고정 `.tmp`/`.bak`에 동시에 쓸 수 있었고, mutate 이전에 만든 스캔
+  스냅샷이 나중에 저장되면 휴지통 변경을 되돌릴 수 있었다. → `saveMutex_`로
+  **모든 스냅샷 writer를 직렬화**하고, 저장 직전 라이브 세대와 비교해
+  `snap.generation < store_.generation()`인 스테일 스냅샷은 버린다
+  (`SaveSnapshotIfCurrent` 하나로 통일, 7개 저장 지점 전부).
+- **따옴표 없는 하위 항목 판정**: 삭제 디렉터리 휴리스틱의 접두 비교가 `'/'`만
+  써서 Windows `'\'` 경로에서 조용히 불일치했다. → 구분자를 정규화한 뒤
+  접두 비교.
+- 남은 Minor(512MiB 상한의 사전 크기 검사, `mediaThumbClients_` 락 가시성,
+  손상 item_count의 소스 드롭)는 동작상 fail-closed이며 후속 후보로 기록.

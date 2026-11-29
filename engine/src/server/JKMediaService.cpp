@@ -454,14 +454,30 @@ void MediaService::Stop() {
         stop_ = false;
     }
     if (!dir.empty()) {
-        std::string err;
-        if (!media::SaveMediaSnapshot(snap, SnapshotPath(dir), &err)) {
-            std::fprintf(stderr, "media: snapshot save failed (%s)\n",
-                         err.c_str());
-        }
+        SaveSnapshotIfCurrent(std::move(snap));
         std::lock_guard<std::mutex> lock(mu_);
         stateDir_.clear();
     }
+}
+
+bool MediaService::SaveSnapshotIfCurrent(media::MediaSnapshot snap) {
+    // 모든 스냅샷 writer를 직렬화한다 — SaveMediaSnapshot은 고정 ".tmp"를
+    // 쓰므로 두 writer가 겹치면 부분 파일이 남을 수 있었다.
+    std::lock_guard<std::mutex> saveLock(saveMutex_);
+    std::string dir;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (storeOverride_ != nullptr || stateDir_.empty()) return false;
+        // mutate가 이미 더 새 세대를 올렸다면 스캔의 옛 스냅샷은 버린다.
+        if (snap.generation < store_.generation()) return false;
+        dir = stateDir_;
+    }
+    std::string err;
+    if (!media::SaveMediaSnapshot(snap, SnapshotPath(dir), &err)) {
+        std::fprintf(stderr, "media: snapshot save failed (%s)\n", err.c_str());
+        return false;
+    }
+    return true;
 }
 
 void MediaService::ScanLoop() {
@@ -597,10 +613,7 @@ void MediaService::RunScanPass() {
         }
     }
     if (retry) return;  // 스캔 루프가 scanRequested_를 다시 집는다.
-    std::string err;
-    if (!media::SaveMediaSnapshot(snap, SnapshotPath(stateDir_), &err)) {
-        std::fprintf(stderr, "media: snapshot save failed (%s)\n", err.c_str());
-    } else {
+    if (SaveSnapshotIfCurrent(std::move(snap))) {
         std::lock_guard<std::mutex> lock(mu_);
         lastSnapshotMs_ = NowMs();
     }
@@ -702,7 +715,13 @@ void MediaService::RunIncrementalPass(std::vector<std::string> paths,
             // 재스캔이 필요하다. 점 유무만 보던 판정은 이런 폴더를 놓쳤다.
             bool hadChildren = false;
             if (!hadItem) {
-                const std::string prefix = p + "/";
+                // 감시 경로는 Windows에서 '\'일 수 있고 저장소 경로는 '/'다 —
+                // 구분자를 맞춘 뒤 접두 비교한다(단일 '/' 비교는 조용히 불일치).
+                std::string pNorm = p;
+                for (char& c : pNorm) {
+                    if (c == '\\') c = '/';
+                }
+                const std::string prefix = pNorm + "/";
                 for (const media::MediaItem& m : local.Items()) {
                     if (m.source_id != sourceId) continue;
                     if (m.path.size() > prefix.size() &&
@@ -786,13 +805,7 @@ void MediaService::RunIncrementalPass(std::vector<std::string> paths,
         }
     }
     if (requestFull) scanCv_.notify_one();
-    if (haveSnap && !stateDir.empty()) {
-        std::string err;
-        if (!media::SaveMediaSnapshot(snap, SnapshotPath(stateDir), &err)) {
-            std::fprintf(stderr, "media: snapshot save failed (%s)\n",
-                         err.c_str());
-        }
-    }
+    if (haveSnap && !stateDir.empty()) SaveSnapshotIfCurrent(std::move(snap));
 }
 
 void MediaService::RestartWatcher(std::vector<std::string> roots) {
@@ -981,13 +994,7 @@ void MediaService::HandleMutate(const std::string& json, std::string* reply) {
             scanRequested_ = true;
             scanning_ = true;
         }
-        if (haveSnap) {
-            std::string saveErr;
-            if (!media::SaveMediaSnapshot(snap, SnapshotPath(stateDir_),
-                                          &saveErr))
-                std::fprintf(stderr, "media: snapshot save failed (%s)\n",
-                             saveErr.c_str());
-        }
+        if (haveSnap) SaveSnapshotIfCurrent(std::move(snap));
         scanCv_.notify_one();
         RestartWatcher(std::move(roots));  // 소스 집합이 바뀜 — 감시 재시작
         *reply = "{\"ok\":true,\"op\":";
@@ -1032,13 +1039,7 @@ void MediaService::HandleMutate(const std::string& json, std::string* reply) {
             scanRequested_ = true;
             scanning_ = true;
         }
-        if (haveSnap) {
-            std::string saveErr;
-            if (!media::SaveMediaSnapshot(snap, SnapshotPath(stateDir_),
-                                          &saveErr))
-                std::fprintf(stderr, "media: snapshot save failed (%s)\n",
-                             saveErr.c_str());
-        }
+        if (haveSnap) SaveSnapshotIfCurrent(std::move(snap));
         scanCv_.notify_one();
         if (reloaded) RestartWatcher(std::move(roots));
         *reply = "{\"ok\":true,\"op\":";
@@ -1084,13 +1085,7 @@ void MediaService::HandleMutate(const std::string& json, std::string* reply) {
                 }
             }
         }
-        if (haveSnap) {
-            std::string saveErr;
-            if (!media::SaveMediaSnapshot(snap, SnapshotPath(stateDir_),
-                                          &saveErr))
-                std::fprintf(stderr, "media: snapshot save failed (%s)\n",
-                             saveErr.c_str());
-        }
+        if (haveSnap) SaveSnapshotIfCurrent(std::move(snap));
         *reply = MutateReply(op, changed, static_cast<int>(ids.size()) - changed);
         return;
     }
@@ -1176,12 +1171,7 @@ void MediaService::HandleMutate(const std::string& json, std::string* reply) {
             }
         }
     }
-    if (haveSnap) {
-        std::string saveErr;
-        if (!media::SaveMediaSnapshot(snap, SnapshotPath(stateDir_), &saveErr))
-            std::fprintf(stderr, "media: snapshot save failed (%s)\n",
-                         saveErr.c_str());
-    }
+    if (haveSnap) SaveSnapshotIfCurrent(std::move(snap));
     *reply = MutateReply(op, changed, failed);
 }
 

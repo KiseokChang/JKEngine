@@ -46,6 +46,7 @@
 #include <thread>
 #include <vector>
 
+#include <media/JKMediaSnapshot.h>
 #include <media/JKMediaStore.h>
 #include <media/JKMediaThumb.h>
 #include <media/JKMediaWatcher.h>
@@ -133,6 +134,10 @@ private:
     // 있으면 세대를 올리고 media.changed diff를 큐잉한다. 반환 = 제거 수.
     int PurgeItemsForRemovedSourcesLocked();
     void RunScanPass();
+    // 스냅샷 저장 — saveMutex_로 모든 writer(스캔 워커·mutate 요청 스레드)를
+    // 직렬화하고, 호출 시점의 라이브 세대보다 오래된 스냅샷은 쓰지 않는다
+    // (mutate 직후 스캔의 옛 스냅샷이 새 상태를 덮는 경쟁 차단). 반환 = 기록됨.
+    bool SaveSnapshotIfCurrent(media::MediaSnapshot snap);
     // 감시/NotifyWritten이 모은 경로를 증분 반영한다. stablePaths는 pending
     // 판정을 끄는 즉시 확정 집합(NotifyWritten). 디렉터리/소스 루트 경로는
     // 해당 소스 전체 재스캔으로 승격한다.
@@ -147,6 +152,7 @@ private:
                                std::uint32_t* out) const;
 
     mutable std::mutex mu_;
+    std::mutex saveMutex_;  // 스냅샷 파일 writer 직렬화(스캔 vs mutate)
     std::condition_variable scanCv_;
 
     std::thread scanThread_;
