@@ -283,17 +283,8 @@ void ClientStyleGuideApp::BuildUi(int w, int h) {
             // 6. 빈 상태
             // ------------------------------------------------------------
             ui::SectionHeader("빈 상태 · 아이콘 · 제목 · 힌트 · 행동");
-            ui::EmptyState("사진이 없습니다", "폴더를 추가하면 자동으로 채워집니다");
-            // 빈 상태의 행동 버튼은 중앙 정렬 — 힌트 아래 왼쪽에 붙이면 시선이
-            // 끊긴다(첫 캡처에서 확인).
-            {
-                const float btnW = ImGui::CalcTextSize("폴더 추가").x +
-                                   ImGui::GetStyle().FramePadding.x * 2.0f;
-                const float availW = ImGui::GetContentRegionAvail().x;
-                ImGui::SetCursorPosX(ImGui::GetCursorPosX() +
-                                     (availW - btnW) * 0.5f);
-            }
-            if (ImGui::Button("폴더 추가")) { /* 견본 */ }
+            ui::EmptyState("사진이 없습니다", "폴더를 추가하면 자동으로 채워집니다",
+                           "폴더 추가");
 
             // ------------------------------------------------------------
             // 7. 결과 배너

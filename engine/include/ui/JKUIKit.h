@@ -75,8 +75,11 @@ inline bool Chip(const char* label, bool active) {
                                       ? theme::Lighten(t.launcherCellOutline, 0.10f)
                                       : t.launcherCellOutline),
                 16.0f, 0, 1.0f);
+    // 라벨은 가로 중앙 — 좌측 정렬은 폭이 다른 한국어 라벨에서 비대칭으로
+    // 보인다(갤러리 선례와 동일한 중심 정렬).
     dl->AddText(font, 14.0f,
-                ImVec2(a.x + 14.0f, a.y + (32.0f - ts.y) * 0.5f),
+                ImVec2(a.x + (w - ts.x) * 0.5f,
+                       a.y + (32.0f - ts.y) * 0.5f),
                 active ? KitColor(t.selectionText) : KitColor(t.widgetText),
                 label);
     ImGui::PopID();
@@ -124,26 +127,45 @@ inline bool ListRow(const char* title, const char* sub, bool selected) {
     return clicked;
 }
 
-// 빈 상태 — 가운데 아이콘 + 제목 + 힌트. 행동 버튼은 호출자가 아래에 둔다.
-inline void EmptyState(const char* title, const char* hint) {
-    const float w = ImGui::GetContentRegionAvail().x;
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    ImGui::Dummy(ImVec2(w, 126.0f));
+// 빈 상태 — 아이콘 48 + 제목 16 + 힌트 12 + 선택 행동 버튼(120x44).
+// 가용 높이 안에서 세로 중앙 정렬한다(갤러리 선례를 그대로 승격). 버튼 클릭 =
+// true — 호출자는 이유(폴더 추가/재시도)만 매핑한다.
+inline bool EmptyState(const char* title, const char* hint,
+                       const char* button = nullptr) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const auto& t = theme::current();
-    const ImVec2 c{ p.x + w * 0.5f, p.y + 34.0f };
-    dl->AddRectFilled(ImVec2(c.x - 24.0f, c.y - 24.0f),
-                       ImVec2(c.x + 24.0f, c.y + 24.0f),
+    ImFont* font = ImGui::GetFont();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const ImVec2 avail = ImGui::GetContentRegionAvail();
+    const float contentH = 48.0f + 12.0f + 24.0f + 6.0f + 18.0f + 16.0f +
+                           (button != nullptr ? 44.0f : 0.0f);
+    const float cx = p.x + avail.x * 0.5f;
+    float y = p.y + (avail.y > contentH ? (avail.y - contentH) * 0.5f : 0.0f);
+
+    dl->AddRectFilled(ImVec2(cx - 24.0f, y), ImVec2(cx + 24.0f, y + 48.0f),
                        KitColor(t.launcherCellFace), 8.0f);
-    dl->AddRect(ImVec2(c.x - 24.0f, c.y - 24.0f),
-                ImVec2(c.x + 24.0f, c.y + 24.0f),
+    dl->AddRect(ImVec2(cx - 24.0f, y), ImVec2(cx + 24.0f, y + 48.0f),
                 KitColor(t.launcherCellOutline), 8.0f);
-    const ImVec2 ts = ImGui::CalcTextSize(title);
-    dl->AddText(ImVec2(c.x - ts.x * 0.5f, c.y + 34.0f),
-                KitColor(t.widgetText), title);
-    const ImVec2 hs = ImGui::CalcTextSize(hint);
-    dl->AddText(ImVec2(c.x - hs.x * 0.5f, c.y + 54.0f),
-                KitColor(t.widgetText, 150), hint);
+    y += 48.0f + 12.0f;
+
+    auto centered = [&](float size, const char* text, ImU32 col, float yy) {
+        const ImVec2 sz = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
+        dl->AddText(font, size, ImVec2(cx - sz.x * 0.5f, yy), col, text);
+    };
+    centered(16.0f, title, KitColor(t.widgetText), y);
+    y += 24.0f + 6.0f;
+    centered(12.0f, hint, KitColor(t.widgetText, 160), y);
+    y += 18.0f + 16.0f;
+
+    bool clicked = false;
+    if (button != nullptr) {
+        ImGui::SetCursorScreenPos(ImVec2(cx - 60.0f, y));
+        clicked = ImGui::Button(button, ImVec2(120.0f, 44.0f));
+        y += 44.0f;
+    }
+    ImGui::SetCursorScreenPos(ImVec2(p.x, y + 12.0f));
+    ImGui::Dummy(ImVec2(1.0f, 1.0f));
+    return clicked;
 }
 
 // 결과 배너 — 성공/오류 1줄. 실제 앱은 jk::ui::Banner를 쓰고, 이 부품은

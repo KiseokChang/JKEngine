@@ -12,6 +12,7 @@
 
 #include <apps/GalleryModel.h>  // FitThumb/FitFull/WrapStep — 순수 비율/순환 부품
 #include <text/JKImGuiFont.h>
+#include <ui/JKUIKit.h>  // 공용 칩/빈 상태 — 갤러리가 첫 소비자(docs/120 §9)
 #include <client/JKClientSurface.h>
 #include <JKImageLoader.h>
 #include <imgui_impl_jkwindow.h>
@@ -814,36 +815,10 @@ void ClientGalleryApp::BuildUi(int w, int h) {
 }
 
 void ClientGalleryApp::BuildTopBar(int /*w*/) {
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const auto& t = jk::theme::current();
-    const ImU32 outline = Col(t.launcherCellOutline);
-    const ImU32 hoverOutline = Col(jk::theme::Lighten(t.launcherCellOutline, 0.10f));
-    const ImU32 selFace = Col(t.selectionBg);
-    // 텍스트는 배경과 짝인 위젯 토큰 — 런처 벽지용 launcherLabelText를 쓰면
-    // classic/light에서 밝은 글자가 은색 배경에 묻힌다(폰 실측).
-    const ImU32 label = Col(t.widgetText);
-
+    // 칩은 공용 부품(docs/120) — 갤러리는 상태 전환만 소유한다. 토큰/히트/
+    // 호버 규칙이 앱마다 갈라지지 않게 여기서 복제하지 않는다.
     auto chip = [&](const char* text, Filter f) {
-        ImGui::PushID(text);
-        ImFont* font = ImGui::GetFont();
-        const ImVec2 ts = font->CalcTextSizeA(14.0f, FLT_MAX, 0.0f, text);
-        const float chipW = ts.x + 28.0f;  // 좌우 14
-        const ImVec2 p = ImGui::GetCursorScreenPos();
-        const bool clicked = ImGui::InvisibleButton("chip", ImVec2(chipW, 44.0f));
-        const bool hovered = ImGui::IsItemHovered();
-        const ImVec2 vp(p.x, p.y + 6.0f);
-        const ImVec2 vq(p.x + chipW, vp.y + 32.0f);
-        const bool active = (filter_ == f);
-        if (active) dl->AddRectFilled(vp, vq, selFace, 16.0f);
-        dl->AddRect(vp, vq,
-                    active ? selFace : (hovered ? hoverOutline : outline),
-                    16.0f, 0, 1.0f);
-        dl->AddText(font, 14.0f,
-                    ImVec2(vp.x + (chipW - ts.x) * 0.5f,
-                           vp.y + (32.0f - ts.y) * 0.5f),
-                    active ? Col(t.selectionText) : label, text);
-        ImGui::PopID();
-        if (clicked && filter_ != f) {
+        if (ui::Chip(text, filter_ == f) && filter_ != f) {
             filter_ = f;
             items_.clear();
             staging_.clear();
@@ -1037,49 +1012,18 @@ void ClientGalleryApp::BuildSelectionBar(int w) {
 void ClientGalleryApp::BuildEmptyState(const char* title, const char* hint,
                                        const char* button,
                                        EmptyAction action) {
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const auto& t = jk::theme::current();
-    ImFont* font = ImGui::GetFont();
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    const ImVec2 avail = ImGui::GetContentRegionAvail();
-    const float contentH = 48.0f + 12.0f + 24.0f + 6.0f + 18.0f + 16.0f +
-                           (button != nullptr ? 44.0f : 0.0f);
-    const float cx = p.x + avail.x * 0.5f;
-    float y = p.y + std::max(0.0f, (avail.y - contentH) * 0.5f);
-
-    dl->AddRectFilled(ImVec2(cx - 24.0f, y), ImVec2(cx + 24.0f, y + 48.0f),
-                       Col(t.launcherCellFace), 8.0f);
-    dl->AddRect(ImVec2(cx - 24.0f, y), ImVec2(cx + 24.0f, y + 48.0f),
-                Col(t.launcherCellOutline), 8.0f);
-    y += 48.0f + 12.0f;
-
-    auto centered = [&](float size, const char* text, ImU32 col, float yy) {
-        const ImVec2 sz = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
-        dl->AddText(font, size, ImVec2(cx - sz.x * 0.5f, yy), col, text);
-    };
-    centered(16.0f, title, Col(t.widgetText), y);
-    y += 24.0f + 6.0f;
-    centered(12.0f, hint, Col(t.widgetText, 160), y);
-    y += 18.0f + 16.0f;
-
-    if (button != nullptr) {
-        ImGui::SetCursorScreenPos(ImVec2(cx - 60.0f, y));
-        if (ImGui::Button(button, ImVec2(120.0f, 44.0f))) {
-            switch (action) {
-                case EmptyAction::Folder:
-                    openFolderPopup_ = true;
-                    break;
-                case EmptyAction::Retry:
-                    SendMutate("rescan");  // 권한/오프라인 소스 재시도
-                    break;
-                case EmptyAction::None:
-                    break;
-            }
-        }
-        y += 44.0f;
+    // 그리기는 공용 부품이 소유하고, 갤러리는 이유별 행동만 매핑한다.
+    if (!ui::EmptyState(title, hint, button)) return;
+    switch (action) {
+        case EmptyAction::Folder:
+            openFolderPopup_ = true;
+            break;
+        case EmptyAction::Retry:
+            SendMutate("rescan");  // 권한/오프라인 소스 재시도
+            break;
+        case EmptyAction::None:
+            break;
     }
-    ImGui::SetCursorScreenPos(ImVec2(p.x, y + 12.0f));
-    ImGui::Dummy(ImVec2(1.0f, 1.0f));
 }
 
 void ClientGalleryApp::BuildTimeline() {
