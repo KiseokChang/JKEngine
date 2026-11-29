@@ -754,7 +754,10 @@ void ClientGalleryApp::BuildUi(int w, int h) {
 
             // 빈 상태 4종 + 타임라인. 선택 모드에서는 하단 액션 바 높이를
             // 예약한다 — 자식 창이 전체를 먹으면 바 버튼이 클릭을 못 받는다.
-            const float actionBarH = selectionMode_ ? 56.0f : 0.0f;
+            // 휴지통 필터는 선택 모드가 아니어도 하단 [복원]/[비우기] 바를
+            // 항상 보여 준다 — "휴지통에 버튼이 없다"는 실사용 피드백.
+            const float actionBarH =
+                (selectionMode_ || filter_ == Filter::Trash) ? 56.0f : 0.0f;
             if (actionBarH > 0.0f)
                 ImGui::BeginChild("##gallery-body", ImVec2(0, -actionBarH));
 
@@ -938,6 +941,15 @@ void ClientGalleryApp::BuildSelectionBar(int w) {
     ImFont* font = ImGui::GetFont();
     const ImVec2 winPos = ImGui::GetWindowPos();
     const ImVec2 winSize = ImGui::GetWindowSize();
+    // 선택 모드 = 선택 항목만 대상. 휴지통 기본 화면 = 선택이 없으면 휴지통
+    // 전체를 대상으로 [복원]/[비우기]를 제공한다(버튼이 보이지 않던 문제).
+    const bool selecting = selectionMode_;
+    std::vector<std::uint64_t> targets = selection_;
+    if (!selecting && filter_ == Filter::Trash) {
+        for (const media::MediaItem& it : items_) {
+            if (it.is_trashed) targets.push_back(it.id);
+        }
+    }
     const float barH = 44.0f;
     const float leftX = winPos.x + 12.0f;
     const float rightX = winPos.x + static_cast<float>(w) - 12.0f;
@@ -949,8 +961,8 @@ void ClientGalleryApp::BuildSelectionBar(int w) {
                 Col(t.launcherCellOutline), 8.0f);
 
     char buf[64];
-    std::snprintf(buf, sizeof(buf), "선택 %zu개",
-                  selection_.size());
+    std::snprintf(buf, sizeof(buf), selecting ? "선택 %zu개" : "휴지통 %zu개",
+                  targets.size());
     const ImVec2 ts = font->CalcTextSizeA(13.0f, FLT_MAX, 0.0f, buf);
     dl->AddText(font, 13.0f,
                 ImVec2(leftX + 12.0f, y + (barH - ts.y) * 0.5f),
@@ -969,15 +981,17 @@ void ClientGalleryApp::BuildSelectionBar(int w) {
     const float gap = 8.0f;
     const float by = y + (barH - btnH) * 0.5f;
     float bx = rightX - 12.0f - btnW;
-    const bool hasSel = !selection_.empty();
+    const bool hasSel = !targets.empty();
 
-    ImGui::SetCursorScreenPos(ImVec2(bx, by));
-    if (ImGui::Button("취소", ImVec2(btnW, btnH))) {
-        selectionMode_ = false;
-        ClearSelection();
-        ClearConfirm();
+    if (selecting) {
+        ImGui::SetCursorScreenPos(ImVec2(bx, by));
+        if (ImGui::Button("취소", ImVec2(btnW, btnH))) {
+            selectionMode_ = false;
+            ClearSelection();
+            ClearConfirm();
+        }
+        bx -= gap + btnW;
     }
-    bx -= gap + btnW;
 
     if (filter_ == Filter::Trash) {
         const bool armed = ConfirmActive(ConfirmAction::Empty);
@@ -986,7 +1000,7 @@ void ClientGalleryApp::BuildSelectionBar(int w) {
         if (ImGui::Button(armed ? "비우기 확인" : "비우기",
                           ImVec2(btnW, btnH))) {
             if (armed) {
-                SendMutateIds("empty", selection_, true);
+                SendMutateIds("empty", targets, true);
                 ClearConfirm();
             } else {
                 ArmConfirm(ConfirmAction::Empty);
@@ -998,7 +1012,7 @@ void ClientGalleryApp::BuildSelectionBar(int w) {
         ImGui::SetCursorScreenPos(ImVec2(bx, by));
         ImGui::BeginDisabled(!hasSel);
         if (ImGui::Button("복원", ImVec2(btnW, btnH))) {
-            SendMutateIds("restore", selection_, false);
+            SendMutateIds("restore", targets, false);
             ClearConfirm();
         }
         ImGui::EndDisabled();
@@ -1009,7 +1023,7 @@ void ClientGalleryApp::BuildSelectionBar(int w) {
         if (ImGui::Button(armed ? "삭제 확인" : "삭제",
                           ImVec2(btnW, btnH))) {
             if (armed) {
-                SendMutateIds("trash", selection_, false);
+                SendMutateIds("trash", targets, false);
                 ClearConfirm();
             } else {
                 ArmConfirm(ConfirmAction::Trash);

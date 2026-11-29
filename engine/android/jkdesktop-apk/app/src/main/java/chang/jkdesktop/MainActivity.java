@@ -48,6 +48,41 @@ public class MainActivity extends SDLActivity {
         super.onStart();
     }
 
+    // Android 시스템 뒤로가기 = **데스크탑 종료가 아니라 엔진의 '뒤' 동작**.
+    // 기본 SDLActivity 동작은 액티비티를 finish시켜 데스크탑 전체가 닫힌다
+    // (실사용 피드백: "백키를 누르면 데스크탑이 닫힌다"). 여기서는 :8091/talk로
+    // 라우터의 '브라우저 뒤로'를 보내고, 액티비티는 유지한다. 엔진이 응답하지
+    // 않으면(부트 실패 등) 앱을 백그라운드로만 보낸다 — 종료하지 않는다.
+    @Override
+    public void onBackPressed() {
+        new Thread(() -> {
+            boolean delivered = false;
+            try {
+                java.net.URL url = new java.net.URL("http://127.0.0.1:8091/talk");
+                java.net.HttpURLConnection c =
+                    (java.net.HttpURLConnection) url.openConnection();
+                c.setRequestMethod("POST");
+                c.setDoOutput(true);
+                c.setConnectTimeout(900);
+                c.setReadTimeout(900);
+                c.setRequestProperty("Content-Type",
+                                     "application/json; charset=utf-8");
+                byte[] body = "{\"text\":\"브라우저 뒤로\"}".getBytes(
+                    java.nio.charset.StandardCharsets.UTF_8);
+                try (java.io.OutputStream os = c.getOutputStream()) {
+                    os.write(body);
+                }
+                int code = c.getResponseCode();
+                delivered = (code >= 200 && code < 300);
+                c.disconnect();
+            } catch (Exception ignored) {
+            }
+            if (!delivered) {
+                runOnUiThread(() -> moveTaskToBack(true));
+            }
+        }).start();
+    }
+
     // [UI v2 MVP] 외부에서 오버레이를 켜고 끄는 입구 — adb/인텐트/딥링크 공용.
     // 계약: extra "toggle_overlay"=true 이면 토글(권한 없으면 설정 화면만 연다).
     private void handleOverlayIntent(android.content.Intent intent) {
