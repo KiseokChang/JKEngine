@@ -96,7 +96,12 @@ public final class JkAudio {
     }
 
     public static int musicPlaying() {
-        try { return (bgm != null && bgm.isPlaying()) ? 1 : 0; } catch (Exception e) { return 0; }
+        try {
+            return (bgm != null && bgm.isPlaying()) ? 1 : 0;
+        } catch (Exception e) {
+            Log.w(TAG, "musicPlaying failed: " + e);
+            return 0;
+        }
     }
 
     public static void setMusicVolume(float v) {
@@ -155,6 +160,7 @@ public final class JkAudio {
             MediaPlayer mp = sfx[channel];
             return (mp != null && mp.isPlaying()) ? 1 : 0;
         } catch (Exception e) {
+            Log.w(TAG, "sfxPlaying failed: " + e);
             return 0;
         }
     }
