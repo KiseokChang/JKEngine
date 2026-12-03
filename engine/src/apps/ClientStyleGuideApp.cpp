@@ -278,6 +278,9 @@ void ClientStyleGuideApp::BuildUi(int w, int h) {
                 selectedRow = 1;
             if (ui::ListRow("휴지통", "12개 · 30일 후 만료", selectedRow == 2))
                 selectedRow = 2;
+            ui::SecondaryText(
+                "보조 텍스트 · 본문 알파 150 — 경로·개수·힌트에만 쓴다");
+            ui::SecondaryTextF("%d곡 · %s", 128, "방금 스캔");
 
             // ------------------------------------------------------------
             // 6. 빈 상태

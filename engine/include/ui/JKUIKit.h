@@ -19,7 +19,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdarg>
 #include <cstdint>
+#include <cstdio>
 
 namespace jk {
 namespace ui {
@@ -57,6 +59,25 @@ inline void SectionHeader(const char* text) {
     ImGui::Spacing();
     ImGui::SeparatorText(text);
     ImGui::Spacing();
+}
+
+// 보조 텍스트 — 본문(widgetText)의 알파 150 한 가지. 경로·개수·힌트처럼
+// 읽되 주인공이 아닌 줄. 앱마다 ImGuiCol_TextDisabled(알파 128)와 자체
+// 회색을 섞어 쓰던 것을 한 값으로 고정한다(docs/120 §4 보조 11sp).
+inline void SecondaryText(const char* text) {
+    const auto& t = theme::current();
+    ImGui::PushStyleColor(ImGuiCol_Text, KitColor(t.widgetText, 150));
+    ImGui::TextUnformatted(text);
+    ImGui::PopStyleColor();
+}
+
+inline void SecondaryTextF(const char* fmt, ...) {
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    std::vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    SecondaryText(buf);
 }
 
 // 칩 — 32px 시각 높이, 44px 히트. 활성 = selectionBg + selectionText.
