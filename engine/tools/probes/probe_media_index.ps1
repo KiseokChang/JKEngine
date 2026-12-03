@@ -652,12 +652,27 @@ try {
         $uiDetail = "uistall rows before=" + $uiBefore + " after=" + $uiAfter +
                     " delta=" + $uiDelta + " gallery_pid=" + $galleryPid +
                     " clients=[" + ($script:ourExtraPids -join ",") +
-                    "] (rows carry no pid/time; attribution is the copy window + client set)"
+                    "] (rows carry pid; attribution is pid + copy window)"
         if ($uiDelta -gt 0) {
             $tail = @(Get-Content $uiLogPath -ErrorAction SilentlyContinue |
                 Select-Object -Last $uiDelta)
             if ($tail.Count -gt 0) {
                 $uiDetail += " first=" + ($tail[0] -replace "\r?\n", " ")
+                $rowPids = @()
+                foreach ($row in $tail) {
+                    if ($row -match "pid=(\d+)") { $rowPids += $Matches[1] }
+                }
+                if ($rowPids.Count -gt 0) {
+                    $uiDetail += " row_pids=[" +
+                        (($rowPids | Select-Object -Unique) -join ",") + "]"
+                }
+                # Keep every new row in the probe transcript. Cleanup restores
+                # uistall.log, so printing only the first row used to destroy
+                # the very evidence needed to distinguish decode/overlay stalls
+                # from unrelated idle waits.
+                foreach ($line in $tail) {
+                    Write-Host ("      uistall-new: " + $line)
+                }
             }
         }
         Check "4-ui-no-stall" ($uiDelta -eq 0) $uiDetail

@@ -361,3 +361,45 @@ MediaProvider 업스트림은 후속이다.
    `브라우저 뒤로`를 보내고 액티비티를 유지, 엔진 무응답이면 `moveTaskToBack`.
    (Java 변경이라 **Gradle APK 재빌드가 있어야 설치본에 반영**된다.)
    참고: 테스크바의 `뒤` 셀은 별도로 `:8091/talk`에 `브라우저 뒤로`를 보낸다.
+
+### 8.10 썸네일 디코드를 UI 스레드에서 떼어냄 (2026-12-03)
+
+**증상.** `probe_media_index.ps1`의 `4-ui-no-stall`이 간헐 실패했다(2026-11-30:
+delta 6→5→2→0→0). 당시 `uistall.log`에는 총량만 남아 어느 단계인지 가릴 수
+없었다.
+
+**계측.** 갤러리 `RenderOverlay`에 단계 분해를 넣고 코어 `[uistall]` 행에
+`pid`를 붙였다. 재현분의 원문은 전부 같은 모양이었다:
+
+```
+[gallery-overlay] total=128 init=0 thumb=127 build=1 draw=0 request=0 items=839 visible=20 jobs=0
+[gallery-overlay] total=215 init=0 thumb=214 build=0 draw=0 request=0 items=371 visible=20 jobs=1
+```
+
+`init`·`build`·`draw`는 0이고 **`thumb`가 전부**였다. 즉 한 프레임의
+`ApplyThumbJobs()`가 100~214ms을 썼다. 1,000장 복사 중에는 Defender가 새
+파일을 스캔해 디스크 읽기가 느려지고, 썸네일 PNG 한 장을 읽는 `LoadImageFile`
+호출이 그 경합을 그대로 맞았다. 기존 "프레임당 2건·8ms 예산"은 **작업이 끝난
+뒤** 경과를 검사하므로 한 작업의 폭주를 막지 못한다.
+
+**수형.** 파일 읽기+디코드를 워커 스레드로 옮겼다(`StartThumbWorker` /
+`ThumbWorkerMain` / `DrainThumbResults`). UI 스레드는 완료된 결과의 SDL 텍스처
+생성·업로드만 `kThumbUploadPerFrame=2`·`kThumbUploadBudgetMs=8` 예산 안에서
+한다(SDL 렌더러는 UI 스레드에만 있다). 워커 결과는 뮤텍스 큐로 넘어오고
+`OnIdle`이 UI 큐로 옮기며 `frameDirty_`를 세워 업로드 프레임을 연다.
+`thumbPending_`(원자 카운터)가 `OnFrameCommitted`의 더티 유지 기준이다.
+
+**검증.**
+- 수정 전: 프로브 10회 중 **4회 FAIL**(thumb 100~214ms).
+- 수정 후: 프로브 **10/10 ALL PASS**, `uistall.log` 신규 행 0.
+- 셀프테스트: **1,123 PASS / 0 failure**.
+- 화면 캡처 기반 `probe_gallery_media`는 이날 Windows 세션이 잠겨 화면이
+  잠금화면으로 찍혀 실행 불가였다(엔진 결함 아님 — 증거 캡처가 잠금화면).
+  대신 엔진 자체 `capture_window`(레이어 픽셀 — 잠금과 무관)로 5색 PNG를
+  등록·표시해 **5/5 색 계열, 각 4,000px 이상**을 확인했다. 잠금 해제 후
+  `probe_gallery_media` 1회 재실행이 남은 수동 게이트다.
+
+**계측은 남긴다.** `[gallery-overlay]` 임계는 90ms(코어 커밋 스톨 100ms보다
+낮게) — 코어가 스톨 행을 쓰는 순간에는 반드시 단계 분해가 동반된다. 재발하면
+`init`/`thumb`/`build`/`draw` 중 어느 쪽인지 첫 실패 실행에서 바로 판정할 수
+있다.

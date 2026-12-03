@@ -14,8 +14,8 @@
 //   OnInit        → SendMediaQuery(include_sources=true) + MediaEventSubscribe
 //   OnIdle(매 루프) → MediaReply/MediaEvent/MediaThumbReady 폴링, 필요 시 재쿼리
 //   RenderOverlay → BuildUi(보이는 셀 id 수집) → id 오름차순 ThumbWanted 배치
-//   ThumbReady    → cachePath PNG를 LoadImageFile로 텍스처 업로드(앱 소유,
-//                   프레임당 디코드 예산으로 UI 블록 상한 — §3 비차단)
+//   ThumbReady    → 워커 스레드가 cachePath PNG를 읽어 디코드(UI 비차단),
+//                   UI 스레드는 완료분의 SDL 텍스처 업로드만 예산 안에서 한다
 //   폴더 추가/제거 → MediaMutate{op:add_source|remove_source, path} (설정 JSON은
 //                   서버가 원자적으로 소유·갱신 — §4.3/§5.3)
 //   [새로고침]     → MediaMutate{op:rescan}
@@ -31,10 +31,15 @@
 #include <ui/JKBanner.h>
 #include <apps/GalleryTimeline.h>
 #include <media/JKMediaStore.h>
+#include <JKImageLoader.h>
 
+#include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -87,6 +92,14 @@ private:
         std::string cls;
         std::string cachePath;
     };
+    // 워커 스레드가 파일 읽기+디코드를 마친 결과. SDL 텍스처 생성/업로드는
+    // UI 스레드(ApplyThumbJobs)만 한다 — renderer_는 그 스레드에만 있다.
+    struct ThumbResult {
+        std::uint64_t id = 0;
+        std::string cls;
+        bool ok = false;
+        LoadedImage img;
+    };
     struct QueryMeta {
         std::uint64_t epoch = 0;
         bool sources = false;  // 이 페이지가 include_sources를 요청했나
@@ -97,7 +110,15 @@ private:
     void SendListPage(bool includeSources, std::uint64_t cursor,
                       std::uint64_t epoch);
     void PumpMedia();         // OnIdle — 응답·이벤트·썸네일 폴링
-    void ApplyThumbJobs();    // RenderOverlay 앞 — 캐시 PNG 업로드
+    void ApplyThumbJobs();    // RenderOverlay 앞 — 완료된 디코드의 텍스처 업로드
+    // 썸네일 워커: 파일 읽기+디코드는 UI 스레드 밖에서 한다. 1,000장 복사 중
+    // 디스크 경합(Defender)에서 한 장 읽기가 100~200ms 걸려 UI 프레임을
+    // 붙잡던 실측(2026-12-03 [gallery-overlay] thumb=127~214)의 수형.
+    void StartThumbWorker();
+    void StopThumbWorker();
+    void ThumbWorkerMain();
+    void DrainThumbResults();  // OnIdle — 완료 결과를 UI 큐로 옮기고 더티
+    void UploadThumb(const ThumbResult& r);
     void RequestThumbs(std::vector<std::uint64_t> ids, const char* cls);
     void PruneTextures();     // 목록에서 사라진 id 텍스처 소각
     const MediaTexture* FindTexture(std::uint64_t id) const;
@@ -151,14 +172,25 @@ private:
     bool replyHasSources_ = false;  // 현재 OnMediaReply에 소스가 실렸나
     std::unordered_map<std::uint32_t, QueryMeta> queryMeta_;
 
-    // 썸네일 디코드 예산 — 한 프레임에 UI를 붙잡지 않는다(§3 "UI 비차단").
-    // 셀(작은 PNG)이 view(장변 2560)보다 먼저 소비된다; 남은 작업은 다음
-    // 프레임으로 이월되고 OnFrameCommitted가 더티를 유지한다.
-    static constexpr int kThumbDecodePerFrame = 2;
-    static constexpr int kThumbDecodeBudgetMs = 8;
+    // 업로드 예산 — 한 프레임에 UI를 붙잡지 않는다(§3 "UI 비차단").
+    // 파일 읽기+디코드는 워커 스레드가 하므로 여기서는 SDL 텍스처
+    // 생성/업로드만 예산 안에서 한다. 셀(작은 PNG)이 view(장변 2560)보다
+    // 먼저 소비된다; 남은 작업은 다음 프레임으로 이월되고 OnFrameCommitted가
+    // 더티를 유지한다.
+    static constexpr int kThumbUploadPerFrame = 2;
+    static constexpr int kThumbUploadBudgetMs = 8;
 
     std::unordered_map<std::uint64_t, MediaTexture> textures_;
-    std::deque<ThumbJob> thumbJobs_;
+    // 워커 큐(thumbIn_)는 뮤텍스가 보호한다. thumbOut_/thumbResults_는
+    // 뮤텍스 또는 UI 스레드 단독 소유(주석 참조).
+    std::thread thumbThread_;
+    std::mutex thumbMutex_;
+    std::condition_variable thumbCv_;
+    bool thumbStop_ = false;
+    std::deque<ThumbJob> thumbIn_;        // UI→워커 (뮤텍스)
+    std::deque<ThumbResult> thumbOut_;   // 워커→UI (뮤텍스)
+    std::deque<ThumbResult> thumbResults_;  // UI 업로드 대기 (UI 단독)
+    std::atomic<int> thumbPending_{0};   // 미소비 작업+결과 수(더티 판정)
     std::unordered_map<std::uint32_t, std::string> mutateOps_;  // 요청 id→op
     std::vector<std::uint64_t> visibleIds_;   // 이번 프레임 보이는 셀
     std::vector<std::uint64_t> lastThumbBatch_;

@@ -20,7 +20,13 @@
 
 #include <fs/JKFs.h>
 
-namespace {
+#ifdef _WIN32
+extern "C" __declspec(dllimport) unsigned long __stdcall GetCurrentProcessId();
+#else
+#include <unistd.h>
+#endif
+
+namespace jk {
 
 // [uistall] 워치독(roadmap 후보 3 실측)의 영구 착지점: stderr는 런처가
 // 가리키는 곳(콘솔/프로브 파이프)으로만 가서 실사용 세션에서 휘발된다.
@@ -68,9 +74,24 @@ void UiStallReport(const char* fmt, ...) {
 #endif
 }
 
-} // namespace
+} // namespace jk
 
 namespace jk {
+
+namespace {
+
+// 스톨 행은 클라/앱/태스크바가 같은 uistall.log에 쓴다. pid가 없으면 어떤
+// 프로세스의 스톨인지 사후에 가릴 수 없다(2026-11-30 프로브가 정확히 이
+// 지점에서 막혔다). 행마다 pid를 남긴다.
+unsigned long ThisProcessId() {
+#ifdef _WIN32
+    return GetCurrentProcessId();
+#else
+    return static_cast<unsigned long>(::getpid());
+#endif
+}
+
+}  // namespace
 
 JKClientApplication::JKClientApplication() : dc_(nullptr) {
     windowManager_ = std::make_unique<JKWindowManager>();
@@ -508,9 +529,9 @@ int JKClientApplication::Run() {
             const double renderMs =
                 std::chrono::duration<double, std::milli>(t4 - t3).count();
             UiStallReport(
-                "[uistall] total=%.0fms timer=%.0f input=%.0f "
+                "[uistall] pid=%lu total=%.0fms timer=%.0f input=%.0f "
                 "idle=%.0f render=%.0f gap=%.0f\n",
-                totalMs, timerMs, inputMs, idleMs, renderMs,
+                ThisProcessId(), totalMs, timerMs, inputMs, idleMs, renderMs,
                 totalMs - timerMs - inputMs - idleMs - renderMs);
         }
 
@@ -1022,9 +1043,9 @@ void JKClientApplication::RenderAndCommit() {
         const double commitMs =
             std::chrono::duration<double, std::milli>(c3 - c2).count();
         UiStallReport(
-            "[uistall] commit comp=%.0f overlay=%.0f readpix=%.0f "
+            "[uistall] pid=%lu commit comp=%.0f overlay=%.0f readpix=%.0f "
             "commit=%.0f\n",
-            compMs, overlayMs, readpixMs, commitMs);
+            ThisProcessId(), compMs, overlayMs, readpixMs, commitMs);
     }
 }
 

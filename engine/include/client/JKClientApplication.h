@@ -24,6 +24,10 @@ class JKTimerThread;
 class JKAudioThread;
 class JKTextAtlas;
 
+// 앱별 스톨 단계 진단도 같은 <exeDir>/uistall.log에 남긴다. 평소엔 호출하지
+// 않고, 총 overlay 시간이 임계치를 넘을 때만 단계별 분해를 기록한다.
+void UiStallReport(const char* fmt, ...);
+
 // Client-side application that renders into a server-managed surface instead of
 // owning a visible SDL window. A hidden SDL window + renderer is used locally
 // so that JKDC and the resource cache can upload textures and render to an

@@ -146,7 +146,7 @@ ImU32 Col(const SDL_Color& c, int alpha = 255) {
 
 }  // namespace
 
-ClientGalleryApp::~ClientGalleryApp() = default;
+ClientGalleryApp::~ClientGalleryApp() { StopThumbWorker(); }
 
 // ---------------------------------------------------------------- 생명주기
 
@@ -163,6 +163,7 @@ void ClientGalleryApp::OnInit() {
     ImGui::GetIO().IniFilename = nullptr;
     (void)jk::text::AddImGuiKoreanFont(ImGui::GetIO().Fonts);
 
+    StartThumbWorker();
     if (Surface()) {
         Surface()->SendMediaEventSubscribe(true);
         StartListQuery();  // include_sources=true 페이지 0
@@ -173,12 +174,13 @@ void ClientGalleryApp::OnInit() {
 void ClientGalleryApp::OnClose() {
     if (Surface() && Surface()->IsConnected())
         Surface()->SendMediaEventSubscribe(false);
+    StopThumbWorker();
     for (auto& entry : textures_) {
         if (entry.second.cell) SDL_DestroyTexture(entry.second.cell);
         if (entry.second.view) SDL_DestroyTexture(entry.second.view);
     }
     textures_.clear();
-    thumbJobs_.clear();
+    thumbResults_.clear();
     if (imguiReady_) {
         ImGui_ImplJKWindow_Shutdown();
         ImGui::DestroyContext();
@@ -207,7 +209,7 @@ void ClientGalleryApp::OnFrameCommitted() {
         frameDirty_ = true;
         return;
     }
-    frameDirty_ = banner_.Active() || !thumbJobs_.empty() || armedLive;
+    frameDirty_ = banner_.Active() || thumbPending_.load() > 0 || armedLive;
 }
 
 // ------------------------------------------------------------------ 미디어
@@ -356,7 +358,12 @@ void ClientGalleryApp::PumpMedia() {
     client::MediaThumbReadyMsg ready;
     while (surface->PollMediaThumbReady(ready)) {
         if (!ready.ok || ready.cachePath.empty()) continue;  // 기본 타일 유지
-        thumbJobs_.push_back(ThumbJob{ready.id, ready.cls, ready.cachePath});
+        {
+            std::lock_guard<std::mutex> lock(thumbMutex_);
+            thumbIn_.push_back(ThumbJob{ready.id, ready.cls, ready.cachePath});
+        }
+        ++thumbPending_;
+        thumbCv_.notify_one();
         frameDirty_ = true;
     }
 
@@ -368,6 +375,7 @@ void ClientGalleryApp::PumpMedia() {
 void ClientGalleryApp::OnIdle() {
     if (!Surface()) return;
     PumpMedia();
+    DrainThumbResults();
     const Uint32 now = SDL_GetTicks();
     if (eventResync_ && inFlight_ == 0) {
         eventResync_ = false;
@@ -380,36 +388,105 @@ void ClientGalleryApp::OnIdle() {
     }
 }
 
-void ClientGalleryApp::ApplyThumbJobs() {
-    if (!renderer_) return;  // 다음 렌더로 이월(작업 큐는 유지)
+void ClientGalleryApp::StartThumbWorker() {
+    std::lock_guard<std::mutex> lock(thumbMutex_);
+    if (thumbThread_.joinable()) return;
+    thumbStop_ = false;
+    thumbThread_ = std::thread([this] { ThumbWorkerMain(); });
+}
 
-    // 프레임당 디코드 예산(§3 UI 비차단): 최대 kThumbDecodePerFrame건 AND
-    // kThumbDecodeBudgetMs. 2560px view가 앞에 있어도 작은 cell을 먼저 집는다.
-    // 남은 작업은 큐에 남고 OnFrameCommitted가 다음 프레임 더티를 유지한다.
+void ClientGalleryApp::StopThumbWorker() {
+    {
+        std::lock_guard<std::mutex> lock(thumbMutex_);
+        if (!thumbThread_.joinable()) return;
+        thumbStop_ = true;
+        thumbIn_.clear();
+        thumbOut_.clear();
+    }
+    thumbCv_.notify_all();
+    thumbThread_.join();
+    thumbResults_.clear();
+    thumbPending_ = 0;
+}
+
+void ClientGalleryApp::ThumbWorkerMain() {
+    for (;;) {
+        ThumbJob job;
+        {
+            std::unique_lock<std::mutex> lock(thumbMutex_);
+            thumbCv_.wait(lock, [this] {
+                return thumbStop_ || !thumbIn_.empty();
+            });
+            if (thumbStop_) return;
+            // 셀(작은 PNG)을 view(장변 2560)보다 먼저 — 도착 순서와 무관.
+            std::size_t pick = 0;
+            for (std::size_t i = 0; i < thumbIn_.size(); ++i) {
+                if (thumbIn_[i].cls == "cell") {
+                    pick = i;
+                    break;
+                }
+            }
+            job = std::move(thumbIn_[pick]);
+            thumbIn_.erase(thumbIn_.begin() +
+                           static_cast<std::ptrdiff_t>(pick));
+        }
+
+        // 느린 구간은 여기다 — UI 스레드는 이 대기를 하지 않는다.
+        ThumbResult out;
+        out.id = job.id;
+        out.cls = std::move(job.cls);
+        out.ok = jk::LoadImageFile(job.cachePath, out.img) &&
+                 out.img.w > 0 && out.img.h > 0;
+
+        {
+            std::lock_guard<std::mutex> lock(thumbMutex_);
+            thumbOut_.push_back(std::move(out));
+        }
+        // 결과 소비 더티는 OnIdle(DrainThumbResults)이 표시한다 — SDL 객체를
+        // 워커에서 건드리지 않으므로 깨울 렌더 표면은 없다.
+    }
+}
+
+void ClientGalleryApp::DrainThumbResults() {
+    std::deque<ThumbResult> ready;
+    {
+        std::lock_guard<std::mutex> lock(thumbMutex_);
+        if (thumbOut_.empty()) return;
+        ready.swap(thumbOut_);
+    }
+    for (ThumbResult& r : ready)
+        thumbResults_.push_back(std::move(r));
+    frameDirty_ = true;  // 완료된 장이 있으면 즉시 업로드 프레임을 연다
+}
+
+void ClientGalleryApp::ApplyThumbJobs() {
+    if (!renderer_) return;  // 다음 렌더로 이월(결과 큐는 유지)
+
+    // 프레임당 업로드 예산(§3 UI 비차단): 최대 kThumbUploadPerFrame건 AND
+    // kThumbUploadBudgetMs. 파일 읽기+디코드는 워커가 이미 마쳤고 여기서는
+    // SDL 텍스처 생성/업로드만 한다. 2560px view가 앞에 있어도 작은 cell을
+    // 먼저 집는다. 남은 결과는 큐에 남고 OnFrameCommitted가 더티를 유지한다.
     const auto budgetStart = std::chrono::steady_clock::now();
     int processed = 0;
-    while (!thumbJobs_.empty() && processed < kThumbDecodePerFrame) {
+    while (!thumbResults_.empty() && processed < kThumbUploadPerFrame) {
         std::size_t pick = 0;
-        for (std::size_t i = 0; i < thumbJobs_.size(); ++i) {
-            if (thumbJobs_[i].cls == "cell") {
+        for (std::size_t i = 0; i < thumbResults_.size(); ++i) {
+            if (thumbResults_[i].cls == "cell") {
                 pick = i;  // 셀 우선 — view는 같은 예산 안에서만.
                 break;
             }
         }
-        ThumbJob job = std::move(thumbJobs_[pick]);
-        thumbJobs_.erase(thumbJobs_.begin() +
-                         static_cast<std::ptrdiff_t>(pick));
+        ThumbResult r = std::move(thumbResults_[pick]);
+        thumbResults_.erase(thumbResults_.begin() +
+                            static_cast<std::ptrdiff_t>(pick));
+        if (thumbPending_.load() > 0) --thumbPending_;
         ++processed;
-        if (job.cls != "cell" && job.cls != "view") continue;
+        if (!r.ok || (r.cls != "cell" && r.cls != "view")) continue;
 
-        LoadedImage img;
-        if (!jk::LoadImageFile(job.cachePath, img) || img.w <= 0 || img.h <= 0)
-            continue;  // 인덱스 렌디션 로드 실패 = 기본 타일(무한 재시도 금지)
-
-        MediaTexture& entry = textures_[job.id];
-        SDL_Texture** slot = (job.cls == "view") ? &entry.view : &entry.cell;
-        int* pw = (job.cls == "view") ? &entry.viewW : &entry.cellW;
-        int* ph = (job.cls == "view") ? &entry.viewH : &entry.cellH;
+        MediaTexture& entry = textures_[r.id];
+        SDL_Texture** slot = (r.cls == "view") ? &entry.view : &entry.cell;
+        int* pw = (r.cls == "view") ? &entry.viewW : &entry.cellW;
+        int* ph = (r.cls == "view") ? &entry.viewH : &entry.cellH;
         if (*slot) {
             SDL_DestroyTexture(*slot);
             *slot = nullptr;
@@ -418,17 +495,17 @@ void ClientGalleryApp::ApplyThumbJobs() {
         *ph = 0;
         SDL_Texture* tex = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGBA32,
                                              SDL_TEXTUREACCESS_STREAMING,
-                                             img.w, img.h);
+                                             r.img.w, r.img.h);
         if (!tex) continue;
-        SDL_UpdateTexture(tex, nullptr, img.rgba.data(), img.w * 4);
+        SDL_UpdateTexture(tex, nullptr, r.img.rgba.data(), r.img.w * 4);
         *slot = tex;
-        *pw = img.w;
-        *ph = img.h;
+        *pw = r.img.w;
+        *ph = r.img.h;
 
         const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
                                    std::chrono::steady_clock::now() - budgetStart)
                                    .count();
-        if (elapsedMs >= kThumbDecodeBudgetMs) break;
+        if (elapsedMs >= kThumbUploadBudgetMs) break;
     }
 
     // 작은 메모리 풀 — 넘치면 이번/직전 배치 밖의 항목부터 소각한다(현재
@@ -619,19 +696,27 @@ std::vector<const media::MediaItem*> ClientGalleryApp::VisibleItems() const {
 // ------------------------------------------------------------------- 렌더
 
 void ClientGalleryApp::RenderOverlay(SDL_Renderer* renderer, int w, int h) {
+    const auto diag0 = std::chrono::steady_clock::now();
     if (!imguiReady_) {
         if (!ImGui_ImplJKWindow_Init(renderer)) return;
         imguiReady_ = true;
     }
+    // 첫 프레임 초기화(ImGui 백엔드 + 폰트 아틀라스)를 썸네일 디코드와
+    // 분리한다 — 2026-11-30 스톨이 "overlay 5초"로만 남았을 때 첫 프레임
+    // 초기화인지 디코드인지 가릴 수 없었다.
+    const auto diagInit = std::chrono::steady_clock::now();
     renderer_ = renderer;  // SDL 렌더러는 여기에만 존재(텍스처 지연 업로드)
     ApplyThumbJobs();
+    const auto diag1 = std::chrono::steady_clock::now();
 
     ImGui_ImplJKWindow_NewFrame(1.0f / 60.0f, w, h);
     ImGui::NewFrame();
     visibleIds_.clear();
     BuildUi(w, h);
+    const auto diag2 = std::chrono::steady_clock::now();
     ImGui::Render();
     ImGui_ImplJKWindow_RenderDrawData(ImGui::GetDrawData(), renderer);
+    const auto diag3 = std::chrono::steady_clock::now();
 
     // 이번 프레임 보이는 셀(또는 전체 보기의 한 장)만 요청 — id 오름차순 한 배치.
     // 영상은 v1 포스터가 없다 — 어떤 썸네일도 요청하지 않는다(기본 타일+배지).
@@ -643,6 +728,29 @@ void ClientGalleryApp::RenderOverlay(SDL_Renderer* renderer, int w, int h) {
             RequestThumbs({}, "view");  // 영상 전체 보기 — 이전 view 배치 정리
     } else {
         RequestThumbs(visibleIds_, "cell");
+    }
+    const auto diag4 = std::chrono::steady_clock::now();
+    // 코어의 [uistall] overlay=100ms+를 어느 단계가 만들었는지 남긴다.
+    // 총량만으로는 썸네일 디코드와 1,000행 타임라인 재구성을 구분할 수 없다.
+    // 2026-11-30 미디어 프로브의 간헐 실패(6→5→2→0→0행)에서 총량만 남아
+    // 원인을 못 가렸다 — 이후 재발은 같은 실행에서 단계별 수치를 얻는다.
+    const double totalMs =
+        std::chrono::duration<double, std::milli>(diag4 - diag0).count();
+    // 코어의 commit 스톨 임계는 100ms다. 이 행은 그 임계 바로 아래(90ms)에서
+    // 먼저 남겨, 코어가 스톨 행을 쓰는 순간에는 반드시 단계 분해가 함께 있게
+    // 한다(2026-11-30 프로브 실패가 overlay=97로 임계에 걸쳐 단계 행을
+    // 놓쳤다). 90ms 미만 프레임의 잡음은 남기지 않는다.
+    if (totalMs >= 90.0) {
+        const auto ms = [](auto a, auto b) {
+            return std::chrono::duration<double, std::milli>(b - a).count();
+        };
+        UiStallReport(
+            "[gallery-overlay] total=%.0f init=%.0f thumb=%.0f build=%.0f "
+            "draw=%.0f request=%.0f items=%zu visible=%zu jobs=%zu\n",
+            totalMs, ms(diag0, diagInit), ms(diagInit, diag1),
+            ms(diag1, diag2), ms(diag2, diag3), ms(diag3, diag4),
+            items_.size(), visibleIds_.size(),
+            static_cast<std::size_t>(thumbPending_.load()));
     }
 }
 
