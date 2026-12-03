@@ -124,6 +124,12 @@ JKUIKit (공용 부품)         ← 버튼/칩/행/빈 상태/배너/섹션 헤�
 `SeparatorText` + 위아래 여백. 화면 구획의 유일한 수단 — 굵은 제목을 따로
 만들지 않는다.
 
+### SecondaryText(text) / SecondaryTextF(fmt, ...)
+- 본문 토큰(`widgetText`)의 **알파 150** 한 값 — 경로·개수·힌트처럼 읽되
+  주인공이 아닌 줄.
+- 앱마다 `ImGuiCol_TextDisabled`(알파 128)와 자체 회색을 섞어 쓰던 것을
+  이 부품 하나로 고정한다. 서식 문자열은 `SecondaryTextF`(512B 버퍼).
+
 ### Chip(label, active) → bool
 - 시각 32, 히트 44, 라운드 16.
 - 활성 = `selectionBg` 면 + `selectionText` 글자. 비활성 = 테두리
@@ -150,6 +156,7 @@ JKUIKit (공용 부품)         ← 버튼/칩/행/빈 상태/배너/섹션 헤�
 ### Banner / BannerStrip(text, BannerKind)
 - 4종: Info / Ok / Warn / Err. 면은 `bannerInfoBg`·`bannerOkBg`·
   `bannerWarnBg`·`bannerErrBg`, 글자는 `bannerText` (전 조합 4.5:1 이상).
+  WCAG 식 실측 최솟값: dark 6.08, light 14.35, classic 5.85.
 - 실제 앱은 `ui::Banner`(자동 페이드: Info/Ok 3초, Warn 5초, Err 6초)를,
   견본은 정적 `BannerStrip`을 쓴다 — 같은 `BannerKind`와 토큰을 공유한다.
 - 배너는 **결과 통보**이지 확인 대화상자가 아니다 — 파괴 동작 확인은 버튼
@@ -224,13 +231,19 @@ JKUIKit (공용 부품)         ← 버튼/칩/행/빈 상태/배너/섹션 헤�
    회귀 게이트(셀프테스트·갤러리 프로브·키트 프로브)를 통과했다. 배너는
    `ui::Banner`(자동 페이드)와 `ui::BannerStrip`(정적 견본)이 `BannerKind`와
    `banner*` 토큰을 공유한다 — 리터럴 색은 제거됐다(2026-11-29).
-2. **파일** — 목록이 ImGui 위젯 기반(ListBox/표)이라 지금 `ListRow`로 바꾸면
-   재작성이다. 파일 브라우저를 카드/행 뷰로 다시 그릴 때 `ListRow`·`EmptyState`를
-   적용하고, 그 전에는 경로/개수 표기를 보조 스타일로 통일하는 것까지만.
-3. **설정·메모** — 설정 허브의 탭/행. 표(table)와 ListRow의 역할 분리.
-4. **음악** — 행 + 재생 상태 배지(액센트는 selectionBg).
-5. **vplayer OSD** — 전체화면 위 오버레이는 배너/칩만 재사용(딤 배경 예외).
-6. **터미널/스크립트** — 텍스트 중심이라 토큰만 준수.
+2. **파일** — 부분 완료(2026-12-03): 빈 목록·행 상한·이진 파일·감사 빈 상태의
+   경로/개수 표기를 `ui::SecondaryText`로 통일. 목록이 ImGui `Selectable`
+   기반이라 `ListRow` 전환은 카드/행 뷰 재작성과 함께 간다(후속).
+3. **설정·메모** — 완료(2026-12-03): 설정의 자체 `SectionHeader` 복제를
+   `ui::SectionHeader`로 흡수하고 보조 텍스트를 통일, 승인 대기 경고의 리터럴
+   앰버를 `ui::Banner`(Warn)로 이관. 메모의 리터럴 파랑 헤더를 본문 토큰으로
+   교체. 권한 표는 밀집 읽기 전용이라 표를 유지한다(표 vs ListRow 역할 분리).
+4. **음악** — 완료(2026-12-03): 보조 텍스트를 `ui::SecondaryText`로 통일하고
+   **재생 중 행 배지**(행 면 `selectionBg` 알파 48 + 커버 셀 좌측 3px 바)를
+   추가. 배지 근거는 leg 재생 경로(`legState_.path`)뿐 — vplayer 위임 재생은
+   앱이 경로를 모르므로 표시하지 않는다(정직).
+5. **vplayer OSD** — 후속. 전체화면 위 오버레이는 배너/칩만 재사용(딤 배경 예외).
+6. **터미널/스크립트** — 후속. 텍스트 중심이라 토큰만 준수.
 
 한 번에 한 앱, 한 커밋. 각 단계는 셀프테스트 + UI 키트 캡처로 게이트한다.
 
