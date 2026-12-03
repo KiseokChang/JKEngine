@@ -5,6 +5,7 @@
 #include <apps/ClientSettingsApp.h>
 #include <text/JKImGuiFont.h>  // ImGui 한글 폰트 정본
 #include <json/JKJson.h>  // JSON 이스케이프 정본(docs/106 §2-5)
+#include <ui/JKUIKit.h>   // 공용 부품 — 섹션 헤더/보조 텍스트(docs/120)
 
 #include <agent/JKAgentJson.h>
 #include <imgui_impl_jkwindow.h>
@@ -284,13 +285,6 @@ void ClientSettingsApp::RenderOverlay(SDL_Renderer* renderer, int w, int h) {
     ImGui_ImplJKWindow_RenderDrawData(ImGui::GetDrawData(), renderer);
 }
 
-namespace {
-void SectionHeader(const char* title) {
-    ImGui::SeparatorText(title);
-    ImGui::Spacing();
-}
-} // namespace
-
 void ClientSettingsApp::BuildUi(int w, int h) {
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(ImVec2((float)w, (float)h));
@@ -320,9 +314,9 @@ void ClientSettingsApp::BuildUi(int w, int h) {
     };
 
     // ---- 1. 테마 ----
-    SectionHeader(L);
-    ImGui::TextDisabled("%s: %s", koreanFont_ ? "현재" : "current",
-                        KvStr("theme.current", "dark").c_str());
+    jk::ui::SectionHeader(L);
+    jk::ui::SecondaryTextF("%s: %s", koreanFont_ ? "현재" : "current",
+                           KvStr("theme.current", "dark").c_str());
     {
         static const char* kPresets[] = { "dark", "light", "classic" };
         for (const char* p : kPresets) {
@@ -344,7 +338,7 @@ void ClientSettingsApp::BuildUi(int w, int h) {
     }
 
     // ---- 2. 트리거 ----
-    SectionHeader(koreanFont_ ? "트리거" : "Triggers");
+    jk::ui::SectionHeader(koreanFont_ ? "트리거" : "Triggers");
     for (const SetTriggerRow& row : triggers_) {
         bool on = row.enabled != 0;
         ImGui::PushID(row.name.c_str());
@@ -357,7 +351,7 @@ void ClientSettingsApp::BuildUi(int w, int h) {
         ImGui::PopID();
     }
     if (triggers_.empty())
-        ImGui::TextDisabled(koreanFont_ ? "(트리거 없음)" : "(no triggers)");
+        jk::ui::SecondaryText(koreanFont_ ? "(트리거 없음)" : "(no triggers)");
     {
         const int idle =
             std::atoi(KvStr("idle_minutes", "30").c_str());
@@ -373,12 +367,12 @@ void ClientSettingsApp::BuildUi(int w, int h) {
     }
 
     // ---- 텍스트 폰트 (docs/63 §4) ----
-    SectionHeader(koreanFont_ ? "텍스트" : "Text");
+    jk::ui::SectionHeader(koreanFont_ ? "텍스트" : "Text");
     {
         // 오버라이드 없음(빈 값)이면 플랫폼 기본값을 표시한다 — 서버의
         // textFontPath_는 빈 문자열(기본값 합성은 ResolveDesktopFontPath).
         const std::string curPath = KvStr("text.font_path", "");
-        ImGui::TextDisabled(
+        jk::ui::SecondaryTextF(
             "%s: %s",
             koreanFont_ ? "벡터 폰트" : "vector font",
             (curPath.empty() ? std::string("C:\\Windows\\Fonts\\malgun.ttf")
@@ -408,7 +402,7 @@ void ClientSettingsApp::BuildUi(int w, int h) {
         // 스팸 방지). 버퍼 시드는 ApplyRead(첫 settings_read 도착)에서 1회 —
         // 프레임 시점 시드는 답신 전 kv_ 공백을 근거로 삼는 사각(리뷰 fix-2).
         const std::string curFb = KvStr("text.font_fallback", "");
-        ImGui::TextDisabled(
+        jk::ui::SecondaryTextF(
             "%s: %s",
             koreanFont_ ? "보조 폰트" : "fallback font",
             (curFb.empty() ? std::string("(none)") : curFb).c_str());
@@ -431,7 +425,7 @@ void ClientSettingsApp::BuildUi(int w, int h) {
         // 재시작 적용. 시드는 ApplyRead 1회 래치(위). 현재값과 다를 때만 전송
         // (빈 Enter 스팸 방지 — 보조 폰트 행 선례).
         const std::string curScale = KvStr("text.font_scale", "1.0");
-        ImGui::TextDisabled(
+        jk::ui::SecondaryTextF(
             "%s: %s",
             koreanFont_ ? "셀 배율" : "cell scale",
             (curScale.empty() ? std::string("1.0") : curScale).c_str());
@@ -452,7 +446,7 @@ void ClientSettingsApp::BuildUi(int w, int h) {
     }
 
     // ---- 3. 데이터 ----
-    SectionHeader(koreanFont_ ? "데이터" : "Data");
+    jk::ui::SectionHeader(koreanFont_ ? "데이터" : "Data");
     {
         // ts는 초 단위(파서 계약) — 로컬 시간으로 표시.
         char tsBuf[32] = "-";
@@ -513,8 +507,8 @@ void ClientSettingsApp::BuildUi(int w, int h) {
         }
         if (unmatched) {
             ImGui::SameLine();
-            ImGui::TextDisabled(koreanFont_ ? "(현재 %d일)" : "(current %d d)",
-                                cur);
+            jk::ui::SecondaryTextF(koreanFont_ ? "(현재 %d일)" : "(current %d d)",
+                                   cur);
         }
     }
     ImGui::Separator();
@@ -537,8 +531,8 @@ void ClientSettingsApp::BuildUi(int w, int h) {
         // [2026-11-25 감사] 목록을 **클릭 선택**으로 — 종전엔 이름을 정확히
         // 입력해야만 복원할 수 있었고 목록은 표시 전용이었다.
         if (!layouts_.empty()) {
-            ImGui::TextDisabled(koreanFont_ ? "저장된 레이아웃(클릭=복원):"
-                                            : "saved layouts (click=restore):");
+            jk::ui::SecondaryText(koreanFont_ ? "저장된 레이아웃(클릭=복원):"
+                                              : "saved layouts (click=restore):");
             for (size_t li = 0; li < layouts_.size(); ++li) {
                 ImGui::PushID(static_cast<int>(li));
                 if (ImGui::SmallButton(layouts_[li].c_str())) {
@@ -556,7 +550,7 @@ void ClientSettingsApp::BuildUi(int w, int h) {
     }
 
     // ---- 4. 권한 (요약 + 라우팅 — 본체는 agentmgr) ----
-    SectionHeader(koreanFont_ ? "권한" : "Permissions");
+    jk::ui::SectionHeader(koreanFont_ ? "권한" : "Permissions");
     {
         int overrides = 0;
         for (const SetPermRow& row : perms_) {
@@ -596,7 +590,7 @@ void ClientSettingsApp::BuildUi(int w, int h) {
     }
 
     // ---- 5. 장치 ----
-    SectionHeader(koreanFont_ ? "장치" : "Devices");
+    jk::ui::SectionHeader(koreanFont_ ? "장치" : "Devices");
     {
         bool mute = KvStr("audio_master_mute", "0") == "1";
         if (ImGui::Checkbox(koreanFont_ ? "전역 오디오 음소거"
@@ -619,11 +613,11 @@ void ClientSettingsApp::BuildUi(int w, int h) {
                       Query::Set, "audio_master_volume");
         }
         if (!mute && volumeDragging_) {
-            ImGui::TextDisabled(koreanFont_ ? "해제 시 적용" : "applies on release");
+            jk::ui::SecondaryText(koreanFont_ ? "해제 시 적용" : "applies on release");
         }
         // opus 리뷰 MINOR-2: JKSoundManager 소비자는 게임/런처 — vplayer는
         // 자체 SDL 오디오라 미적용. 과대광고 방지 힌트.
-        ImGui::TextDisabled(
+        jk::ui::SecondaryText(
             koreanFont_ ? "※ vplayer(자체 오디오) 미적용"
                         : "(vplayer uses its own audio — not covered)");
         // 캡처 스위치 — 키별 Ask(§2.2): 승인은 jkchat 스트립. 현재 상태의
@@ -644,10 +638,10 @@ void ClientSettingsApp::BuildUi(int w, int h) {
                           (cap ? "1" : "0") + "}",
                       Query::Set, "capture_allow");
         }
+        // 경고는 배너 부품으로 — 앱 리터럴 색 금지(docs/120 §3).
         if (!pendingCapture_.empty()) {
-            ImGui::SameLine();
-            ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.5f, 1.0f), "%s",
-                               pendingCapture_.c_str());
+            banner_.Post(jk::ui::BannerKind::Warn, pendingCapture_);
+            pendingCapture_.clear();
         }
         // [2026-11-25 감사] "마이크/카메라 — 4단계 예정" 비활성 체크박스 제거
         // (죽은 UI — 스펙 §3 비목표 항목을 화면에 두지 않는다).
@@ -655,6 +649,7 @@ void ClientSettingsApp::BuildUi(int w, int h) {
 
     ImGui::Separator();
     if (!status_.empty()) ImGui::TextWrapped("%s", status_.c_str());
+    banner_.Draw();
     ImGui::End();
 }
 } // namespace jk

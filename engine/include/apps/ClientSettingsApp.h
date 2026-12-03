@@ -7,6 +7,7 @@
 // 이 앱은 요약+라우팅(launch_app agentmgr)만.
 
 #include <client/JKClientApplication.h>
+#include <ui/JKBanner.h>  // 승인 대기 등 경고 통지(docs/120)
 #include <cstdint>
 #include <map>
 #include <string>
@@ -59,6 +60,7 @@ private:
     uint32_t nextQueryId_ = 1;
     std::string status_;
     std::string pendingCapture_;   // 승인 대기 표시
+    jk::ui::Banner banner_;        // 경고/결과 통지 — 리터럴 색 대체
     // 볼륨 슬라이더 커밋-on-release(vplayer seekingUi_ 선례): 드래그 중에는
     // 임시값, 해제 시점에 settings_set 1회.
     int volumeTemp_ = 80;
