@@ -108,3 +108,24 @@ engine/test_*.jkx
 engine/test_script*.js
 engine/test_terminal*.json
 .worktrees/
+
+# ruflo-offline capture:begin
+.swarm/
+.claude-flow/
+.claude/memory.db
+.ruflo-capture.json
+.ruflo-capture/
+# ruflo-offline capture:end
+
+# Local build/probe artifacts (2026-12-03 hygiene): generated dirs and captures
+# are workspace state, not source. Tracked files are unaffected.
+/0
+/FOR_APP
+engine/engine/
+engine/buildwsl/
+engine/tools/probes/assets/
+engine/tools/probes/*.png
+engine/tools/probes/*.stackdump
+*.stackdump
+engine/android/**/.cxx/
+engine/android/**/.gradle/
