@@ -56,6 +56,7 @@
 #include <JKSoundManager.h>   // [2026-11-23] 비-spatial 재생 폴백
 #include <text/JKImGuiFont.h>  // ImGui 한글 폰트 정본
 #include <json/JKJson.h>  // JSON 이스케이프 정본(docs/106 §2-5)
+#include <ui/JKUIKit.h>   // 보조 텍스트/액센트 등 공용 부품(docs/120)
 
 #include <imgui_impl_jkwindow.h>
 #include <JKTextAtlas.h>
@@ -849,7 +850,7 @@ void ClientMusicApp::BuildFolderBrowser() {
     //    만들지 않는다).
     const std::string parentPath = music::browse::Parent(browseCwd_);
     if (parentPath.empty()) {
-        ImGui::TextDisabled("(루트 — 상위 없음)");
+        jk::ui::SecondaryTextF("(루트 — 상위 없음)");
     } else {
         ImGui::PushID(1000000000);  // ".." 행과 subdir 행의 id 공간 분리
         if (ImGui::Selectable("..")) browseCwd_ = parentPath;
@@ -887,7 +888,7 @@ void ClientMusicApp::BuildFolderBrowser() {
         const music::browse::DirPage page =
             music::browse::ListSubdirs(browseCwd_);
         if (page.dirs.empty())
-            ImGui::TextDisabled("(하위 폴더 없음)");
+            jk::ui::SecondaryTextF("(하위 폴더 없음)");
         for (size_t k = 0; k < page.dirs.size(); ++k) {
             // 행 사본 선취(P1 수형 재용 — #92 move/삭제 무효화 부류 예방 원장):
             // 클릭 핸들과 툴힌트가 원본 벡터가 아닌 사본을 쓴다. ListSubdirs는
@@ -1457,7 +1458,7 @@ void ClientMusicApp::BuildUi(int w, int h) {
             RequestScan();
         }
         ImGui::SameLine();
-        ImGui::TextDisabled("%d개 폴더", static_cast<int>(dirs_.size()));
+        jk::ui::SecondaryTextF("%d개 폴더", static_cast<int>(dirs_.size()));
         ImGui::SameLine();
         // 이름 필터(브리프 3) — 바뀐 프레임은 입력 이벤트가 게이트에서
         // 이미 낸다(타이핑 = 활동 — 자연 귀결, 조작 없음). MatchFilter는
@@ -1467,7 +1468,7 @@ void ClientMusicApp::BuildUi(int w, int h) {
         ImGui::InputTextWithHint("##filter", "곡명·아티스트 검색", filterBuf_,
                                  sizeof(filterBuf_));
         ImGui::SameLine();
-        ImGui::TextDisabled("%d곡", VisibleTrackCount());
+        jk::ui::SecondaryTextF("%d곡", VisibleTrackCount());
         ImGui::SameLine();
         // 위임 결과 표기(T3 — 라이브러리 status 원문 수형 TextWrapped): 답신
         // 수령 틱의 상태 전환만 채운다(라이브러리와 같은 수형).
@@ -1523,7 +1524,7 @@ void ClientMusicApp::BuildUi(int w, int h) {
                 ImGui::TextUnformatted(
                     "사용자 폴더 (settings music.dirs — 기본 폴더 제외)");
                 if (userDirs_.empty())
-                    ImGui::TextDisabled("사용자 폴더 없음 — 경로를 입력하고 "
+                    jk::ui::SecondaryTextF("사용자 폴더 없음 — 경로를 입력하고 "
                                         "추가하세요");
                 for (size_t k = 0; k < userDirs_.size(); ++k) {
                     // 행 사본 선취(fix r2 — T2 probe 실측 P1 크래시 수리): 관리
@@ -1710,11 +1711,11 @@ void ClientMusicApp::BuildSpatialPanel() {
         ImGui::ProgressBar(
             static_cast<float>(legState_.posSec / legState_.durSec),
             ImVec2(-1.0f, 0.0f), "");
-        ImGui::TextDisabled("진행 %s / %s", posBuf, durBuf);
+        jk::ui::SecondaryTextF("진행 %s / %s", posBuf, durBuf);
     } else if (legState_.active) {
-        ImGui::TextDisabled("진행 %s · 길이 미상", posBuf);
+        jk::ui::SecondaryTextF("진행 %s · 길이 미상", posBuf);
     } else if (legState_.posSec > 0.0 || legState_.durSec > 0.0) {
-        ImGui::TextDisabled("정지 — 최후 위치 %s", posBuf);
+        jk::ui::SecondaryTextF("정지 — 최후 위치 %s", posBuf);
     }
     // 조작 행 — 정지(재생 중만)+모드 토글(POSITIONAL/STEREO — legState_.
     // positional 소비; leg 성립 이력(deviceOk) 있어야).
@@ -1755,7 +1756,7 @@ void ClientMusicApp::BuildSpatialPanel() {
     ImGui::PopItemWidth();
     // D4 표기 1행 정리(I-1 원장 — 리터럴 .vorbis는 decoder 4행 판별에서
     // 거부되므로 표기가 코덱 소속을 정직하게 말한다).
-    ImGui::TextDisabled("%s",
+    jk::ui::SecondaryTextF("%s",
         "지원: mp3 · flac · ogg(vorbis 코덱) · wav — m4a·aac·wma는 vplayer 위임");
 }
 
@@ -2127,7 +2128,7 @@ void ClientMusicApp::BuildTagEditPanel() {
     ImGui::TextUnformatted("태그 편집");
     ImGui::SameLine();
     const std::string fileLabel = LastPathSegment(editPath_);
-    ImGui::TextDisabled("%s", fileLabel.c_str());
+    jk::ui::SecondaryTextF("%s", fileLabel.c_str());
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", editPath_.c_str());  // 전문 = 툴힌트(행 수형)
     // 좌우 분할 — 3 InputText(좌)+미리보기 박스(우 96px). 좌폭 = 남는 폭 −
@@ -2223,16 +2224,16 @@ void ClientMusicApp::BuildTagEditPanel() {
     if (ImGui::Button("취소") && editOpen_) CloseEditor();
     if (scanBusy_ || !canSave) {
         ImGui::SameLine();
-        ImGui::TextDisabled("스캔 중");  // 모호성 해소 (c) — 원문 표기
+        jk::ui::SecondaryTextF("스캔 중");  // 모호성 해소 (c) — 원문 표기
     } else if (!editSaveErr_.empty()) {
         ImGui::SameLine();
         ImGui::TextUnformatted(editSaveErr_.c_str());  // 정직 err 1행
     } else if (!editCoverErr_.empty()) {
         ImGui::SameLine();
-        ImGui::TextDisabled("%s", editCoverErr_.c_str());  // 커버 부재/사유 1행
+        jk::ui::SecondaryTextF("%s", editCoverErr_.c_str());  // 커버 부재/사유 1행
     } else if (!editCoverSel_.empty()) {
         ImGui::SameLine();
-        ImGui::TextDisabled("커버: %s", LastPathSegment(editCoverSel_).c_str());
+        jk::ui::SecondaryTextF("커버: %s", LastPathSegment(editCoverSel_).c_str());
     }
 }
 
@@ -2249,7 +2250,7 @@ void ClientMusicApp::BuildCoverPicker() {
         ImGui::SetTooltip("%s", pickCwd_.c_str());
     const std::string parentPath = music::browse::Parent(pickCwd_);
     if (parentPath.empty()) {
-        ImGui::TextDisabled("(루트 — 상위 없음)");
+        jk::ui::SecondaryTextF("(루트 — 상위 없음)");
     } else {
         ImGui::PushID(2000000000);  // ".."·하위 폴더·이미지 행의 id 공간 분리
         if (ImGui::Selectable("..")) pickCwd_ = parentPath;
@@ -2266,7 +2267,7 @@ void ClientMusicApp::BuildCoverPicker() {
         const music::browse::DirPage page = music::browse::ListSubdirs(pickCwd_);
         const std::vector<std::string> files = ListCoverFiles(pickCwd_);
         if (page.dirs.empty() && files.empty())
-            ImGui::TextDisabled("(하위 폴더 없음 — 이미지 없음)");
+            jk::ui::SecondaryTextF("(하위 폴더 없음 — 이미지 없음)");
         // 하위 폴더 행 — 클릭 = 진입(JoinDir 원문 소비; 행 사본 선취+dest
         // 선계산 — BuildFolderBrowser의 I1 fix r1 수형 통일).
         for (size_t k = 0; k < page.dirs.size(); ++k) {
@@ -2369,8 +2370,18 @@ void ClientMusicApp::BuildTrackTable() {
         for (size_t r = 0; r < tracks_.size(); ++r) {
             const music::Track& t = tracks_[r];
             if (!music::MatchFilter(t, filter)) continue;  // 열외만(D5)
+            // 재생 상태 배지(docs/120 §9-4): leg로 재생 중인 행은 액센트
+            // 토큰(selectionBg)의 옅은 면 + 커버 셀 좌측 3px 바로 표시한다.
+            // 위임(vplayer) 재생은 앱이 경로를 모르므로 해당 없음(정직).
+            const auto& thm = jk::theme::current();
+            const bool playingRow =
+                legState_.active && legState_.path == t.full;
             ImGui::PushID(static_cast<int>(r));
             ImGui::TableNextRow();
+            if (playingRow) {
+                ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0,
+                                       jk::ui::KitColor(thm.selectionBg, 48));
+            }
             ImGui::TableSetColumnIndex(0);
             // ---- 커버 셀(T3) — 32px 박스(자리표시 face/outline은 테마
             // launcher 셀 토큰 — 갤러리 placeholder 원존 토큰 수형). 컬:
@@ -2383,7 +2394,6 @@ void ClientMusicApp::BuildTrackTable() {
             if (rowTop < tableDl->GetClipRectMax().y &&
                 rowBot > tableDl->GetClipRectMin().y)
                 view = RowCover(t);
-            const auto& thm = jk::theme::current();
             const ImVec2 cellQ{ cellP.x + 32.0f, cellP.y + 32.0f };
             tableDl->AddRectFilled(cellP, cellQ,
                                    IM_COL32(thm.launcherCellFace.r,
@@ -2400,6 +2410,11 @@ void ClientMusicApp::BuildTrackTable() {
                 }
             }
             ImGui::Dummy(ImVec2(32.0f, 32.0f));  // 셀 진행 — 박스 높이 소유
+            if (playingRow) {
+                tableDl->AddRectFilled(
+                    cellP, ImVec2(cellP.x + 3.0f, cellP.y + 32.0f),
+                    jk::ui::KitColor(thm.selectionBg), 2.0f);
+            }
             // 곡명(아티스트) 합성 셀 — 폴백 라벨 원문(D3). 툴팁 = Track.full
             // 절대경로 원문(fix r1 I-3 문언 — 경로 원문 보존·구현 원존).
             ImGui::TableSetColumnIndex(1);
@@ -2430,7 +2445,7 @@ void ClientMusicApp::BuildTrackTable() {
                     ImGui::SetTooltip("태그 편집 — 제목·아티스트·앨범·"
                                       "커버아트");
             } else {
-                ImGui::TextDisabled("-");
+                jk::ui::SecondaryTextF("-");
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("태그 쓰기 미지원 포맷(v1 — mp3·flac·"
                                       "ogg·wav)");
@@ -2449,7 +2464,7 @@ void ClientMusicApp::BuildTrackTable() {
                     ImGui::SetTooltip("%s",
                                       "spatial leg로 재생(POSITIONAL HRTF)");
             } else {
-                ImGui::TextDisabled("-");
+                jk::ui::SecondaryTextF("-");
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("미지원 포맷 — vplayer 위임으로 재생");
             }
