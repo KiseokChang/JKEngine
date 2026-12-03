@@ -82,6 +82,9 @@ void ClientFilesApp::OnInit() {
     // 한국어 폰트 리졸러 계약(docs/63 §4.1) 승계 — 빈 해석은 커스텀 폰트
     // 스킵(내장 기본 글리프; 하드코딩 malgun은 리눅스 AddFont assert 사망).
     koreanFont_ = jk::text::AddImGuiKoreanFont(io.Fonts);
+    // 10-foot/터치: 더블탭 간격은 마우스보다 길다 — ListRow의 열기(더블클릭)
+    // 인식 창을 0.60s로 넓힌다(ImGui 기본 0.30s — 폰 더블탭이 놓치기 쉽다).
+    io.MouseDoubleClickTime = 0.60f;
     // 초기 경로: C 드라이브 루트(스펙 §2.3 — 절대 경로 필수).
     // [2026-11-25 감사] 초기 경로가 Windows "C:\" 하드코딩이라 폰에서는 빈 목록
     // 이었다 → 플랫폼별 기본 루트(Android=/sdcard, 그 외=C:\).
@@ -171,6 +174,7 @@ void ClientFilesApp::ApplyReply(Query kind, const std::string& json) {
     jk::agent::AgentJson r(json);
     if (kind == Query::List) {
         entries_.clear();
+        selectedRow_ = -1;   // 새 목록 = 이전 행 선택 무효(ListRow 계약)
         listCapped_ = false;
         if (!r.ok()) {
             // bad_path/not_found — status줄로 표면화(목록은 유지).
@@ -303,6 +307,42 @@ void ClientFilesApp::BuildUi(int w, int h) {
 
 void ClientFilesApp::BuildBrowser(int leftW) {
     ImGui::BeginGroup();
+
+    // 경로 이동은 한 곳으로 모은다 — 버튼/Enter/행 열기/빈 상태 버튼이 같은
+    // 선택 초기화(selectedRow_ = -1)와 재조회를 공유한다.
+    auto listPath = [this](const std::string& path) {
+        std::snprintf(pathBuf_, sizeof(pathBuf_), "%s", path.c_str());
+        selectedRow_ = -1;
+        SendQuery("files_list",
+                  "{\"path\":\"" + EscapeJson(path) + "\"}", Query::List);
+    };
+    auto parentOf = [](std::string p) {
+        // 뒤에서 첫 구분자 제거 — "C:\" 루트면 유지.
+        while (!p.empty() && (p.back() == '\\' || p.back() == '/')) {
+            p.pop_back();   // 끝 구분자 1회 제거
+            break;
+        }
+        const size_t slash = p.find_last_of("\\/");
+        if (slash == std::string::npos || slash < 2) {
+            char root[8];
+            std::snprintf(root, sizeof(root), "%c:\\", p.empty() ? 'C' : p[0]);
+            return std::string(root);
+        }
+        return p.substr(0, slash) + "\\";
+    };
+    auto goUp = [&]() { listPath(parentOf(std::string(pathBuf_))); };
+    auto openEntry = [&](const FileEntryUi& e) {
+        const std::string child = JoinPath(e.name);
+        if (e.dir) {
+            listPath(child);
+        } else {
+            SendQuery("files_read",
+                      "{\"path\":\"" + EscapeJson(child) + "\"}",
+                      Query::Read);
+            prevName_ = e.name;
+        }
+    };
+
     const bool goEnter = ImGui::InputText("##path", pathBuf_,
                                           sizeof(pathBuf_)) &&
                           ImGui::IsItemFocused() &&
@@ -311,65 +351,43 @@ void ClientFilesApp::BuildBrowser(int leftW) {
     const bool upClicked = ImGui::Button(koreanFont_ ? "상위" : "up");
     ImGui::SameLine();
     const bool goClicked = ImGui::Button(koreanFont_ ? "이동" : "go");
-    if (goEnter || goClicked) {
-        SendQuery("files_list",
-                  "{\"path\":\"" + EscapeJson(std::string(pathBuf_)) + "\"}",
-                  Query::List);
-    }
-    if (upClicked) {
-        // 뒤에서 첫 구분자 제거 — "C:\" 루트면 유지.
-        std::string p = pathBuf_;
-        while (!p.empty() && (p.back() == '\\' || p.back() == '/')) {
-            p.pop_back();   // 끝 구분자 1회 제거
-            break;
-        }
-        const size_t slash = p.find_last_of("\\/");
-        if (slash == std::string::npos || slash < 2) {
-            std::snprintf(pathBuf_, sizeof(pathBuf_), "%c:\\", p.empty()
-                                                               ? 'C'
-                                                               : p[0]);
-        } else {
-            std::snprintf(pathBuf_, sizeof(pathBuf_), "%s\\",
-                          p.substr(0, slash).c_str());
-        }
-        SendQuery("files_list",
-                  "{\"path\":\"" + EscapeJson(std::string(pathBuf_)) + "\"}",
-                  Query::List);
-    }
+    if (goEnter || goClicked) listPath(std::string(pathBuf_));
+    if (upClicked) goUp();
+
     if (ImGui::BeginChild("filelist",
                           ImVec2((float)leftW, -ImGui::GetFrameHeightWithSpacing() * 2),
                           ImGuiChildFlags_Borders)) {
+        if (selectedRow_ >= static_cast<int>(entries_.size())) selectedRow_ = -1;
         for (size_t i = 0; i < entries_.size(); ++i) {
             const FileEntryUi& e = entries_[i];
             ImGui::PushID(static_cast<int>(i));
-            const std::string label =
-                (e.dir ? "[DIR] " : "      ") + e.name;
-            if (ImGui::Selectable(label.c_str(), false,
-                                  ImGuiSelectableFlags_AllowDoubleClick)) {
-                if (e.dir) {
-                    const std::string child = JoinPath(e.name);
-                    std::snprintf(pathBuf_, sizeof(pathBuf_), "%s",
-                                  child.c_str());
-                    SendQuery("files_list", "{\"path\":\"" +
-                                                EscapeJson(child) + "\"}",
-                              Query::List);
-                } else {
-                    const std::string child = JoinPath(e.name);
-                    SendQuery("files_read", "{\"path\":\"" +
-                                                EscapeJson(child) + "\"}",
-                              Query::Read);
-                    prevName_ = e.name;
-                }
-            }
+            // 행 클릭 = 선택, 더블클릭 = 열기(docs/120 §5 ListRow 계약).
+            const std::string sub =
+                e.dir ? (koreanFont_ ? "폴더" : "folder")
+                      : FmtSize(e.size) + (koreanFont_ ? " · 파일" : " · file");
+            const bool clicked = jk::ui::ListRow(
+                e.name.c_str(), sub.c_str(),
+                static_cast<int>(i) == selectedRow_);
+            if (clicked) selectedRow_ = static_cast<int>(i);
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("%s%s", e.dir ? "dir" : "file",
                                   e.dir ? "" : (std::string(" ") +
                                                 FmtSize(e.size)).c_str());
             }
+            if (ImGui::IsItemHovered() &&
+                ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                openEntry(e);
             ImGui::PopID();
         }
         if (entries_.empty()) {
-            jk::ui::SecondaryText(koreanFont_ ? "(비어 있음)" : "(empty)");
+            // 빈 상태 = 이유와 행동을 말한다 — 부품이 버튼 클릭을 돌려준다.
+            const bool goUpClicked = jk::ui::EmptyState(
+                koreanFont_ ? "폴더가 비어 있습니다"
+                            : "This folder is empty",
+                koreanFont_ ? "다른 폴더를 선택하거나 경로를 입력하세요"
+                            : "Pick another folder or type a path",
+                koreanFont_ ? "상위로" : "up");
+            if (goUpClicked) goUp();
         }
         if (listCapped_ && !entries_.empty()) {
             jk::ui::SecondaryText(koreanFont_
@@ -380,9 +398,7 @@ void ClientFilesApp::BuildBrowser(int leftW) {
     ImGui::EndChild();
     ImGui::SameLine();
     if (ImGui::Button(koreanFont_ ? "새로고침" : "refresh")) {
-        SendQuery("files_list",
-                  "{\"path\":\"" + EscapeJson(std::string(pathBuf_)) + "\"}",
-                  Query::List);
+        listPath(std::string(pathBuf_));
     }
     ImGui::EndGroup();
 }

@@ -55,6 +55,7 @@ private:
 
     char pathBuf_[260] = {};    // 현재 경로 (편집 가능 — 새로고침으로 이동)
     std::vector<FileEntryUi> entries_;
+    int selectedRow_ = -1;      // 행 선택(ListRow) — 열기는 더블클릭(docs/120)
     bool listCapped_ = false;   // 512행 캡 도달
 
     // 미리보기 (파일 선택 시 files_read).
