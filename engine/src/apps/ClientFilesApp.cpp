@@ -6,6 +6,7 @@
 #include <apps/ClientFilesApp.h>
 #include <text/JKImGuiFont.h>  // ImGui 한글 폰트 정본
 #include <json/JKJson.h>  // JSON 이스케이프 정본(docs/106 §2-5)
+#include <ui/JKUIKit.h>   // 보조 텍스트 등 공용 부품(docs/120)
 
 #include <agent/JKAgentJson.h>
 #include <imgui_impl_jkwindow.h>
@@ -368,11 +369,10 @@ void ClientFilesApp::BuildBrowser(int leftW) {
             ImGui::PopID();
         }
         if (entries_.empty()) {
-            ImGui::TextDisabled("%s", koreanFont_
-                ? "(비어 있음)" : "(empty)");
+            jk::ui::SecondaryText(koreanFont_ ? "(비어 있음)" : "(empty)");
         }
         if (listCapped_ && !entries_.empty()) {
-            ImGui::TextDisabled("%s", koreanFont_
+            jk::ui::SecondaryText(koreanFont_
                 ? "…512행 상한 (상위 디렉터리로 탐색)"
                 : "…512-row cap");
         }
@@ -410,7 +410,7 @@ void ClientFilesApp::BuildPreview() {
         if (!prevName_.empty() && !prevBinary_) {
             ImGui::TextWrapped("%s", prevText_.c_str());
         } else if (!prevName_.empty()) {
-            ImGui::TextDisabled("%s", koreanFont_
+            jk::ui::SecondaryText(koreanFont_
                 ? "(이진 파일 — 미리보기 없음)"
                 : "(binary — no preview)");
         }
@@ -448,7 +448,7 @@ void ClientFilesApp::BuildAuditPanel(int w, int h) {
             ImGui::PopID();
         }
         if (audit_.empty()) {
-            ImGui::TextDisabled("%s", koreanFont_
+            jk::ui::SecondaryText(koreanFont_
                 ? "(에이전트 접근 기록 없음)"
                 : "(no agent access yet)");
         }
