@@ -6,6 +6,7 @@
 #include <apps/ClientNotesApp.h>
 #include <text/JKImGuiFont.h>  // ImGui 한글 폰트 정본
 #include <json/JKJson.h>  // JSON 이스케이프 정본(docs/106 §2-5)
+#include <ui/JKUIKit.h>   // 보조 텍스트 등 공용 부품(docs/120)
 
 #include <agent/JKAgentJson.h>
 #include <imgui_impl_jkwindow.h>
@@ -295,8 +296,8 @@ void ClientNotesApp::BuildCommentsTab() {
             }
             const std::string header = srcBadge + link + " · " +
                                        FmtStamp(r.ts);
-            ImGui::TextColored(ImVec4(0.55f, 0.75f, 0.95f, 1.0f), "%s",
-                               header.c_str());
+            // 리터럴 파랑은 금지(docs/120 §3) — 감사 행 머리도 본문 토큰.
+            ImGui::TextUnformatted(header.c_str());
             ImGui::TextWrapped("%s", r.text.c_str());
             ImGui::SameLine();
             const float right = ImGui::GetWindowWidth() - 30.0f;
@@ -323,7 +324,7 @@ void ClientNotesApp::BuildCommentsTab() {
             ImGui::PopID();
         }
         if (notes_.empty()) {
-            ImGui::TextDisabled("%s", koreanFont_
+            jk::ui::SecondaryText(koreanFont_
                 ? "(비어 있음 — 아래에 코멘트를 남겨보세요)"
                 : "(empty — add a comment below)");
         }
@@ -394,7 +395,7 @@ void ClientNotesApp::BuildBacklogTab() {
                 it.src == "agent" ? (koreanFont_ ? "[에이전트]" : "[agent]")
                                   : (koreanFont_ ? "[사용자]" : "[user]");
             ImGui::TextWrapped("%s", it.title.c_str());
-            ImGui::TextDisabled("%s", srcBadge.c_str());
+            jk::ui::SecondaryText(srcBadge.c_str());
             if (c > 0) {
                 if (ImGui::SmallButton("<")) {
                     const std::string args =
