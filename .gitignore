@@ -129,3 +129,5 @@ engine/tools/probes/*.stackdump
 *.stackdump
 engine/android/**/.cxx/
 engine/android/**/.gradle/
+engine/tmp/
+.superpowers/
