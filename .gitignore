@@ -131,3 +131,8 @@ engine/android/**/.cxx/
 engine/android/**/.gradle/
 engine/tmp/
 .superpowers/
+
+# One-off probe outputs / crash artifacts (2026-12-04)
+*.hprof
+/test_script_*.js
+engine/tools/probes/*.bmp
