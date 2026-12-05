@@ -1,5 +1,7 @@
 # 121 — EmbeddingGemma 2 실측 스파이크: PC + 폰 (2026-12-05)
 
+요약본: 기억창고 `common/embeddinggemma2.md` (I:/progwork/MyMemoryBank)
+
 목적: 갤러리 "사진 객체 검색"에 EmbeddingGemma 2(EG2)를 쓸 수 있는지,
 "여러 객체 중 하나" 질의가 되는지, 폰에서 실제로 돌아가는지를 **실측**으로 판정.
 
