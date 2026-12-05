@@ -20,6 +20,44 @@ bool IsKindIn(const std::vector<MediaKind>& kinds, MediaKind k) {
     return false;
 }
 
+// 대소문자 무시(ASCII) 부분 일치 — UTF-8 바이트(한글)는 그대로 비교한다.
+bool ContainsFolded(const std::string& hay, const std::string& needle) {
+    if (needle.empty()) return true;
+    if (hay.size() < needle.size()) return false;
+    for (std::size_t i = 0; i + needle.size() <= hay.size(); ++i) {
+        bool same = true;
+        for (std::size_t j = 0; j < needle.size(); ++j) {
+            unsigned char a = static_cast<unsigned char>(hay[i + j]);
+            unsigned char b = static_cast<unsigned char>(needle[j]);
+            if (a >= 'A' && a <= 'Z') a = static_cast<unsigned char>(a - 'A' + 'a');
+            if (b >= 'A' && b <= 'Z') b = static_cast<unsigned char>(b - 'A' + 'a');
+            if (a != b) { same = false; break; }
+        }
+        if (same) return true;
+    }
+    return false;
+}
+
+// 공백 구분 토큰 AND — 모든 토큰이 path에 있어야 통과. 빈 토큰은 무시.
+bool TextMatchesPath(const std::string& path, const std::string& text) {
+    std::size_t i = 0;
+    while (i < text.size()) {
+        while (i < text.size() &&
+               (text[i] == ' ' || text[i] == '\t' || text[i] == '\n' ||
+                text[i] == '\r'))
+            ++i;
+        const std::size_t start = i;
+        while (i < text.size() && !(text[i] == ' ' || text[i] == '\t' ||
+                                    text[i] == '\n' || text[i] == '\r'))
+            ++i;
+        if (i > start) {
+            const std::string token = text.substr(start, i - start);
+            if (!ContainsFolded(path, token)) return false;
+        }
+    }
+    return true;
+}
+
 bool IsIdIn(const std::vector<std::uint32_t>& ids, std::uint32_t id) {
     for (std::uint32_t v : ids) {
         if (v == id) return true;
@@ -173,6 +211,7 @@ MediaQueryResult MediaStore::Query(const MediaQuery& q) const {
         if (!by_ids && !q.kinds.empty() && !IsKindIn(q.kinds, m.kind)) continue;
         if (!q.source_ids.empty() && !IsIdIn(q.source_ids, m.source_id)) continue;
         if (by_ids && !IsIdIn(q.ids, m.id)) continue;
+        if (!by_ids && !q.text.empty() && !TextMatchesPath(m.path, q.text)) continue;
         picked.push_back(&m);
     }
 

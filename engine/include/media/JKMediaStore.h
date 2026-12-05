@@ -39,6 +39,10 @@ struct MediaQuery {
     Sort sort = Sort::CapturedDesc;
     std::uint64_t cursor = 0;  // offset(0부터)
     std::uint32_t limit = 200; // 기본 200, Query에서 [1,500]으로 클램프(0 → 200)
+    // 텍스트 검색(2026-12-05): 공백 구분 토큰 AND, path(파일명 포함)에
+    // 대소문자 무시(ASCII) 부분 일치. 최대 256바이트 — 초과는 파싱 fail-closed.
+    // ids 직접 조회 모드는 텍스트를 무시한다(kinds/sort와 같은 우회 계약).
+    std::string text;
 };
 
 struct MediaQueryResult {

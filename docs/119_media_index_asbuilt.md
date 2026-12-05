@@ -403,3 +403,19 @@ delta 6→5→2→0→0). 당시 `uistall.log`에는 총량만 남아 어느 단
 낮게) — 코어가 스톨 행을 쓰는 순간에는 반드시 단계 분해가 동반된다. 재발하면
 `init`/`thumb`/`build`/`draw` 중 어느 쪽인지 첫 실패 실행에서 바로 판정할 수
 있다.
+
+### 8.11 갤러리 텍스트 검색 P1 (2026-12-05)
+
+의미 검색 스펙(docs/superpowers/specs/2026-12-05-gallery-semantic-search-design.md)의
+P1 — ML 없이 **파일명·경로 검색**을 먼저 붙였다.
+
+- `MediaQuery.text`: 공백 구분 토큰 **AND**, path(파일명 포함) 대소문자 무시(ASCII)
+  부분 일치, 한글은 UTF-8 바이트 부분 일치, 최대 256B(초과 fail-closed).
+  `ids` 직접 조회는 kinds/sort와 같이 텍스트를 우회한다(기존 계약).
+- 갤러리 UI: 칩 아래 **검색 행**(파일명·경로) — 편집 350ms 디바운스, Enter 즉시,
+  적용 시 `결과 N개` + [지우기]. 0건은 "검색 결과 없음 / [검색 지우기]" 빈 상태
+  (소스 권한/스캔 안내보다 우선 — 사용자의 의도된 조건을 정직하게 표시).
+- 검증: 셀프테스트 media-2i(대소문자·토큰 AND·한글·ids 우회)·2j(JSON 왕복·256
+  거부) 포함 **1,130 PASS / 0 failure**. `probe_media_index` 1b-search-*(match/
+  case/none) ×2 ALL PASS. 엔진 캡처로 UI와 0건 빈 상태 실측(잠금 세션에서도).
+- 다음: P2 온디바이스 검출 태그, P3 EG2 벡터(PC/야간 배치) + RRF.

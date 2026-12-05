@@ -237,6 +237,7 @@ void ClientGalleryApp::SendListPage(bool includeSources, std::uint64_t cursor,
         q.kinds = {media::MediaKind::Image};
     else if (filter_ == Filter::Videos)
         q.kinds = {media::MediaKind::Video};
+    q.text = queryText_;  // 빈 문자열 = 검색 없음(JSON에서도 부재)
 
     const std::uint32_t id = nextQueryId_++;
     queryMeta_[id] = QueryMeta{epoch, includeSources};
@@ -377,6 +378,19 @@ void ClientGalleryApp::OnIdle() {
     PumpMedia();
     DrainThumbResults();
     const Uint32 now = SDL_GetTicks();
+    // 검색 디바운스(350ms) — 타이핑마다 서버 쿼리를 보내지 않는다.
+    if (searchApplyAtMs_ != 0 &&
+        static_cast<std::int32_t>(now - searchApplyAtMs_) >= 0) {
+        searchApplyAtMs_ = 0;
+        std::string t(searchBuf_);
+        const std::size_t b = t.find_first_not_of(" \t\r\n");
+        const std::size_t e = t.find_last_not_of(" \t\r\n");
+        t = (b == std::string::npos) ? std::string() : t.substr(b, e - b + 1);
+        if (t != queryText_) {
+            queryText_ = std::move(t);
+            StartListQuery();
+        }
+    }
     if (eventResync_ && inFlight_ == 0) {
         eventResync_ = false;
         StartListQuery();
@@ -790,7 +804,9 @@ void ClientGalleryApp::BuildUi(int w, int h) {
             const ImVec2 winPos = ImGui::GetWindowPos();
             const float leftX = winPos.x + 12.0f;
             const float rightX = winPos.x + static_cast<float>(w) - 12.0f;
-            const float barY = winPos.y + top + 50.0f;
+            // 검색 행(32px+여백)만큼 본문을 내린다 — BuildTopBar가 칩 아래에
+            // 검색 입력을 그린다.
+            const float barY = winPos.y + top + 84.0f;
             if (scanning_) {
                 // 2px 진행 바 — 바닥 트랙은 셀 면, 채움은 selectionBg.
                 dl->AddRectFilled(ImVec2(leftX, barY), ImVec2(rightX, barY + 2.0f),
@@ -883,6 +899,13 @@ void ClientGalleryApp::BuildUi(int w, int h) {
                 BuildEmptyState("불러오는 중",
                                 "미디어 인덱스에 연결하고 있습니다", nullptr,
                                 EmptyAction::None);
+            } else if (visible.empty() && !queryText_.empty()) {
+                // 검색은 사용자의 의도된 조건 — 소스 접근/스캔 상태보다 우선해
+                // "0건"을 정직하게 말한다(권한 안내로 덮이면 검색이 깨진 것처럼
+                // 보인다).
+                BuildEmptyState("검색 결과 없음",
+                                "다른 단어로 검색하거나 조건을 지우세요",
+                                "검색 지우기", EmptyAction::ClearSearch);
             } else if (sources_.empty() && items_.empty() && !scanning_) {
                 BuildEmptyState("사진 폴더가 없습니다",
                                 "폴더를 추가하면 사진이 여기에 모입니다",
@@ -962,6 +985,34 @@ void ClientGalleryApp::BuildTopBar(int /*w*/) {
     ImGui::SameLine(folderX);
     ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, btnY));
     if (ImGui::Button("폴더", ImVec2(btnW, 32.0f))) openFolderPopup_ = true;
+
+    // 검색 행(칩 아래) — 파일명·경로 토큰 AND. 편집 = 350ms 디바운스,
+    // Enter = 즉시. 적용된 검색어가 있으면 결과 수 + [지우기].
+    ImGui::SetCursorPos(ImVec2(12.0f, ImGui::GetCursorPosY() + 6.0f));
+    const float availW = ImGui::GetContentRegionAvail().x;
+    const float searchW = std::min(320.0f, availW - 150.0f);
+    ImGui::SetNextItemWidth(searchW > 80.0f ? searchW : 80.0f);
+    const bool edited = ImGui::InputTextWithHint(
+        "##gsearch", "파일명·경로 검색", searchBuf_, sizeof(searchBuf_));
+    if (edited) {
+        searchApplyAtMs_ = SDL_GetTicks() + 350;
+        frameDirty_ = true;
+    }
+    if (ImGui::IsItemFocused() && ImGui::IsKeyPressed(ImGuiKey_Enter, false))
+        searchApplyAtMs_ = SDL_GetTicks();  // Enter = 즉시 적용
+    if (queryText_.empty() && searchBuf_[0] == '\0') return;
+    ImGui::SameLine();
+    char countBuf[48];
+    std::snprintf(countBuf, sizeof(countBuf), "결과 %u개", totalEstimate_);
+    jk::ui::SecondaryText(countBuf);
+    ImGui::SameLine();
+    if (ImGui::SmallButton("지우기")) {
+        searchBuf_[0] = '\0';
+        queryText_.clear();
+        searchApplyAtMs_ = 0;
+        StartListQuery();
+        frameDirty_ = true;
+    }
 }
 
 void ClientGalleryApp::BuildFolderPopup() {
@@ -1128,6 +1179,12 @@ void ClientGalleryApp::BuildEmptyState(const char* title, const char* hint,
             break;
         case EmptyAction::Retry:
             SendMutate("rescan");  // 권한/오프라인 소스 재시도
+            break;
+        case EmptyAction::ClearSearch:
+            searchBuf_[0] = '\0';
+            queryText_.clear();
+            searchApplyAtMs_ = 0;
+            StartListQuery();
             break;
         case EmptyAction::None:
             break;

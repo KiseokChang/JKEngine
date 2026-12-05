@@ -59,6 +59,7 @@ extern "C" __declspec(dllimport) int __stdcall closesocket(
 #include <fs/JKFs.h>
 #include <media/JKMediaModel.h>  // selftest media-1a~1e — 미디어 모델 순수 규칙(스펙 2026-11-28-media-index-gallery-design §4.3)
 #include <media/JKMediaStore.h>  // selftest media-2a~2e — 인메모리 저장소·쿼리·세대/diff
+#include <media/JKMediaJson.h>   // selftest media-2j — 쿼리 JSON 텍스트 왕복/상한
 #include <media/JKMediaSnapshot.h>  // selftest media-3a~3c — 스냅샷 영속성·손상/스키마 복구
 #include <media/JKMediaMeta.h>  // selftest media-4a1~4a3 — EXIF/MP4 촬영시각 파서(스펙 §4.3)
 #include <media/JKMediaScanner.h>  // selftest media-4a~4d — 스캐너 열거·제외·깊이·취소(스펙 §4.3)
@@ -10368,6 +10369,71 @@ int RunAppSelfTest() {
         MediaQueryResult ri = byId.Query(qi);
         check(ri.items.size() == 1 && ri.items[0].id == v.id,
               "media-2h: ids query ignores kinds/sort");
+    }
+
+    // [2026-12-05 텍스트 검색 P1] 공백 토큰 AND·ASCII 대소문자 무시·한글
+    // 부분 일치·ids 조회는 텍스트 우회.
+    {
+        using namespace jk::media;
+        MediaStore ts;
+        MediaItem cat;
+        cat.id = ts.NextId();
+        cat.path = "Pictures/Cat_01.JPG";
+        cat.kind = MediaKind::Image;
+        cat.captured_at = 3;
+        ts.Upsert(cat);
+        MediaItem dog;
+        dog.id = ts.NextId();
+        dog.path = "Pictures/dog.png";
+        dog.kind = MediaKind::Image;
+        dog.captured_at = 2;
+        ts.Upsert(dog);
+        MediaItem ko;
+        ko.id = ts.NextId();
+        ko.path = "사진/고양이_소파.jpg";
+        ko.kind = MediaKind::Image;
+        ko.captured_at = 1;
+        ts.Upsert(ko);
+
+        MediaQuery q;
+        q.text = "cat";
+        MediaQueryResult tr = ts.Query(q);
+        check(tr.items.size() == 1 &&
+                  tr.items[0].path.find("Cat_01") != std::string::npos,
+              "media-2i: text filter is case-insensitive");
+        q.text = "pictures cat";
+        check(ts.Query(q).items.size() == 1, "media-2i: text tokens are AND");
+        q.text = "고양이";
+        tr = ts.Query(q);
+        check(tr.items.size() == 1 &&
+                  tr.items[0].path.find("고양이") != std::string::npos,
+              "media-2i: korean substring");
+        q.text = "없는단어";
+        check(ts.Query(q).items.empty(), "media-2i: no match = empty");
+        q = MediaQuery{};
+        q.ids = { dog.id };
+        q.text = "cat";
+        check(ts.Query(q).items.size() == 1,
+              "media-2i: ids lookup bypasses text");
+    }
+
+    // [2026-12-05] 쿼리 JSON 텍스트 왕복 + 256바이트 초과 fail-closed.
+    {
+        using namespace jk::media;
+        MediaQuery q;
+        q.text = "고양이 cat";
+        MediaQuery back;
+        check(MediaQueryFromJson(MediaQueryToJson(q), &back) &&
+                  back.text == q.text,
+              "media-2j: query text json roundtrip");
+        const std::string longText(257, 'a');
+        const std::string js =
+            "{\"kinds\":[],\"source_ids\":[],\"ids\":[],"
+            "\"include_trashed\":false,\"resync\":false,"
+            "\"include_sources\":false,\"text\":\"" + longText + "\"}";
+        MediaQuery bad;
+        check(!MediaQueryFromJson(js, &bad),
+              "media-2j: text over 256 rejected");
     }
 
     // [스펙 2026-11-28-media-index-gallery-design §4.5] 스냅샷 영속성 —

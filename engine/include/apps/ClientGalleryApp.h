@@ -72,7 +72,7 @@ protected:
 
 private:
     enum class Filter { All, Images, Videos, Trash };
-    enum class EmptyAction { None, Folder, Retry };
+    enum class EmptyAction { None, Folder, Retry, ClearSearch };
     // 파괴적 동작의 2단 확인(§5.2): 첫 클릭 = 무장, 5초 안의 둘째 클릭 = 실행.
     enum class ConfirmAction { None, Trash, Empty };
 
@@ -168,6 +168,9 @@ private:
     std::uint32_t nextMutateId_ = 0x80000000u;  // ≥ 이 값 = mutate 응답
     int inFlight_ = 0;
     std::uint32_t nextScanQueryMs_ = 0;
+    char searchBuf_[128] = {};        // 입력 버퍼(라이브 편집)
+    std::string queryText_;           // 적용된 검색어(서버 쿼리에 실림)
+    std::uint32_t searchApplyAtMs_ = 0;  // 0 = 대기 없음(디바운스)
     bool eventResync_ = false;
     bool replyHasSources_ = false;  // 현재 OnMediaReply에 소스가 실렸나
     std::unordered_map<std::uint32_t, QueryMeta> queryMeta_;

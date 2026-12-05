@@ -457,6 +457,33 @@ try {
     if ($srcRow) { $srcRowDetail = "sources row=" + $srcRow.path }
     Check "1-source-registered" ($srcRow -ne $null -and $srcRow.user -eq $true) $srcRowDetail
 
+    # --- scenario 1b: text search (2026-12-05 P1) --------------------------
+    # 토큰 AND/대소문자 무시/무매치. 파일명은 b.png(a.png/c.png와 구분).
+    $sr = Invoke-MediaQuery '{"text":"b.png","limit":500}' 5000
+    $srCount = -1
+    $srPath = ""
+    if ($sr -ne $null -and $sr.ok -ne 0) {
+        try {
+            $so1 = $sr.json | ConvertFrom-Json
+            $srCount = @($so1.items).Count
+            if ($srCount -eq 1) { $srPath = $so1.items[0].path }
+        } catch {}
+    }
+    Check "1b-search-match" ($srCount -eq 1 -and ($srPath -like "*b.png")) `
+        ("count=" + $srCount + " path=" + $srPath)
+    $sr2 = Invoke-MediaQuery '{"text":"B.PNG","limit":500}' 5000
+    $sr2Count = -1
+    if ($sr2 -ne $null -and $sr2.ok -ne 0) {
+        try { $so2 = $sr2.json | ConvertFrom-Json; $sr2Count = @($so2.items).Count } catch {}
+    }
+    Check "1b-search-case" ($sr2Count -eq 1) ("count=" + $sr2Count)
+    $sr3 = Invoke-MediaQuery '{"text":"zzz_nomatch_zzz","limit":500}' 5000
+    $sr3Count = -1
+    if ($sr3 -ne $null -and $sr3.ok -ne 0) {
+        try { $so3 = $sr3.json | ConvertFrom-Json; $sr3Count = @($so3.items).Count } catch {}
+    }
+    Check "1b-search-none" ($sr3Count -eq 0) ("count=" + $sr3Count)
+
     # --- scenario 2: rename keeps id ---------------------------------------
     $bId = $null
     if ($w1.items) { foreach ($it in $w1.items) { if ($it.path -like "*b.png") { $bId = $it.id } } }

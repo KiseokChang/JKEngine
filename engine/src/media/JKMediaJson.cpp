@@ -321,6 +321,11 @@ std::string MediaQueryToJson(const MediaQuery& q) {
     out += q.resync ? "true" : "false";
     out += ",\"include_sources\":";
     out += q.include_sources ? "true" : "false";
+    if (!q.text.empty()) {
+        // 부재 = 빈 검색(하위 호환). 256B 상한은 파서가 fail-closed로 검사.
+        out += ",\"text\":";
+        out += jk::json::Quote(q.text);
+    }
     out += ",\"sort\":";
     out += jk::json::Quote(SortName(q.sort));
     out += ",\"cursor\":";
@@ -362,6 +367,11 @@ bool MediaQueryFromJson(const std::string& json, MediaQuery* out) {
     if (!ReadBool(doc, "include_trashed", &q.include_trashed)) return false;
     if (!ReadBool(doc, "resync", &q.resync)) return false;
     if (!ReadBool(doc, "include_sources", &q.include_sources)) return false;
+    if (doc.GetRaw("text", raw)) {
+        std::string text;
+        if (!doc.GetStr("text", text) || text.size() > 256) return false;
+        q.text = std::move(text);
+    }
     if (doc.GetRaw("sort", raw)) {
         std::string name;
         if (!doc.GetStr("sort", name) || !ParseSort(name, &q.sort)) return false;
