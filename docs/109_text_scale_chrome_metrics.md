@@ -100,3 +100,10 @@ inline JKRect ClientRect(const JKRect& win);
 - 검증: 셀프테스트 3b-f/3b-g(데스크톱 무변·터치 44/50) PASS, 전체
   **1,132 PASS / 0 failure**. 폰 육안은 사용자 EYES(DeX FLAG_SECURE로 자동
   캡처 불가).
+
+**배포(2026-12-06)**: `BUILD_SHA=2e7a09c4` APK(60MB) 설치(10:43) — 폰에서
+새 서버/클라 기동 확인(FATAL 0), Gallery 창 복원. DeX 화면은 FLAG_SECURE로
+자동 캡처 불가 → 44px 밴드 육안은 사용자 EYES.
+부수 관찰(백로그): 앱 재시작 후 window 목록의 `pid`가 **이전(좀비) pid**로
+표시되는 메타데이터 스테일 — 실제 클라 프로세스는 새로 스폰됨(ps 실측:
+live pid 신규, 옛 pid는 Z). 표시/추적 결함으로 분리 기록.
