@@ -425,3 +425,14 @@ P1 — ML 없이 **파일명·경로 검색**을 먼저 붙였다.
   메모리 압박 때문에 **증분 네이티브 + `--no-daemon` + `-Xmx1024m` +
   Kotlin `-Xmx768m` + `CMAKE_BUILD_PARALLEL_LEVEL=1`**로 2분 7초에 완료.
   DeX 화면은 `FLAG_SECURE`로 자동 캡처 불가 — 검색 행 육안은 사용자 EYES.
+
+### 8.12 객체 태그 P2 (2026-12-07)
+
+- 스키마: `MediaItem.tags[]`(소문자 COCO 라벨) + `tag_source`(0=없음,1=검출기).
+  JSON/스냅샷 선택 직렬화(부재=빈 태그) — 구 스냅샷 하위 호환.
+- 검색: `MediaQuery.text` 토큰이 **path 또는 태그**와 매칭(대소문자 무시 AND).
+- 파이프: 스캔 교체 후 Android 태그 워커가 태그 없는 이미지를 큐잉 →
+  JNI→MediaPipe 검출(83.9ms/장, docs/122) → `SetTags` + 세대/diff + 스냅샷
+  (5초 스로틀/큐 소진 시). 태그 없음도 `tag_source=1`로 기록(재검출 방지).
+- UI: 갤러리 셀 좌하단 첫 태그 배지.
+- 실기기: 39개 중 36개 태그 기록 확인. 셀프테스트 **1,137 PASS**.

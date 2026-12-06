@@ -66,4 +66,7 @@ dependencies {
     // 승계): 패시키(WebAuthn) opt-in + 원격 디버깅 경계. 패밀리 원존: 의존
     // 최소 규약 유지 — 이 의존은 브라우저 T3 유일].
     implementation("androidx.webkit:webkit:1.14.0")
+    // [P2 2026-12-07] 객체 태그 검출기 — MediaPipe ObjectDetector
+    // (EfficientDet-Lite0, assets/tag_efficientdet_lite0.tflite).
+    implementation("com.google.mediapipe:tasks-vision:0.10.14")
 }

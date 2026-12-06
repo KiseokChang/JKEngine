@@ -86,6 +86,10 @@ public:
     // 휴지통 표시. trashed=true면 trashed_at=now, expires_at=TrashExpiresAt(now).
     // 해제하면 두 시각을 0으로 되돌린다. 없는 id면 false.
     bool SetTrashed(std::uint64_t id, bool trashed, std::int64_t now);
+    // 객체 태그(P2) — 검출기 결과 기록. 동일 값이면 no-op(업데이트/diff 없음).
+    // 없는 id = false. 호출자가 세대 증가/이벤트 큐잉을 소유한다(Upsert 동형).
+    bool SetTags(std::uint64_t id, std::vector<std::string> tags,
+                 std::uint32_t source);
 
     // 제거(휴지통 비우기/소스 소실). swap-remove 후 인덱스를 보정한다.
     bool Remove(std::uint64_t id);

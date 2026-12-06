@@ -43,6 +43,11 @@ JK_WEAK_HOOK int JkVideoCommand(const char* cmd);
 // [2026-11-22] 오디오 진단 — 경로의 소리를 즉시 재생(믹서 경유 없음).
 // 반환 1 = 재생 시작, 0 = 실패. /talk "소리 테스트"가 소비.
 JK_WEAK_HOOK int JkAudioPing(const char* path);
+
+// [2026-12-07 P2] 이미지 객체 태그 — 쉼표 구분 소문자 COCO 라벨을 out에 쓴다.
+// 반환 1 = 검출기 실행 성공(out은 빈 문자열일 수 있음 = 태그 없음),
+// 0 = 실패(미지원/오류). 소비 = jk::media::DetectImageTags.
+JK_WEAK_HOOK int JkDetectTags(const char* path, char* out, int cap);
 }
 
 #endif  // JK_HOOKS_ANDROID_H

@@ -10,6 +10,7 @@
 #include <media/JKMediaJson.h>
 #include <media/JKMediaScanner.h>
 #include <media/JKMediaSnapshot.h>
+#include <media/JKTagDetector.h>
 #include <port/JKCrtShim.h>
 #include <server/JKMediaSources.h>
 #include <text/JKTextConv.h>
@@ -427,6 +428,8 @@ void MediaService::Start(const std::string& stateDir) {
     thumbs_.Start(stateDir_, 1);
     RestartWatcher(std::move(roots));
     scanThread_ = std::thread([this] { ScanLoop(); });
+    StartTagWorker();
+    EnqueueUntaggedImages();  // 복원 스냅샷의 태그 없는 이미지(첫 업데이트)
 }
 
 void MediaService::Stop() {
@@ -439,6 +442,7 @@ void MediaService::Stop() {
     }
     scanCv_.notify_all();
     if (scanThread_.joinable()) scanThread_.join();
+    StopTagWorker();
     thumbs_.Stop();
 
     std::string dir;
@@ -617,6 +621,7 @@ void MediaService::RunScanPass() {
         std::lock_guard<std::mutex> lock(mu_);
         lastSnapshotMs_ = NowMs();
     }
+    EnqueueUntaggedImages();  // 스캔 교체 후 태그 워커 깨우기(P2)
 }
 
 void MediaService::RunIncrementalPass(std::vector<std::string> paths,
@@ -806,6 +811,108 @@ void MediaService::RunIncrementalPass(std::vector<std::string> paths,
     }
     if (requestFull) scanCv_.notify_one();
     if (haveSnap && !stateDir.empty()) SaveSnapshotIfCurrent(std::move(snap));
+    EnqueueUntaggedImages();  // 증분으로 들어온 새 이미지 태그(P2)
+}
+
+// ── 객체 태그 워커(P2, 2026-12-07) ─────────────────────────────────────────
+// Android 전용. 검출 비용 84ms/장(폰 실측, docs/122) — 스캔 교체 뒤 백그라운드로
+// 순차 처리하고, 태그가 도착할 때마다 세대/diff를 올려 앱이 자동 갱신한다.
+void MediaService::StartTagWorker() {
+#if defined(__ANDROID__)
+    if (tagThread_.joinable()) return;
+    tagStop_ = false;
+    tagThread_ = std::thread([this] { TagLoop(); });
+#endif
+}
+
+void MediaService::StopTagWorker() {
+#if defined(__ANDROID__)
+    if (!tagThread_.joinable()) return;
+    {
+        std::lock_guard<std::mutex> lock(tagMutex_);
+        tagStop_ = true;
+    }
+    tagCv_.notify_all();
+    tagThread_.join();
+    {
+        std::lock_guard<std::mutex> lock(tagMutex_);
+        tagQueue_.clear();
+    }
+#endif
+}
+
+void MediaService::EnqueueUntaggedImages() {
+#if defined(__ANDROID__)
+    std::vector<std::uint64_t> ids;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        for (const media::MediaItem& it : store_.Items()) {
+            if (it.kind == media::MediaKind::Image && it.tag_source == 0 &&
+                !it.is_pending)
+                ids.push_back(it.id);
+        }
+    }
+    if (ids.empty()) return;
+    {
+        std::lock_guard<std::mutex> lock(tagMutex_);
+        for (std::uint64_t id : ids) tagQueue_.push_back(id);
+    }
+    tagCv_.notify_one();
+#endif
+}
+
+void MediaService::TagLoop() {
+#if defined(__ANDROID__)
+    for (;;) {
+        std::uint64_t id = 0;
+        {
+            std::unique_lock<std::mutex> lock(tagMutex_);
+            tagCv_.wait(lock, [this] {
+                return tagStop_.load() || !tagQueue_.empty();
+            });
+            if (tagStop_.load()) return;
+            id = tagQueue_.front();
+            tagQueue_.pop_front();
+        }
+        std::string path;
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            const media::MediaItem* it = store_.Get(id);
+            if (it == nullptr || it->tag_source != 0 ||
+                it->kind != media::MediaKind::Image)
+                continue;  // 이미 처리/삭제/비이미지
+            path = it->path;
+        }
+        // 검출은 락 밖 — UI/쿼리를 막지 않는다.
+        std::vector<std::string> tags;
+        if (!media::DetectImageTags(path, &tags))
+            continue;  // 실패 = 태그 미기록(다음 스캔에서 재시도)
+        bool save = false;
+        media::MediaSnapshot snap;
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            const media::MediaItem* it = store_.Get(id);
+            if (it == nullptr || it->tag_source != 0) continue;
+            const std::uint64_t prevGen = store_.generation();
+            // 태그 없음(빈 목록)도 source=1로 기록 — 재검출 루프 방지.
+            if (!store_.SetTags(id, std::move(tags), 1)) continue;
+            store_.BumpGeneration();
+            QueueEventLocked(store_.Since(prevGen));
+            bool queueEmpty = false;
+            {
+                std::lock_guard<std::mutex> qlock(tagMutex_);
+                queueEmpty = tagQueue_.empty();
+            }
+            const std::int64_t now = NowMs();
+            if (now - lastSnapshotMs_ >= 5000 || queueEmpty) {
+                lastSnapshotMs_ = now;
+                snap = MakeSnapshot(&store_);
+                save = true;
+            }
+        }
+        if (save) SaveSnapshotIfCurrent(std::move(snap));
+    }
+#endif
 }
 
 void MediaService::RestartWatcher(std::vector<std::string> roots) {

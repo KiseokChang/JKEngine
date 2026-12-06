@@ -10445,6 +10445,46 @@ int RunAppSelfTest() {
               "media-2j: text over 256 rejected");
     }
 
+    // [2026-12-07 P2 태그] 검색은 path OR tags(토큰 AND), JSON 왕복에 태그가
+    // 실린다. ids 직접 조회는 기존 계약대로 텍스트를 우회한다.
+    {
+        using namespace jk::media;
+        MediaStore ts;
+        MediaItem a;
+        a.id = ts.NextId();
+        a.path = "p/1.jpg";
+        a.tags = {"cat", "couch"};
+        a.tag_source = 1;
+        ts.Upsert(a);
+        MediaItem b;
+        b.id = ts.NextId();
+        b.path = "p/2.jpg";
+        b.tags = {"dog"};
+        b.tag_source = 1;
+        ts.Upsert(b);
+
+        MediaQuery q;
+        q.text = "cat";
+        MediaQueryResult r = ts.Query(q);
+        check(r.items.size() == 1 && r.items[0].path == "p/1.jpg",
+              "media-2k: tag match");
+        q.text = "couch cat";
+        check(ts.Query(q).items.size() == 1, "media-2k: tag tokens AND");
+        q.text = "CAT";
+        check(ts.Query(q).items.size() == 1, "media-2k: tag case-insensitive");
+        q.text = "1.jpg";
+        check(ts.Query(q).items.size() == 1, "media-2k: path still matches");
+
+        MediaQueryResult one;
+        one.items = {a};
+        MediaQueryResult back;
+        check(MediaItemsFromJson(MediaItemsToJson(one), &back) &&
+                  back.items.size() == 1 && back.items[0].tags.size() == 2 &&
+                  back.items[0].tags[0] == "cat" &&
+                  back.items[0].tag_source == 1,
+              "media-2k: tags json roundtrip");
+    }
+
     // [스펙 2026-11-28-media-index-gallery-design §4.5] 스냅샷 영속성 —
     // 원자적 저장(.tmp+rename), UTF-8 경로 왕복, 손상(파스 실패)/미지 스키마
     // 거부(corrupt/schema). 64비트 항목 값은 JSON 문자열로 기록한다

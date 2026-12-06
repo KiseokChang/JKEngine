@@ -1341,6 +1341,23 @@ void ClientGalleryApp::BuildTimeline() {
                                 badgeText, buf);
                 }
 
+                // 객체 태그 배지(P2) — 첫 태그 1개, 좌하단(영상 길이는 우하단).
+                // 태그는 검색어와 같은 소문자 라벨이라 그대로 표시한다.
+                if (!it.tags.empty()) {
+                    const std::string tagLabel =
+                        Ellipsize(font, 11.0f, it.tags[0], cellW * 0.55f);
+                    const ImVec2 ts = font->CalcTextSizeA(
+                        11.0f, FLT_MAX, 0.0f, tagLabel.c_str());
+                    const float bw = ts.x + 12.0f;
+                    const ImVec2 bp(x + 4.0f, cy + cellH - 20.0f);
+                    dl->AddRectFilled(bp, ImVec2(bp.x + bw, bp.y + 16.0f),
+                                      badgeBg, 4.0f);
+                    dl->AddText(font, 11.0f,
+                                ImVec2(bp.x + 6.0f,
+                                       bp.y + (16.0f - ts.y) * 0.5f),
+                                badgeText, tagLabel.c_str());
+                }
+
                 // 파일명 1행 — 셀 폭 말줄임, 호버 툴팁에 전체 경로.
                 const std::string name = FileNameOf(it.path);
                 const std::string clipped =

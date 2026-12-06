@@ -1,7 +1,10 @@
 # 갤러리 객체 태그 P2 구현 플랜 — 2026-12-06
 
 근거: docs/122(검출기 스파이크), docs/superpowers/specs/2026-12-05-gallery-semantic-search-design.md.
-전제: P1(파일명 검색) 완료. 폰 지연 측정은 환경 메모리 확보 후 선행.
+전제: P1(파일명 검색) 완료. 폰 지연 측정 완료(83.9ms/장, docs/122).
+**진행 상태(2026-12-07): Task 1·2·3·4 구현 완료 — 스냅샷 tags[],
+ITagDetector(JNI MediaPipe), 스캔 태그 워커, text가 태그와 매칭 +
+셀 태그 배지. 실기기 39/36 태그 기록. Task 5(프로브 확장)는 후속.**
 
 ## 목표
 

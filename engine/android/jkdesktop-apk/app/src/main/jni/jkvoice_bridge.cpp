@@ -35,6 +35,9 @@ static jclass g_httpClass = nullptr;
 // 진입점이라 FindClass 성립): 훅 3종의 호출마다 getClassLoader
 // .loadClass 30줄 반복 소각 — 실패 시 기존 로더 댄스 폴백.
 static jclass g_browserClass = nullptr;
+// [P2 2026-12-07] 객체 태그 검출기 클래스 캐시(JNI_OnLoad — Java 스레드
+// 진입점이라 FindClass 성립). 태그 워커(std::thread)에서 호출한다.
+static jclass g_tagClass = nullptr;
 
 // 전방 선언(정의는 g_voiceMtx 뒤 — JNI_OnLoad의 주입이 앞서 쓴다).
 static jk::agent::LlmHttpPostResult JkHttpsTransportCall(
@@ -63,6 +66,19 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void*) {
             env->ExceptionClear();
             __android_log_print(ANDROID_LOG_WARN, "jksrv",
                                 "[jkdesk] JkVoice class not found at load");
+        }
+    }
+    if (!g_tagClass) {
+        // P2 객체 태그 — JkTagDetector.detectTags(path). 실패 = 태그 없음
+        // (정직 — DetectImageTags가 false로 남고 다음 스캔에서 재시도).
+        jclass local = env->FindClass("chang/jkdesktop/JkTagDetector");
+        if (local) {
+            g_tagClass = static_cast<jclass>(env->NewGlobalRef(local));
+            env->DeleteLocalRef(local);
+        } else {
+            env->ExceptionClear();
+            __android_log_print(ANDROID_LOG_WARN, "jksrv",
+                                "[jkdesk] JkTagDetector class not found at load");
         }
     }
     if (!g_httpClass) {
@@ -118,6 +134,52 @@ static JNIEnv* AttachTurnEnv() {
 
 static void DetachTurnEnv() {
     if (g_vm) g_vm->DetachCurrentThread();
+}
+
+// --- P2 객체 태그: 네이티브 태그 워커 → Java MediaPipe 검출기 --------------
+// 반환 1 = 검출기 실행 성공(out은 빈 문자열일 수 있음 = COCO 태그 없음),
+// 0 = 실패(클래스/스레드/예외) — 호출자는 태그 미기록으로 재시도한다.
+extern "C" int JkDetectTags(const char* path, char* out, int cap) {
+    if (!g_vm || !g_tagClass || !path || !out || cap <= 0) return 0;
+    JNIEnv* env = nullptr;
+    bool attached = false;
+    const jint got = g_vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
+    if (got == JNI_EDETACHED) {
+        if (g_vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return 0;
+        attached = true;
+    } else if (got != JNI_OK) {
+        return 0;
+    }
+    int result = 0;
+    jmethodID mid = env->GetStaticMethodID(
+        g_tagClass, "detectTags",
+        "(Ljava/lang/String;)Ljava/lang/String;");
+    if (mid) {
+        jstring jPath = env->NewStringUTF(path);
+        if (jPath != nullptr) {
+            jstring jTags = static_cast<jstring>(
+                env->CallStaticObjectMethod(g_tagClass, mid, jPath));
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+            } else if (jTags != nullptr) {
+                const char* utf = env->GetStringUTFChars(jTags, nullptr);
+                if (utf != nullptr) {
+                    const int len = static_cast<int>(std::strlen(utf));
+                    const int copy = (len < cap - 1) ? len : cap - 1;
+                    std::memcpy(out, utf, static_cast<std::size_t>(copy));
+                    out[copy] = '\0';
+                    env->ReleaseStringUTFChars(jTags, utf);
+                    result = 1;  // 감지 성공(빈 문자열 = 태그 없음)
+                }
+                env->DeleteLocalRef(jTags);
+            }
+            env->DeleteLocalRef(jPath);
+        }
+    } else {
+        env->ExceptionClear();
+    }
+    if (attached) g_vm->DetachCurrentThread();
+    return result;
 }
 
 // SetHttpsPostTransport에 심는 C 진입(torch 계약: jk::agent::HttpsPostFn).

@@ -20,6 +20,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace jk::media {
 
@@ -53,6 +54,11 @@ struct MediaItem {
     std::int64_t expires_at = 0;
     bool is_pending = false;       // 500ms 안정화 대기(외부 쓰기)
     std::string poster_key;        // 영상 포스터 캐시 키(없으면 빈값)
+    // 객체 태그(P2, 2026-12-07): 소문자 COCO 라벨, 중복 없음, 최대 20.
+    // tag_source: 0=없음, 1=온디바이스 검출기. 이 필드는 선택 직렬화 —
+    // 구 스냅샷/응답에는 없고, 없으면 빈 태그로 읽는다(하위 호환).
+    std::vector<std::string> tags;
+    std::uint32_t tag_source = 0;
 };
 
 // 스캔 소스(루트 폴더)와 그 건강 상태. status는 UI 칩·에러 문구의 단일 근거다.

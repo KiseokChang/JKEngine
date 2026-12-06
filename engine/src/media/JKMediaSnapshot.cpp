@@ -204,6 +204,19 @@ bool SaveMediaSnapshot(const MediaSnapshot& s, const std::string& path,
         out += it.is_pending ? "1" : "0";
         out += ",\"poster_key\":";
         out += jk::json::Quote(it.poster_key);
+        // 객체 태그(P2) — 선택 필드(빈 태그/0 소스는 생략).
+        if (!it.tags.empty()) {
+            out += ",\"tags\":[";
+            for (std::size_t k = 0; k < it.tags.size(); ++k) {
+                if (k != 0) out += ',';
+                out += jk::json::Quote(it.tags[k]);
+            }
+            out += ']';
+        }
+        if (it.tag_source != 0) {
+            out += ",\"tag_source\":";
+            out += std::to_string(it.tag_source);
+        }
         out += '}';
     }
     out += "],\"next_id\":\"";
@@ -336,6 +349,21 @@ bool LoadMediaSnapshot(const std::string& path, MediaSnapshot* out,
         if (doc.GetArrInt("items", i, "is_pending", iv))
             it.is_pending = (iv != 0);
         doc.GetArrStr("items", i, "poster_key", it.poster_key);  // 선택 필드
+        // 객체 태그(P2) — 선택 필드.
+        std::string tagsRaw;
+        if (doc.GetArrRaw("items", i, "tags", tagsRaw)) {
+            jk::agent::AgentJson tagDoc("{\"t\":" + tagsRaw + "}");
+            int tn = 0;
+            if (tagDoc.ok() && tagDoc.GetArraySize("t", tn) && tn >= 0) {
+                for (int k = 0; k < tn; ++k) {
+                    std::string t;
+                    if (tagDoc.GetArrValStr("t", k, t) && !t.empty())
+                        it.tags.push_back(t);
+                }
+            }
+        }
+        if (doc.GetArrInt("items", i, "tag_source", iv) && iv >= 0)
+            it.tag_source = static_cast<std::uint32_t>(iv);
         loaded.items.push_back(std::move(it));
     }
     *out = std::move(loaded);

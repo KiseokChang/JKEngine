@@ -38,8 +38,9 @@ bool ContainsFolded(const std::string& hay, const std::string& needle) {
     return false;
 }
 
-// 공백 구분 토큰 AND — 모든 토큰이 path에 있어야 통과. 빈 토큰은 무시.
-bool TextMatchesPath(const std::string& path, const std::string& text) {
+// 공백 구분 토큰 AND — 모든 토큰이 path 또는 객체 태그 중 하나에 있어야
+// 통과(대소문자 무시). 빈 토큰은 무시.
+bool TextMatchesItem(const MediaItem& m, const std::string& text) {
     std::size_t i = 0;
     while (i < text.size()) {
         while (i < text.size() &&
@@ -52,7 +53,16 @@ bool TextMatchesPath(const std::string& path, const std::string& text) {
             ++i;
         if (i > start) {
             const std::string token = text.substr(start, i - start);
-            if (!ContainsFolded(path, token)) return false;
+            bool ok = ContainsFolded(m.path, token);
+            if (!ok) {
+                for (const std::string& tag : m.tags) {
+                    if (ContainsFolded(tag, token)) {
+                        ok = true;
+                        break;
+                    }
+                }
+            }
+            if (!ok) return false;
         }
     }
     return true;
@@ -163,6 +173,18 @@ bool MediaStore::SetTrashed(std::uint64_t id, bool trashed, std::int64_t now) {
     return true;
 }
 
+bool MediaStore::SetTags(std::uint64_t id, std::vector<std::string> tags,
+                         std::uint32_t source) {
+    auto found = index_.find(id);
+    if (found == index_.end()) return false;
+    MediaItem& m = items_[found->second];
+    if (m.tag_source == source && m.tags == tags) return true;  // no-op
+    m.tags = std::move(tags);
+    m.tag_source = source;
+    MarkUpdated(id);
+    return true;
+}
+
 bool MediaStore::Remove(std::uint64_t id) {
     auto found = index_.find(id);
     if (found == index_.end()) return false;
@@ -211,7 +233,7 @@ MediaQueryResult MediaStore::Query(const MediaQuery& q) const {
         if (!by_ids && !q.kinds.empty() && !IsKindIn(q.kinds, m.kind)) continue;
         if (!q.source_ids.empty() && !IsIdIn(q.source_ids, m.source_id)) continue;
         if (by_ids && !IsIdIn(q.ids, m.id)) continue;
-        if (!by_ids && !q.text.empty() && !TextMatchesPath(m.path, q.text)) continue;
+        if (!by_ids && !q.text.empty() && !TextMatchesItem(m, q.text)) continue;
         picked.push_back(&m);
     }
 

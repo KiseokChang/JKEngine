@@ -40,6 +40,7 @@
 #include <atomic>
 #include <cstdint>
 #include <condition_variable>
+#include <deque>
 #include <mutex>
 #include <set>
 #include <string>
@@ -190,6 +191,20 @@ private:
     // 다시 쓰면 대량 가져오기에서 디스크 폭주가 난다. 5초에 한 번만 저장하고,
     // 전체 스캔 패스는 항상 저장한다(스펙 §4.7 "변경 N건 또는 유휴"의 v1 근사).
     std::int64_t lastSnapshotMs_ = 0;
+
+    // 객체 태그 워커(P2, 2026-12-07) — 스캔 교체 후 태그 없는 이미지 id를
+    // 큐에 넣고 온디바이스 검출기로 순차 처리한다. Android 전용(데스크톱은
+    // 검출기 없음 — 큐/워커를 만들지 않는다). 태그 없음도 tag_source=1로
+    // 기록해 재검출 루프를 막는다.
+    void StartTagWorker();
+    void StopTagWorker();
+    void TagLoop();
+    void EnqueueUntaggedImages();  // mu_ 안에서 수집 후 tagMutex_ 큐로
+    std::thread tagThread_;
+    std::atomic<bool> tagStop_{false};
+    std::condition_variable tagCv_;
+    std::mutex tagMutex_;
+    std::deque<std::uint64_t> tagQueue_;
 
     media::ThumbService thumbs_;
 };

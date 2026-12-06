@@ -43,6 +43,14 @@ public class MainActivity extends SDLActivity {
     }
 
     @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        // P2 객체 태그 — MediaPipe가 Application Context를 요구한다.
+        // SDLActivity.onCreate(네이티브 부트)보다 먼저 초기화한다.
+        JkTagDetector.init(this);
+        super.onCreate(savedInstanceState);
+    }
+
+    @Override
     protected void onStart() {
         extractAssets();
         super.onStart();

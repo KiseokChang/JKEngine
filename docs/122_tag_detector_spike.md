@@ -74,3 +74,16 @@ float32)으로 동일 11장을 3회씩 추론.
 **판정**: 객체 태그 P2는 폰에서 **비용 문제 없음**. 남은 것은 엔진 통합
 (스냅샷 `tags[]` → `ITagDetector` JNI → 스캔 워커 → `mode=tag`/배지, 플랜
 2026-12-06-gallery-tags-p2.md).
+
+## 7. 폰 통합 실측 (2026-12-07, P2)
+
+- APK에 MediaPipe tasks-vision + EfficientDet-Lite0(assets) 봉입, 네이티브 태그
+  워커가 JNI(`JkDetectTags`)로 `JkTagDetector.detectTags(path)` 호출.
+- SM-F926N 실기기: 엔진 스캔 후 **39개 중 36개 항목에 태그 기록**
+  (`media_index.json`의 `tags`/`tag_source`) — 예: `["traffic light"]`.
+- 함정: 앱을 폰 화면(꺼짐)으로 띄우면 즉시 pause → 엔진 미부팅.
+  **`am start --display 2`(DeX 데스크톱)** 로 기동해야 스캔/태그가 돈다.
+- 스크린샷(UI 화면)에서는 COCO가 UI 요소를 오탐(`traffic light` 등) —
+  실사진 위주 소스에서는 정상. 태그 v1은 COCO 한계를 그대로 노출한다.
+- 검색: 기존 검색어가 **path 또는 태그**와 매칭(토큰 AND) — UI 변경 0.
+  갤러리 셀 좌하단에 첫 태그 배지 표시.
