@@ -3127,6 +3127,10 @@ void JKWindowServer::ReapSpawnedChildren() {
             continue;
         }
         jk::process::CloseHandleLike(it->second);
+        {
+            std::lock_guard<std::mutex> lock(spawnAppMutex_);
+            spawnedAppByPid_.erase(it->first);
+        }
         it = spawnedClients_.erase(it);
     }
 #endif
@@ -6036,6 +6040,10 @@ void JKWindowServer::CleanupDisconnectedClients() {
                         jk::process::CloseHandleLike(sh->second);
                         spawnedClients_.erase(sh);
                     }
+                    {
+                        std::lock_guard<std::mutex> lock(spawnAppMutex_);
+                        spawnedAppByPid_.erase(client->Pid());
+                    }
                     PushAgentEvent(crashed ? "app.crashed" : "window.destroyed",
                                    client->Id(), client->Title(),
                                    client->Pid());
@@ -6096,6 +6104,68 @@ SDL_Texture* JKWindowServer::TextureFromRGBA(const jk::LoadedImage& img, const c
     }
     SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
     return texture;
+}
+
+namespace {
+// posix/Android: 클라 프로세스의 --client/--jkx 인자를 /proc에서 읽는다.
+// Hello pid가 /bin/sh 자식일 수 있어 스폰 pid 맵만으로 못 찾는 경우의 보완.
+// 같은 UID 자식의 cmdline은 앱에서 읽힌다 — 실패 = 빈 문자열.
+std::string ReadProcClientArg(unsigned long pid) {
+#if defined(__linux__) || defined(__ANDROID__)
+    const std::string path = "/proc/" + std::to_string(pid) + "/cmdline";
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (f == nullptr) return std::string();
+    std::string data;
+    char buf[256];
+    std::size_t n = 0;
+    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) data.append(buf, n);
+    std::fclose(f);
+    std::vector<std::string> args;
+    std::size_t start = 0;
+    while (start < data.size()) {
+        const std::size_t end = data.find('\0', start);
+        const std::size_t stop = (end == std::string::npos) ? data.size() : end;
+        args.push_back(data.substr(start, stop - start));
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
+    for (std::size_t i = 0; i + 1 < args.size(); ++i) {
+        if (args[i] == "--client" || args[i] == "--jkx") {
+            std::string v = args[i + 1];
+            if (v.size() >= 2 && (v.front() == '"' || v.front() == '\'') &&
+                v.back() == v.front())
+                v = v.substr(1, v.size() - 2);
+            return v;
+        }
+    }
+    return std::string();
+#else
+    (void)pid;
+    return std::string();
+#endif
+}
+}  // namespace
+
+bool JKWindowServer::FocusExistingAppClientUnsafe(const std::string& app) {
+    if (app.empty()) return false;
+    for (auto& c : clients_) {
+        if (!c || c->IsDisconnected() || c->IsShell() || c->IsControlOnly())
+            continue;
+        std::string key;
+        {
+            std::lock_guard<std::mutex> lock(spawnAppMutex_);
+            auto it = spawnedAppByPid_.find(c->Pid());
+            if (it != spawnedAppByPid_.end()) key = it->second;
+        }
+        if (key.empty()) key = ReadProcClientArg(c->Pid());
+        if (key != app) continue;
+        // 최소화 상태면 복원 후 포커스(WindowActivate 선례).
+        if (compositor_) compositor_->SetLayerVisible(c->Id(), true);
+        FocusClient(c->Id());
+        PushWindowListUnsafe();
+        return true;
+    }
+    return false;
 }
 
 // Launch an arbitrary exe from the server's directory (SpawnClient core).
@@ -6234,6 +6304,10 @@ bool JKWindowServer::SpawnProcess(const char* exeName, const std::string& args,
     // 는 프로세스 핸들만 노출; spawnedClients_ 소유 구조도 void* 그대로 유지 —
     // 이 맵이 자식 hProcess의 소유자이고 어댑터는 장기 레지스트리를 갖지 않는다).
     if (spawned.process) spawnedClients_[spawned.pid] = spawned.process;
+    {
+        std::lock_guard<std::mutex> lock(spawnAppMutex_);
+        spawnedAppByPid_[spawned.pid] = key;
+    }
 
     std::fprintf(stderr, "JKWindowServer: spawned %s %s\n", exeName, args.c_str());
     return true;
@@ -6275,6 +6349,10 @@ bool JKWindowServer::SpawnProcess(const char* exeName, const std::string& args,
         return false;
     }
     if (spawnedP.process) spawnedClients_[spawnedP.pid] = spawnedP.process;
+    {
+        std::lock_guard<std::mutex> lock(spawnAppMutex_);
+        spawnedAppByPid_[spawnedP.pid] = key;
+    }
     std::fprintf(stderr, "JKWindowServer: spawned %s %s\n", exeName,
                  args.c_str());
     return true;

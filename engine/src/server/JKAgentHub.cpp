@@ -1584,11 +1584,19 @@ void JKWindowServer::HandleAgentQuery(JKClientConnection& client,
             if (platformHandled) {
                 // 재생기 위임 완료 — 모듈 스폰/폴백 생략(reply 확정).
             } else if (prefixed || exeDir.empty() || fileExistsFn(dllPath)) {
-                // docs/35: pair the capture overlay with the client that asked
-                // for it (see overlaySpawner_ member comment).
-                pendingSnapSpawnerConnId_ = (app == "snap") ? client.Id() : 0;
-                SpawnClient(app.c_str(), false);
-                reply = "{\"ok\":true}";
+                // 중복 스폰 방지(2026-12-07): 같은 앱의 살아 있는 창이 있으면
+                // 새 창을 띄우지 않고 복원+포커스한다(음성 "갤러리 열어줘" 반복
+                // 실측 — /talk 연발이 Gallery 창을 3개 만들었다).
+                if (FocusExistingAppClientUnsafe(app)) {
+                    reply = "{\"ok\":true,\"focused\":true}";
+                } else {
+                    // docs/35: pair the capture overlay with the client that
+                    // asked for it (see overlaySpawner_ member comment).
+                    pendingSnapSpawnerConnId_ =
+                        (app == "snap") ? client.Id() : 0;
+                    SpawnClient(app.c_str(), false);
+                    reply = "{\"ok\":true}";
+                }
             } else {
                 // app→jkx 폴백 (2026-09-24 폰 눈확인 발각): 워크숍 등 .jkx
                 // 패키지 앱을 스키마의 내장 앱 이름 목록과 혼동해
@@ -1599,18 +1607,24 @@ void JKWindowServer::HandleAgentQuery(JKClientConnection& client,
                 const std::string jkxCandidate =
                     exeDir + "/apps/" + app + ".jkx";
                 if (fileExistsFn(jkxCandidate)) {
-                    const bool spawned =
-                        SpawnClient(jkxCandidate.c_str(), true);
+                    if (FocusExistingAppClientUnsafe(jkxCandidate)) {
+                        reply = "{\"ok\":true,\"focused\":true,"
+                                "\"via\":\"jkx\"}";
+                    } else {
+                        const bool spawned =
+                            SpawnClient(jkxCandidate.c_str(), true);
 #ifdef _WIN32
-                    (void)spawned;     // win32 관측 바이트 보존 — 스폰 실패도
-                    reply = "{\"ok\":true,\"via\":\"jkx\"}";
+                        (void)spawned;  // win32 관측 바이트 보존 — 스폰 실패도
+                        reply = "{\"ok\":true,\"via\":\"jkx\"}";
 #else
-                    // posix(플랜 F5/F7): fromJkx는 v1 프리게이트로 false —
-                    // 거짓 ok:true 대신 실패를 보고한다(posix만).
-                    reply = spawned ? "{\"ok\":true,\"via\":\"jkx\"}"
-                        : std::string("{\"ok\":false,\"error\":\"spawn_failed\","
-                                      "\"jkx\":\"") + jkxCandidate + "\"}";
+                        // posix(플랜 F5/F7): fromJkx는 v1 프리게이트로 false —
+                        // 거짓 ok:true 대신 실패를 보고한다(posix만).
+                        reply = spawned ? "{\"ok\":true,\"via\":\"jkx\"}"
+                            : std::string("{\"ok\":false,\"error\":"
+                                          "\"spawn_failed\",\"jkx\":\"") +
+                                  jkxCandidate + "\"}";
 #endif
+                    }
                 } else {
                     reply = "{\"ok\":false,\"error\":\"unknown_app\",\"app\":\"" +
                             app +
@@ -1653,6 +1667,8 @@ void JKWindowServer::HandleAgentQuery(JKClientConnection& client,
             if (resolved.empty()) {
                 reply = "{\"ok\":false,\"error\":\"unknown_jkx\",\"jkx\":\"" +
                         jkx + "\"}";
+            } else if (FocusExistingAppClientUnsafe(resolved)) {
+                reply = "{\"ok\":true,\"focused\":true}";
             } else {
 #ifdef _WIN32
                 bool spawned = SpawnClient(resolved.c_str(), true);

@@ -385,6 +385,10 @@ private:
     // Returns false when nothing was spawned (throttle skip or CreateProcess
     // failure) — file_open uses this to resolve its parked query at once.
     bool SpawnClient(const char* appName, bool fromJkx = false);
+    // launch_app 중복 스폰 방지(2026-12-07): 같은 앱 키로 스폰한 살아 있는
+    // 클라가 있으면 최소화 복원+포커스하고 true. clientsMutex_ 보유 경로 전용
+    // (HandleAgentQuery 핫 패스 — 자체 락 금지, 레슨 35).
+    bool FocusExistingAppClientUnsafe(const std::string& app);
     // Launch an arbitrary exe from the server's directory (chat MVP: jkchat).
     // Same 500ms throttle as SpawnClient; throttleKey defaults to exeName.
     bool SpawnProcess(const char* exeName, const std::string& args,
@@ -817,6 +821,11 @@ private:
     // disconnecting client can be classified as crashed (non-zero exit) vs
     // graceful (M2b app.crashed detection). void* avoids <windows.h>.
     std::unordered_map<unsigned long, void*> spawnedClients_;
+    // 스폰 pid → SpawnProcess throttleKey(=앱 키). launch_app이 같은 앱의
+    // 기존 창을 찾는 근거 — win32는 pid 일치, posix/Android는 Hello pid가
+    // /bin/sh 자식일 수 있어 /proc/<pid>/cmdline의 --client/--jkx 인자도 본다.
+    std::mutex spawnAppMutex_;
+    std::unordered_map<unsigned long, std::string> spawnedAppByPid_;
 
     // 좀비 reaping 스윕 (docs/78 TX5 관측 — 죽은 클라 ppid=서버 defunct
     // 잔존) 게이트용: 마지막 스윕 시각. posix 전용 스윕 — win32는 프로세스

@@ -221,3 +221,16 @@ Focus(리모컨): 2px 링, 방향키 이동, Enter=활성
 - **jkcontrol 유지 확정**: 폰의 유일한 컨트롤 표면이다(내부 PhoneControlActivity
   판은 2026년 정리에서 폐기됨). 제거 판단 항목은 **닫음**.
 - 문서 정산·main 머지·푸시 완료(`8da9cece`).
+
+## 14. 2026-12-07 — launch_app 중복 창 수형
+
+사용자 갤러리 검증 중 `/talk "gallery 열어줘"`를 반복하면 Gallery 창이 3개까지
+쌓이는 것을 실측. `launch_app`이 500ms 스로틀만 있고 기존 창을 찾지 않았다.
+
+- `SpawnProcess`가 **스폰 pid → 앱 키**를 기록하고, `launch_app`이 같은 키의
+  살아 있는 클라를 찾으면 **최소화 복원 + 포커스** 후
+  `{"ok":true,"focused":true}`로 응답(새 창 없음). win32는 pid 직접,
+  posix/Android는 Hello pid가 `/bin/sh` 자식일 수 있어 `/proc/<pid>/cmdline`의
+  `--client`/`--jkx` 인자도 대조.
+- 범위: 내장 앱·jkx 폴백·경로 jkx 3경로 모두. 클라 소멸/좀비 회수 시 맵 정리.
+- 실측(PC): gallery 2연발 = 1창 + `focused:true`, files 동형. 셀프테스트 1,137 PASS.
