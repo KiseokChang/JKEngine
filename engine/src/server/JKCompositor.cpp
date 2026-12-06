@@ -1,5 +1,7 @@
 #include <server/JKCompositor.h>
 
+#include <JKTextAtlas.h>  // ChromeTitleBarHeight — 터치 밴드 버튼 중앙 정렬
+
 #include "theme/JKTheme.h"
 
 #include <algorithm>
@@ -652,7 +654,10 @@ void JKCompositor::DrawCloseOverlay(const JKCompositorLayer& layer, float scale)
     // fit-scaled layers — Width()*ScaleX() is the on-screen width.
     const SDL_Rect btn{
         static_cast<int>((layer.X() + (layer.Width() - kChromeCloseSize - kChromeCloseMargin) * layer.ScaleX()) * scale),
-        static_cast<int>((layer.Y() + kChromeCloseMargin * layer.ScaleY()) * scale),
+        static_cast<int>((layer.Y() +
+                          ChromeButtonY(jk::text::ChromeTitleBarHeight()) *
+                              layer.ScaleY()) *
+                         scale),
         static_cast<int>(kChromeCloseSize * layer.ScaleX() * scale),
         static_cast<int>(kChromeCloseSize * layer.ScaleY() * scale)
     };
@@ -686,7 +691,10 @@ void JKCompositor::DrawMaximizeButton(const JKCompositorLayer& layer, float scal
         static_cast<int>((layer.X() +
             (layer.Width() - kChromeCloseSize - kChromeCloseMargin -
              kChromeMaximizeGap - kChromeMaximizeSize) * layer.ScaleX()) * scale),
-        static_cast<int>((layer.Y() + kChromeCloseMargin * layer.ScaleY()) * scale),
+        static_cast<int>((layer.Y() +
+                          ChromeButtonY(jk::text::ChromeTitleBarHeight()) *
+                              layer.ScaleY()) *
+                         scale),
         static_cast<int>(kChromeMaximizeSize * layer.ScaleX() * scale),
         static_cast<int>(kChromeMaximizeSize * layer.ScaleY() * scale)
     };

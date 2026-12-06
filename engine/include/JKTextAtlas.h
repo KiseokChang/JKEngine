@@ -141,10 +141,26 @@ inline int ComputeChromeTitleBarHeight(int cellH) {
     return std::max(kLegacyTitleBar, cellH + kTitlePad);
 }
 
+// 터치 표면(Android/DeX) 타이틀 밴드 최소 높이 — 44px 히트 규약(docs/120).
+// 순수 함수로 두어 Windows 셀프테스트가 양 분기를 단정한다(플랫폼 상수는
+// 아래 호출부가 공급 — Android 빌드에서만 true).
+inline int ApplyTitleBarTouchMin(int height, bool touchSurface) {
+    constexpr int kTouchTitleBarMin = 44;
+    return (touchSurface && height < kTouchTitleBarMin) ? kTouchTitleBarMin
+                                                        : height;
+}
+
+#if defined(__ANDROID__)
+constexpr bool kTouchTitleBarSurface = true;
+#else
+constexpr bool kTouchTitleBarSurface = false;
+#endif
+
 // 적용 진실원 — 프로세스 메트릭을 소비한다(GetCellMetrics = 기동 시 settings
 // 직독, 프로세스당 1회 고정 → 재시작 적용 계약 그대로).
 inline int ChromeTitleBarHeight() {
-    return ComputeChromeTitleBarHeight(GetCellMetrics().cellH);
+    return ApplyTitleBarTouchMin(ComputeChromeTitleBarHeight(GetCellMetrics().cellH),
+                                 kTouchTitleBarSurface);
 }
 
 // 앱 본문 상단 오프셋 순수 산식 (T3 fix r1 — 리뷰 Important I-2): ImGui 클라
@@ -160,9 +176,18 @@ inline int ComputeAppContentTopOffset(int cellH) {
     return ComputeChromeTitleBarHeight(cellH) + kContentTopMargin;
 }
 
+// 터치 최소 밴드를 포함한 본문 오프셋 순수 산식(플랫폼 상수는 호출부 공급).
+inline int ComputeAppContentTopOffsetTouch(int cellH, bool touchSurface) {
+    constexpr int kContentTopMargin = 6;
+    return ApplyTitleBarTouchMin(ComputeChromeTitleBarHeight(cellH),
+                                 touchSurface) +
+           kContentTopMargin;
+}
+
 // 적용 진실원 — GetCellMetrics 소비(밴드 산식과 같은 재시작 적용 계약).
 inline int AppContentTopOffset() {
-    return ComputeAppContentTopOffset(GetCellMetrics().cellH);
+    return ComputeAppContentTopOffsetTouch(GetCellMetrics().cellH,
+                                           kTouchTitleBarSurface);
 }
 
 } // namespace text

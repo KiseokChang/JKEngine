@@ -1794,12 +1794,12 @@ bool JKWindowServer::TryChromeGrab(int mx, int my, float scale, int clicks) {
     // 셀 메트릭 연동 산식. s=1.0에서 구 상수 24와 등호 — Windows 히트테스트
     // 존 무변, posix 1.5에서는 클라 밴드(32)와 정합.
     const int titleBarH = jk::text::ChromeTitleBarHeight();
+    const int btnY = ChromeButtonY(titleBarH);  // 터치 밴드에서 세로 중앙
 
     // 1) Close overlay (top-right of the title bar, server-drawn).
     const bool inCloseX = (lx >= w - kChromeCloseSize - kChromeCloseMargin) &&
                           (lx < w - kChromeCloseMargin);
-    const bool inCloseY = (ly >= kChromeCloseMargin) &&
-                          (ly < kChromeCloseMargin + kChromeCloseSize);
+    const bool inCloseY = (ly >= btnY) && (ly < btnY + kChromeCloseSize);
     if (inCloseX && inCloseY) {
         FocusClient(client->Id());
         PushWindowList();  // active highlight follows click focus
@@ -2124,8 +2124,8 @@ void JKWindowServer::UpdateChromeHoverCursor(int mx, int my, float scale) {
             // resize strip.
             const bool inCloseX = (lx >= w - kChromeCloseSize - kChromeCloseMargin) &&
                                   (lx < w - kChromeCloseMargin);
-            const bool inCloseY = (ly >= kChromeCloseMargin) &&
-                                  (ly < kChromeCloseMargin + kChromeCloseSize);
+            const int btnY = ChromeButtonY(jk::text::ChromeTitleBarHeight());
+            const bool inCloseY = (ly >= btnY) && (ly < btnY + kChromeCloseSize);
             const int maxBtnX0 = w - kChromeCloseMargin - kChromeCloseSize -
                                  kChromeMaximizeGap - kChromeMaximizeSize;
             const bool inMaxX = (lx >= maxBtnX0) &&
@@ -2171,10 +2171,10 @@ void JKWindowServer::UpdateCloseHover(int mx, int my, float scale) {
             const int ly = static_cast<int>(std::llround(
                 (my / scale - layer->Y()) / layer->ScaleY()));
             const int w = layer->Width();
+            const int btnY = ChromeButtonY(jk::text::ChromeTitleBarHeight());
             if (lx >= w - kChromeCloseSize - kChromeCloseMargin &&
-                lx < w - kChromeCloseMargin &&
-                ly >= kChromeCloseMargin &&
-                ly < kChromeCloseMargin + kChromeCloseSize) {
+                lx < w - kChromeCloseMargin && ly >= btnY &&
+                ly < btnY + kChromeCloseSize) {
                 id = layer->Id();
             }
         }

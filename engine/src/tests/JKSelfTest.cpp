@@ -4347,6 +4347,15 @@ int RunAppSelfTest() {
         check(jk::text::ComputeAppContentTopOffset(24) == 38,
               "3b-e posix 기본 1.5 앱 상단 오프셋 38 — 본문이 밴드 32와 "
               "겹치지 않는다(I-2 상단 사각지대 해소 산치)");
+        // 3b-f) 터치 표면 최소 밴드 44(docs/120 44px 히트 규약) — 폰(Android)
+        // 전용. 데스크톱 분기는 무변이어야 한다.
+        check(jk::text::ApplyTitleBarTouchMin(32, false) == 32 &&
+                  jk::text::ApplyTitleBarTouchMin(32, true) == 44 &&
+                  jk::text::ApplyTitleBarTouchMin(56, true) == 56,
+              "3b-f 터치 밴드 최소 44 (데스크톱 32 무변·터치 32→44·56 유지)");
+        check(jk::text::ComputeAppContentTopOffsetTouch(24, true) == 50 &&
+                  jk::text::ComputeAppContentTopOffsetTouch(24, false) == 38,
+              "3b-g 터치 본문 오프셋 = 44+6 = 50 (데스크톱 38 무변)");
         // KSSM 쌍 폴백은 반올림 좌표에서 4/9px 오차(8→15px 등 홀수 폭)를
         // 허용한다 — 비트맵 폴백 한계(스펙 fail-safe 명시; 벡터 아틀라스가
         // 정상 경로). 단정치 않고 수용 계약만 여기에 기록한다.

@@ -35,6 +35,14 @@ constexpr int kChromeMaximizeSize = 20;
 constexpr int kChromeMaximizeGap = 2;
 constexpr int kResizeHotspot = 6;
 
+// 닫기/최대화 버튼의 세로 원점 — 밴드 안 세로 중앙. 데스크톱 밴드 24에서는
+// 2(= 기존 kChromeCloseMargin 상단 여백)와 등호, 터치 밴드 44에서는 12로
+// 내려가 버튼이 위에 붙지 않는다. 그리기·히트테스트·호버가 공유한다.
+inline int ChromeButtonY(int titleBarH) {
+    const int y = (titleBarH - kChromeCloseSize) / 2;
+    return y > 0 ? y : 0;
+}
+
 // docs/35: the rubber-band capture overlay's surface title. The server treats
 // a client with this title as chromeless fullscreen: no close overlay, no
 // title-bar drag, and the spawn placement resizes it to the whole desktop.

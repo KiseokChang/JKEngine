@@ -81,3 +81,22 @@ inline JKRect ClientRect(const JKRect& win);
   개수 스탬프, 재추출 = 전체 덮어쓰기.
 - 로그 수출 결함: MediaStore 고정 이름 충돌("Failed to build unique file")
   → Downloads 고정 파일 직접 덮어쓰기(폴백 = 타임스탬프 이름).
+
+## 터치 표면 타이틀 밴드 최소 44px (2026-12-06)
+
+사용자 보고: "폰 앱은 타이틀 바가 너무 좁아요." — 폰(DeX)에서 서버 크롬
+타이틀 밴드는 셀 메트릭 산식(cellH+8, cellH=24 → **32px**)이라 터치
+드래그/탭 대상으로 얇았다.
+
+- `ApplyTitleBarTouchMin(height, touchSurface)`: 터치 표면에서 최소 **44px**
+  (docs/120 44px 히트 규약). 플랫폼 상수 `kTouchTitleBarSurface` =
+  `__ANDROID__`에서만 true — **Windows/데스크톱 밴드 24px 무변**.
+- `ChromeTitleBarHeight()`·`AppContentTopOffset()`가 이 최소를 적용:
+  폰 셀 24 기준 밴드 32→**44**, 앱 본문 오프셋 38→**50**. 클라/서버가 같은
+  헤더 함수를 쓰므로 크롬 히트존·본문 오프셋이 한 값으로 정합.
+- 닫기/최대화 버튼은 밴드 안 **세로 중앙**(`ChromeButtonY(titleBarH)`):
+  데스크톱 24→2(기존 여백과 등호·무변), 폰 44→12. 그리기·히트테스트·호버가
+  같은 함수를 공유.
+- 검증: 셀프테스트 3b-f/3b-g(데스크톱 무변·터치 44/50) PASS, 전체
+  **1,132 PASS / 0 failure**. 폰 육안은 사용자 EYES(DeX FLAG_SECURE로 자동
+  캡처 불가).
