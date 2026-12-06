@@ -57,3 +57,20 @@ EG2 벡터와의 역할 분담을 판정한다. (P1 = 파일명 검색, docs/119
 - MediaPipe Python은 모델당 CPU 가속기를 재등록(로그 소음) — 무해.
 - int8이 항상 빠르지 않다(이 CPU): 모델/백엔드별 실측 필수.
 - COCO에 없는 도메인 객체(나무·만두)는 검출 태그로 해결 불가 — 캡션/벡터 채널 몫.
+
+## 6. 폰 실측 (2026-12-07, SM-F926N Snapdragon 888)
+
+최소 MediaPipe 벤치 앱(Java, `tasks-vision 0.10.14`, EfficientDet-Lite0
+float32)으로 동일 11장을 3회씩 추론.
+
+- **평균 83.9ms/장** (범위 68.8~98.5ms) — PC 74.7ms 대비 약 12% 느림.
+- 검출 결과는 PC와 **완전 등호**: cat 0.60/0.79, car 0.53, person_dog는
+  person 0.45만(개 미검출), bird 0.87, table_food broccoli 0.54, dog_portrait
+  dog 0.39/person 0.80.
+- 규모 환산: **1,000장 ≈ 84초**, 10,000장 ≈ 14분 — 스캔 워커 백그라운드로
+  충분히 실용적(앞선 추정 100~250ms/장보다 훨씬 빠름).
+- 모델/전처리: MediaPipe가 처리(assets 모델, score≥0.30). 앱 크기 64MB(모델 14MB 포함).
+
+**판정**: 객체 태그 P2는 폰에서 **비용 문제 없음**. 남은 것은 엔진 통합
+(스냅샷 `tags[]` → `ITagDetector` JNI → 스캔 워커 → `mode=tag`/배지, 플랜
+2026-12-06-gallery-tags-p2.md).
