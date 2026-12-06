@@ -419,3 +419,9 @@ P1 — ML 없이 **파일명·경로 검색**을 먼저 붙였다.
   거부) 포함 **1,130 PASS / 0 failure**. `probe_media_index` 1b-search-*(match/
   case/none) ×2 ALL PASS. 엔진 캡처로 UI와 0건 빈 상태 실측(잠금 세션에서도).
 - 다음: P2 온디바이스 검출 태그, P3 EG2 벡터(PC/야간 배치) + RRF.
+
+- **폰 배포(2026-12-06)**: P1 포함 APK `BUILD_SHA=7a3562e1`(60MB) 설치(09:37),
+  기동·Gallery 창 생성 확인(로그 `BUILD_SHA=7a3562e1`, FATAL 0). 재빌드는
+  메모리 압박 때문에 **증분 네이티브 + `--no-daemon` + `-Xmx1024m` +
+  Kotlin `-Xmx768m` + `CMAKE_BUILD_PARALLEL_LEVEL=1`**로 2분 7초에 완료.
+  DeX 화면은 `FLAG_SECURE`로 자동 캡처 불가 — 검색 행 육안은 사용자 EYES.
