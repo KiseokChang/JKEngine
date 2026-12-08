@@ -23,6 +23,7 @@
 
 #include <json/JKJson.h>  // 폴더 경로 요청 JSON 인용/이스케이프
 #include <media/JKMediaJson.h>
+#include <media/JKMediaTags.h>  // 한국어 태그 배지 표시(P2)
 #include <port/JKCrtShim.h>
 
 #include <algorithm>
@@ -1344,8 +1345,10 @@ void ClientGalleryApp::BuildTimeline() {
                 // 객체 태그 배지(P2) — 첫 태그 1개, 좌하단(영상 길이는 우하단).
                 // 태그는 검색어와 같은 소문자 라벨이라 그대로 표시한다.
                 if (!it.tags.empty()) {
+                    // 표시는 한국어 별칭(없으면 영어 원문 — 정직).
                     const std::string tagLabel =
-                        Ellipsize(font, 11.0f, it.tags[0], cellW * 0.55f);
+                        Ellipsize(font, 11.0f, media::TagLabelKo(it.tags[0]),
+                                  cellW * 0.55f);
                     const ImVec2 ts = font->CalcTextSizeA(
                         11.0f, FLT_MAX, 0.0f, tagLabel.c_str());
                     const float bw = ts.x + 12.0f;

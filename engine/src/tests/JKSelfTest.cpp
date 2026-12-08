@@ -60,6 +60,7 @@ extern "C" __declspec(dllimport) int __stdcall closesocket(
 #include <media/JKMediaModel.h>  // selftest media-1a~1e — 미디어 모델 순수 규칙(스펙 2026-11-28-media-index-gallery-design §4.3)
 #include <media/JKMediaStore.h>  // selftest media-2a~2e — 인메모리 저장소·쿼리·세대/diff
 #include <media/JKMediaJson.h>   // selftest media-2j — 쿼리 JSON 텍스트 왕복/상한
+#include <media/JKMediaTags.h>   // selftest media-2l — 한국어 태그 별칭/표시
 #include <media/JKMediaSnapshot.h>  // selftest media-3a~3c — 스냅샷 영속성·손상/스키마 복구
 #include <media/JKMediaMeta.h>  // selftest media-4a1~4a3 — EXIF/MP4 촬영시각 파서(스펙 §4.3)
 #include <media/JKMediaScanner.h>  // selftest media-4a~4d — 스캐너 열거·제외·깊이·취소(스펙 §4.3)
@@ -10483,6 +10484,44 @@ int RunAppSelfTest() {
                   back.items[0].tags[0] == "cat" &&
                   back.items[0].tag_source == 1,
               "media-2k: tags json roundtrip");
+    }
+
+    // [2026-12-09 P2] 한국어 태그 별칭 — 질의 "고양이"/"시계"가 영어 라벨과
+    // 매칭하고, 배지 표시는 한국어(미매핑 = 원문). 조사 붙은 질의도 흡수.
+    {
+        using namespace jk::media;
+        MediaStore ts;
+        MediaItem a;
+        a.id = ts.NextId();
+        a.path = "p/a.jpg";
+        a.tags = {"cat"};
+        a.tag_source = 1;
+        ts.Upsert(a);
+        MediaItem b;
+        b.id = ts.NextId();
+        b.path = "p/b.jpg";
+        b.tags = {"clock"};
+        b.tag_source = 1;
+        ts.Upsert(b);
+
+        MediaQuery q;
+        q.text = "고양이";
+        MediaQueryResult r = ts.Query(q);
+        check(r.items.size() == 1 && r.items[0].path == "p/a.jpg",
+              "media-2l: korean tag query (고양이→cat)");
+        q.text = "시계";
+        r = ts.Query(q);
+        check(r.items.size() == 1 && r.items[0].path == "p/b.jpg",
+              "media-2l: korean tag query (시계→clock)");
+        q.text = "고양이가";
+        check(ts.Query(q).items.size() == 1,
+              "media-2l: korean particle absorbed");
+        q.text = "cat";
+        check(ts.Query(q).items.size() == 1, "media-2l: english still matches");
+        check(TagLabelKo("clock") == "시계" &&
+                  TagLabelKo("cat") == "고양이" &&
+                  TagLabelKo("unknown_tag") == "unknown_tag",
+              "media-2l: korean display label");
     }
 
     // [스펙 2026-11-28-media-index-gallery-design §4.5] 스냅샷 영속성 —

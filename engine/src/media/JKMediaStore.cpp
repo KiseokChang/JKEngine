@@ -3,6 +3,7 @@
 // vector + id→index 맵의 동작만 담는다. 플랫폼 I/O·스레드 없음.
 
 #include <media/JKMediaStore.h>
+#include <media/JKMediaTags.h>  // 한국어 태그 매칭(P2, 2026-12-09)
 
 #include <algorithm>
 #include <cstdint>
@@ -56,7 +57,9 @@ bool TextMatchesItem(const MediaItem& m, const std::string& text) {
             bool ok = ContainsFolded(m.path, token);
             if (!ok) {
                 for (const std::string& tag : m.tags) {
-                    if (ContainsFolded(tag, token)) {
+                    // 영어 라벨 직접 일치 + 한국어 별칭("고양이"→cat).
+                    if (ContainsFolded(tag, token) ||
+                        TagMatchesKo(tag, token)) {
                         ok = true;
                         break;
                     }
