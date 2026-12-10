@@ -54,6 +54,8 @@ struct RouteEntry {
     // (D3 — 신설 도구 금지 — v2 후보·리포트 원장행).
     const char* toolApp = "";
     const char* toolName = "";
+    // [2026-12-10 docs/124] DaySummaryRange 행의 회고 기간(일). 0 = 무관.
+    int days = 0;
 };
 
 constexpr RouteEntry kRouteTable[] = {
@@ -168,6 +170,16 @@ constexpr RouteEntry kRouteTable[] = {
     // 좀 해줘") = Info(D1 무인자 강제 정합). **표 끝 배치**(신설 행이 기존 앞
     // 행의 접미 판정을 건드리지 않는 순서 계약 — 2y-⑩ 동형).
     {ChatAction::DaySummary, "오늘 정리해줘", true},
+    // [2026-12-10 docs/124] 하루 정리 심화 — 기간 회고/이력. 모두 exact 행
+    // (D1 무인자 강제 정합 — "지난 7일 정리 좀" 같은 접사 발화는 Info→LLM).
+    // 표 끝 배치(신설 행이 기존 행 접미 판정을 건드리지 않는 2y-⑩ 순서 계약).
+    {ChatAction::DaySummaryRange, "지난 7일 정리해줘", true, "", "", 7},
+    {ChatAction::DaySummaryRange, "지난 일주일 정리해줘", true, "", "", 7},
+    {ChatAction::DaySummaryRange, "이번 주 정리해줘", true, "", "", 7},
+    {ChatAction::DaySummaryRange, "지난 30일 정리해줘", true, "", "", 30},
+    {ChatAction::DaySummaryRange, "지난 한 달 정리해줘", true, "", "", 30},
+    {ChatAction::DaySummaryHistory, "정리 이력", true},
+    {ChatAction::DaySummaryHistory, "요약 이력", true},
 
 };
 
@@ -731,6 +743,7 @@ std::string RouteExact(const std::string& text, ChatAction& out) {
     out.kind = ChatAction::Info;  // fail-closed — 지시는 명중 시에만 채운다
     out.app.clear();
     out.winNum = 0;   // #118 T2 — 번호 화법도 명중 시에만(fail-closed 동형)
+    out.days = 1;     // docs/124 — 기간 회고 명중 시에만 채운다
 
     const std::string norm = NormalizeText(text);
 
@@ -896,6 +909,16 @@ std::string RouteExact(const std::string& text, ChatAction& out) {
             // DaySummary leg가 이 kind를 보고 회고 턴을 굴린다(§3).
             out.kind = ChatAction::DaySummary;
             return "오늘의 활동을 정리해 드립니다.";
+        case ChatAction::DaySummaryRange:
+            // docs/124 — 기간 회고. 기간 값은 표 행 days(명중 행에서만).
+            out.kind = ChatAction::DaySummaryRange;
+            out.days = (hit->days > 0) ? hit->days : 7;
+            return "지난 " + std::to_string(out.days) +
+                   "일간의 활동을 정리해 드립니다.";
+        case ChatAction::DaySummaryHistory:
+            // docs/124 — 저장된 하루 정리 열람(LLM 왕복 0).
+            out.kind = ChatAction::DaySummaryHistory;
+            return "저장된 정리를 보여 드립니다.";
         case ChatAction::Info:
             break;
     }

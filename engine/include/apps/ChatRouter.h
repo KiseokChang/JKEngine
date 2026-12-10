@@ -63,7 +63,13 @@ struct ChatAction {
                 // 미동작): "다/모두/전부" 한정어가 붙은 닫기. jkweb이
                 // list_windows → 창별 close_window로 실행(창 서버 새 도구 0).
                 // LayoutSave 뒤 추가(기존 kind 수치 계보 보존 — 2y-⑲ 동형).
-                CloseAll };
+                CloseAll,
+                // [2026-12-10 docs/124] 하루 정리 심화 — 기간 회고("지난 7일
+                // 정리")와 저장된 정리 이력 열람. DaySummary와 같은 jkweb leg를
+                // 쓰되 읽는 범위/응답이 다르다. CloseAll 뒤 추가(기존 kind 수치
+                // 계보 보존 — 2y-⑲ 동형).
+                DaySummaryRange,
+                DaySummaryHistory };
     Kind kind = Info;   // 도구 지시 종류 — Info만 "지시 없음"의미.
     std::string app;    // Launch·Close의 앱 키(라이브러리 appName 규약 —
                         // alias표 해소). Close 미지정 = ""(포커스 창).
@@ -74,6 +80,9 @@ struct ChatAction {
     // ParseWindowNumberSpeech가 0을 반환하면 라우터가 Info(stub)로 떨어뜨린다
     // (D1 무인자 강제 정합 — "창 0"류 = 배지 부정 = 지시 불성립).
     int winNum = 0;
+    // [2026-12-10 docs/124] DaySummaryRange 전용 — 회고 기간(일). 1 = 하루.
+    // 명중 시에만 채워지고(표 행 days), 나머지 kind는 1로 무관.
+    int days = 1;
     std::string tool;   // #115b T1 — AppTool 전용: app_tool 릴레이 도구 이름
                         // (app도 AppTool에서는 앱 키가 아니라 **릴레이 대상
                         // 네임스페이스** — 도구 단일 진실원 kRouteTable 행의

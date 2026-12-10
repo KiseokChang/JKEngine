@@ -128,6 +128,10 @@ const char* KindName(jk::ChatAction::Kind kind) {
         case jk::ChatAction::AmpkFwd:        return "AmpkFwd";
         case jk::ChatAction::LayoutSave:     return "LayoutSave";  // 셸 2.0 S5
         case jk::ChatAction::CloseAll:       return "CloseAll";    // 전체 닫기
+        case jk::ChatAction::DaySummaryRange:
+            return "DaySummaryRange";                          // docs/124
+        case jk::ChatAction::DaySummaryHistory:
+            return "DaySummaryHistory";                        // docs/124
     }
     return "?";
 }
@@ -483,9 +487,51 @@ std::string HandleTalk(const std::string& body, bool voice, int& code) {
                    "다음 턴에서 다시 시도해 주세요\",\"kind\":\"DaySummary\","
                    "\"app\":\"\",\"server\":\"{\\\"ok\\\":false}\"}";
         }
+        // docs/124 — 성공한 하루 정리는 이력에 남긴다(실패 시 무기록).
+        (void)jk::daysummary::AppendHistory("state", 0, sr.result);
         code = 200;
         return "{\"ok\":true,\"reply\":\"" + JsonEsc(sr.result) +
                "\",\"kind\":\"DaySummary\",\"app\":\"\","
+               "\"server\":\"{\\\"ok\\\":true}\"}";
+    }
+    // [2026-12-10 docs/124] 기간 회고 — 최근 action.days일의 대화/저널로
+    // 같은 회고 턴을 굴린다(엔진 계약 재용, 쓰기 0).
+    if (action.kind == jk::ChatAction::DaySummaryRange) {
+        const std::string rangePrompt = jk::daysummary::BuildRangePrompt(
+            "state", 0, action.days > 0 ? action.days : 7);
+        if (rangePrompt.empty()) {
+            code = 200;
+            return "{\"ok\":true,\"reply\":\"지난 기간의 활동 기록이 아직 "
+                   "없어요 — 며칠 더 사용한 뒤 다시 정리해 드릴게요\","
+                   "\"kind\":\"DaySummaryRange\",\"app\":\"\","
+                   "\"server\":\"{\\\"ok\\\":true}\"}";
+        }
+        jk::agent::JKLlmEngine summaryEng;
+        jk::agent::LlmTurnResult sr;
+        if (!summaryEng.TurnSync(rangePrompt, sr, 120000)
+            || sr.ok == false || sr.result.empty()) {
+            code = 200;
+            return "{\"ok\":true,\"reply\":\"기간 정리를 만들지 못했어요 — "
+                   "다음 턴에서 다시 시도해 주세요\",\"kind\":\"DaySummaryRange\","
+                   "\"app\":\"\",\"server\":\"{\\\"ok\\\":false}\"}";
+        }
+        code = 200;
+        return "{\"ok\":true,\"reply\":\"" + JsonEsc(sr.result) +
+               "\",\"kind\":\"DaySummaryRange\",\"app\":\"\","
+               "\"server\":\"{\\\"ok\\\":true}\"}";
+    }
+    // docs/124 — 정리 이력 열람: LLM 왕복 0, 저장 파일 그대로.
+    if (action.kind == jk::ChatAction::DaySummaryHistory) {
+        const std::string hist = jk::daysummary::RecentHistory("state", 7);
+        code = 200;
+        if (hist.empty()) {
+            return "{\"ok\":true,\"reply\":\"아직 저장된 정리가 없어요 — "
+                   "'오늘 정리해줘'로 한 번 만들면 여기에 쌓입니다\","
+                   "\"kind\":\"DaySummaryHistory\",\"app\":\"\","
+                   "\"server\":\"{\\\"ok\\\":true}\"}";
+        }
+        return "{\"ok\":true,\"reply\":\"" + JsonEsc(hist) +
+               "\",\"kind\":\"DaySummaryHistory\",\"app\":\"\","
                "\"server\":\"{\\\"ok\\\":true}\"}";
     }
     const std::string escKind = KindName(action.kind);

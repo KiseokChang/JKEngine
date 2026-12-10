@@ -2548,6 +2548,20 @@ int RunAppSelfTest() {
             (void)jk::ChatRouterRoute("전부 종료해줘", a);
             check(a.kind == jk::ChatAction::CloseAll,
                   "1n-8c 전체 닫기(전부 종료) = CloseAll");
+            // [2026-12-10 docs/124] 하루 정리 심화 — 기간 회고·이력 exact 행.
+            (void)jk::ChatRouterRoute("지난 7일 정리해줘", a);
+            check(a.kind == jk::ChatAction::DaySummaryRange && a.days == 7,
+                  "1n-ds1 기간 회고(지난 7일) = DaySummaryRange days=7");
+            (void)jk::ChatRouterRoute("지난 한 달 정리해줘", a);
+            check(a.kind == jk::ChatAction::DaySummaryRange && a.days == 30,
+                  "1n-ds2 기간 회고(지난 한 달) = days=30");
+            (void)jk::ChatRouterRoute("정리 이력", a);
+            check(a.kind == jk::ChatAction::DaySummaryHistory,
+                  "1n-ds3 정리 이력 = DaySummaryHistory");
+            // days 필드는 명중 시에만 채워진다(fail-closed — 이전 값 잔류 금지).
+            (void)jk::ChatRouterRoute("정리 이력", a);
+            check(a.days == 1,
+                  "1n-ds4 days는 기간 회고 명중 시에만(다른 kind=1)");
             // Focus 2형 — 트리거 긴 형이 짧은 형에 잡아먹히지 않음(표 순서)
             (void)jk::ChatRouterRoute("창 포커스", a);
             check(a.kind == jk::ChatAction::Focus && a.app.empty(),
@@ -10147,6 +10161,70 @@ int RunAppSelfTest() {
         const std::string none = jk::daysummary::BuildPrompt(
             (base / "nonexistent").string(), 0);
         check(none.empty(), "day-3 state 부재 = 빈 프롬프트(쓰기 0)");
+
+        // [docs/124, 2026-12-10] 기간 회고 — 고정 시각(2026-12-10 12:00 로컬)
+        // 기준 3일 전 포함·10일 전 제외, 저널 ts 필터, ts 없는 행 제외.
+        std::tm fixed{};
+        fixed.tm_year = 2026 - 1900;
+        fixed.tm_mon = 11;
+        fixed.tm_mday = 10;
+        fixed.tm_hour = 12;
+        fixed.tm_isdst = -1;
+        const long long now = static_cast<long long>(std::mktime(&fixed));
+        const std::string d3 =
+            jk::daysummary::TodayStamp(now - 3LL * 86400);
+        const std::string d10 =
+            jk::daysummary::TodayStamp(now - 10LL * 86400);
+        const std::string d0 = jk::daysummary::TodayStamp(now);
+        const bool wroteRange =
+            writeFile(base / "state" / "dialogue" / (d0 + "-030303_web_rd0.jsonl"),
+                      "{\"t\":\"R-today\"}\n") &&
+            writeFile(base / "state" / "dialogue" / (d3 + "-010101_web_rd3.jsonl"),
+                      "{\"t\":\"R-three\"}\n") &&
+            writeFile(base / "state" / "dialogue" / (d10 + "-010101_web_rd10.jsonl"),
+                      "{\"t\":\"R-ten\"}\n") &&
+            writeFile(base / "state" / "use_journal.jsonl",
+                      "{\"ts\":" + std::to_string((now - 10LL * 86400) * 1000) +
+                          ",\"tool\":\"J-out\"}\n"
+                          "{\"ts\":" + std::to_string(now * 1000) +
+                          ",\"tool\":\"J-in\"}\n"
+                          "{\"t\":\"J-nots\"}\n");
+        const std::string r7 = jk::daysummary::BuildRangePrompt(
+            (base / "state").string(), now, 7);
+        check(wroteRange && !r7.empty() &&
+                  r7.find("R-today") != std::string::npos &&
+                  r7.find("R-three") != std::string::npos &&
+                  r7.find("J-in") != std::string::npos &&
+                  r7.find("R-ten") == std::string::npos &&
+                  r7.find("J-out") == std::string::npos &&
+                  r7.find("J-nots") == std::string::npos &&
+                  r7.find("최근 7일") != std::string::npos,
+              "day-4 기간 회고(7일) — 날짜·ts 필터, ts 없는 행 제외");
+        const std::string r1 = jk::daysummary::BuildRangePrompt(
+            (base / "state").string(), now, 1);
+        check(!r1.empty() && r1.find("R-today") != std::string::npos &&
+                  r1.find("R-three") == std::string::npos,
+              "day-5 기간 회고(1일) — 3일 전 파일 제외");
+
+        // 이력 — 성공 정리 append, 최신순 표시, 인용/개행 왕복, 부재 = "".
+        const bool h1 = jk::daysummary::AppendHistory(
+            (base / "state").string(), now, "요약 \"1\"\n둘째 줄");
+        const bool h2 = jk::daysummary::AppendHistory(
+            (base / "state").string(), now, "요약 2");
+        const std::string hist =
+            jk::daysummary::RecentHistory((base / "state").string(), 7);
+        const std::size_t at2 = hist.find("요약 2");
+        const std::size_t at1 = hist.find("요약 \"1\"");
+        check(h1 && h2 && at2 != std::string::npos &&
+                  at1 != std::string::npos && at2 < at1 &&
+                  hist.find("둘째 줄") != std::string::npos &&
+                  hist.find("[2026-12-10]") != std::string::npos,
+              "day-6 정리 이력 — 최신순·이스케이프 왕복·날짜 표기");
+        check(jk::daysummary::RecentHistory(
+                  (base / "nonexistent").string(), 7).empty() &&
+                  !jk::daysummary::AppendHistory(
+                      (base / "state").string(), now, ""),
+              "day-7 이력 부재=\"\", 빈 정리 append 거부");
         fsx::remove_all(base, ec);
     }
 
