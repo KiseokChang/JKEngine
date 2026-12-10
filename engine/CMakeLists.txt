@@ -282,6 +282,8 @@ add_library(jkcore STATIC
     # 하루 정리 친구 v1 회고 프롬프트(스펙 2026-11-07-day-summary) — pure TU.
     # jkweb(/talk DaySummary leg)·셀프테스트 공용(읽기 전용)
     src/apps/DaySummaryPrompt.cpp
+    # 결정적 오케스트레이션 최소 코어(docs/107 §6 MVP, docs/125) — 순수 TU.
+    src/orch/JKOrchCore.cpp
     src/JKVectorFont.cpp
     src/script/JKScriptHost.cpp
     src/script/JKScriptCanvas.cpp

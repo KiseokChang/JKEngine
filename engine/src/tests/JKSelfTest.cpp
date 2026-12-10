@@ -77,6 +77,7 @@ extern "C" __declspec(dllimport) int __stdcall closesocket(
 #include <server/JKAgentPermissions.h>  // selftest 108-3 — 권한 매트릭스 불변식
 #include <JKChromeMetrics.h>  // selftest 109-3 — 크롬 기하 계약 등호
 #include <apps/DaySummaryPrompt.h>  // selftest day-1~3 — 하루 정리 리더
+#include <orch/JKOrchCore.h>       // selftest orch-* — 오케스트레이션 코어
 #include <json/JKJson.h>  // selftest 2-5a~e — 이스케이프 4계약
 #include <text/JKTextUtil.h>  // selftest 2-5f~i — Trim 2계약
 #include <server/JKWindowServer.h>
@@ -10225,6 +10226,143 @@ int RunAppSelfTest() {
                   !jk::daysummary::AppendHistory(
                       (base / "state").string(), now, ""),
               "day-7 이력 부재=\"\", 빈 정리 append 거부");
+        fsx::remove_all(base, ec);
+    }
+
+    // [docs/125, 2026-12-10] 오케스트레이션 최소 코어(docs/107 §6 MVP) —
+    // ①결정 파이프라인 ②레벨(병렬 축) ③출력 계약 ④runId 재개 ⑤결정 원장.
+    {
+        namespace fsx = std::filesystem;
+        namespace orch = jk::orch;
+        const fsx::path base = fsx::temp_directory_path() / "jkselftest_orch";
+        std::error_code ec;
+        fsx::remove_all(base, ec);
+        fsx::create_directories(base, ec);
+        const std::string state = base.string();
+
+        // ① 파스·결정론 위상 순서 — 선언 순서와 무관하게 needs 우선.
+        const std::string specJson =
+            "{\"name\":\"t\",\"steps\":["
+            "{\"id\":\"c\",\"run\":\"echo c\",\"needs\":[\"b\"],"
+            "\"required\":[\"v\"],\"expect\":\"done\"},"
+            "{\"id\":\"a\",\"run\":\"echo a\"},"
+            "{\"id\":\"b\",\"run\":\"echo b\",\"needs\":[\"a\"]}]}";
+        orch::OrchSpec spec;
+        std::string err;
+        const bool parsed = orch::ParseOrchSpec(specJson, &spec, &err);
+        std::vector<std::size_t> order;
+        const bool topo = orch::TopoOrder(spec, &order, &err);
+        check(parsed && topo && order.size() == 3 && spec.steps[order[0]].id == "a" &&
+                  spec.steps[order[1]].id == "b" &&
+                  spec.steps[order[2]].id == "c",
+              "orch-1 파스+결정론 위상 순서(needs 우선, 인덱스 타이브레이크)");
+        std::vector<std::vector<std::size_t>> levels;
+        check(orch::Levels(spec, &levels, &err) && levels.size() == 3 &&
+                  levels[0].size() == 1 && levels[0][0] == 1,
+              "orch-2 레벨(병렬 축) — 깊이별 묶음, 레벨 0 = a");
+
+        // 파스 fail-closed — 순환·중복 id·미지 needs.
+        const std::string cyc =
+            "{\"steps\":[{\"id\":\"a\",\"run\":\"x\",\"needs\":[\"b\"]},"
+            "{\"id\":\"b\",\"run\":\"y\",\"needs\":[\"a\"]}]}";
+        orch::OrchSpec bad;
+        check(!orch::ParseOrchSpec(cyc, &bad, &err),
+              "orch-3a 순환 그래프 = 파스 거부");
+        const std::string dup =
+            "{\"steps\":[{\"id\":\"a\",\"run\":\"x\"},"
+            "{\"id\":\"a\",\"run\":\"y\"}]}";
+        check(!orch::ParseOrchSpec(dup, &bad, &err),
+              "orch-3b 중복 id = 파스 거부");
+        const std::string unknown =
+            "{\"steps\":[{\"id\":\"a\",\"run\":\"x\",\"needs\":[\"zz\"]}]}";
+        check(!orch::ParseOrchSpec(unknown, &bad, &err),
+              "orch-3c 미지 needs = 파스 거부");
+
+        // ③ 검증 — required 키·expect·재시도(첫 실패 → 두 번째 성공).
+        int calls = 0;
+        auto flaky = [&calls](const orch::OrchStep& s, std::string* out,
+                              std::string* /*e*/) {
+            ++calls;
+            if (s.id == "a") *out = "{\"v\":1,\"msg\":\"done\"}";
+            else if (s.id == "b") *out = "{\"v\":2,\"msg\":\"done\"}";
+            else *out = "{\"v\":3,\"msg\":\"done\"}";
+            return !(s.id == "a" && calls == 1);  // a의 첫 시도만 실패
+        };
+        // attempts를 2로 올린 스펙.
+        const std::string retryJson =
+            "{\"name\":\"t2\",\"steps\":["
+            "{\"id\":\"a\",\"run\":\"echo a\",\"attempts\":2},"
+            "{\"id\":\"b\",\"run\":\"echo b\",\"needs\":[\"a\"],"
+            "\"required\":[\"v\"],\"expect\":\"done\"}]}";
+        orch::OrchSpec retrySpec;
+        check(orch::ParseOrchSpec(retryJson, &retrySpec, &err),
+              "orch-4a 재시도 스펙 파스");
+        const orch::OrchRunResult r1 =
+            orch::RunOrch(retrySpec, "r1", state, flaky);
+        check(r1.ok && r1.ran == 2 && r1.failed_index == -1 &&
+                  r1.outcomes.size() == 2 && r1.outcomes[0].attempts == 2,
+              "orch-4b 첫 실패 후 재시도 성공(attempts=2)·의존 순서 유지");
+
+        // ③b 계약 위반 — required 키 누락/expect 불일치는 실패.
+        auto badOut = [](const orch::OrchStep&, std::string* out,
+                         std::string*) {
+            *out = "{\"x\":1,\"msg\":\"done\"}";
+            return true;
+        };
+        const orch::OrchRunResult r2 =
+            orch::RunOrch(spec, "r2", state, badOut);
+        check(!r2.ok && r2.failed_index == 0 && !r2.outcomes[2].ok &&
+                  r2.outcomes[2].attempts == 1,
+              "orch-5 출력 계약 위반 = 실패(required/expect)");
+        // 의존 스텝은 skip — 실행기 호출 없이 정직 표기.
+        bool cCalled = false;
+        auto onlyC = [&cCalled](const orch::OrchStep& s, std::string* out,
+                                std::string*) {
+            if (s.id == "c") cCalled = true;
+            *out = "{\"v\":1,\"msg\":\"done\"}";
+            return s.id == "a";
+        };
+        const orch::OrchRunResult r3 =
+            orch::RunOrch(spec, "r3", state, onlyC);
+        check(!r3.ok && !cCalled && r3.outcomes[2].skipped,
+              "orch-6 선행 실패 → 의존 스텝 skip(실행 0)");
+
+        // ④ 재개 — 성공한 스텝은 이력에서 재사용, 실패 지점부터.
+        auto failB = [](const orch::OrchStep& s, std::string* out,
+                        std::string*) {
+            *out = "{\"v\":1,\"msg\":\"done\"}";
+            return s.id == "a";
+        };
+        const orch::OrchRunResult r4 =
+            orch::RunOrch(retrySpec, "r4", state, failB);
+        int rerunCalls = 0;
+        auto okAll = [&rerunCalls](const orch::OrchStep&, std::string* out,
+                                   std::string*) {
+            ++rerunCalls;
+            *out = "{\"v\":1,\"msg\":\"done\"}";
+            return true;
+        };
+        const orch::OrchRunResult r5 =
+            orch::RunOrch(retrySpec, "r4", state, okAll);
+        check(!r4.ok && r5.ok && r5.resumed && r5.reused == 1 &&
+                  r5.ran == 1 && rerunCalls == 1 &&
+                  r5.outcomes[0].reused,
+              "orch-7 재개 — 성공 스텝 재사용, 실패 지점만 실행");
+        // ⑤ 원장 — 시도/재개가 append-only로 남고 요약이 읽힌다.
+        const std::string summary = orch::LedgerSummary(state, "r4");
+        check(summary.find("run r4") != std::string::npos &&
+                  summary.find("  a  ok") != std::string::npos &&
+                  summary.find("  b  ok") != std::string::npos &&
+                  summary.find("result ok") != std::string::npos,
+              "orch-8 결정 원장 요약(재개 후 최종 ok)");
+        // 명세 지문 불일치 = 재개 거부(같은 run_id에 다른 명세 금지).
+        const orch::OrchRunResult r7 =
+            orch::RunOrch(spec, "r4", state, okAll);
+        check(!r7.ok && r7.error.find("spec") != std::string::npos,
+              "orch-9 명세 지문 불일치 = 재개 거부");
+        check(!orch::RunOrch(spec, "../evil", state, okAll).ok &&
+                  !orch::RunOrch(spec, "x", state, nullptr).ok,
+              "orch-10 run_id 규약·실행기 부재 = 거부");
         fsx::remove_all(base, ec);
     }
 
