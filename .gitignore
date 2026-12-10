@@ -136,3 +136,7 @@ engine/tmp/
 *.hprof
 /test_script_*.js
 engine/tools/probes/*.bmp
+
+# Android release signing — never commit (docs/127)
+engine/android/jkdesktop-apk/keystore.properties
+engine/android/jkdesktop-apk/keys/

@@ -103,6 +103,10 @@ const char* KindName(jk::ChatAction::Kind kind) {
         case jk::ChatAction::AmpkBack:       return "AmpkBack";   // 네비 체계
         case jk::ChatAction::AmpkFwd:        return "AmpkFwd";
         case jk::ChatAction::LayoutSave:     return "LayoutSave";  // 셸 2.0 S5
+        case jk::ChatAction::CloseAll:       return "CloseAll";     // 전체 닫기
+        // docs/124 — 하루 정리 심화(기간 회고·이력).
+        case jk::ChatAction::DaySummaryRange:   return "DaySummaryRange";
+        case jk::ChatAction::DaySummaryHistory: return "DaySummaryHistory";
     }
     return "?";
 }

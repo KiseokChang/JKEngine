@@ -55,6 +55,22 @@ exact 행이므로 접사 발화는 LLM/근사 경로로 간다(D1 무인자 강
   `day-7`(부재=""·빈 정리 append 거부).
 - `jkweb.exe` 빌드 성공(데스크톱). 폰 leg(/talk)은 APK 재빌드 뒤 실측 예정.
 
+## 4b. 데스크톱 HTTP 경로 실측 (2026-12-10)
+
+`jkweb.exe --port 8095` + curl로 /talk leg을 직접 확인했다:
+
+- `{"text":"정리 이력"}` → `kind=DaySummaryHistory`, 아직 기록 없음 정직 안내
+  ("아직 저장된 정리가 없어요 — '오늘 정리해줘'로 한 번 만들면 …").
+- `{"text":"지난 7일 정리해줘"}` → `kind=DaySummaryRange`, PC에 ollama 턴이
+  실패해 정직 실패 안내(레그·kind는 성립).
+- **함정(실측)**: Windows Git Bash의 curl에 한글을 argv로 넘기면 **CP949**로
+  인코딩돼 서버가 9바이트 깨진 발화를 받는다(정본 UTF-8은 13바이트). 라우터가
+  매치하지 않아 LLM 경로로 새는 것을 `[talkdbg] first=c1 a4`로 확인.
+  → UTF-8 본문은 **파일로 써서 `--data-binary @file`**로 보낸다(터미널 표시가
+  정상이어도 인자 인코딩은 별개).
+- jktalk `--route`의 KindName 표에 CloseAll·DaySummaryRange·DaySummaryHistory를
+  추가(진단 인쇄 "?" 제거).
+
 ## 5. 이월
 
 - 기간을 자연어 숫자로("지난 14일") 받는 가변 어휘는 표 행 확장(D1) 또는

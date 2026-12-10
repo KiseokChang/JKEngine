@@ -1,8 +1,26 @@
+import java.util.Properties
+
 // #126 스파이크-B — docs/101 §5 질문: "방향 B가 이 폰에서 실제로 되는가?"
 // 핀은 jkapk 빌드 성립 원존(AGP 8.6.0 + Gradle 8.9 + NDK 28.2.13676358 +
 // SDK cmake 3.22.1)을 승계 — 조달 재시험을 이 스파이크가 반복하지 않는다.
 plugins {
     id("com.android.application") version "8.6.0"
+}
+
+// [docs/127, 2026-12-10] 릴리스 서명 — keystore.properties(프로젝트 루트,
+// .gitignore 대상)가 있으면 release 키, 없으면 debug 키 폴백 + 경고.
+// 비밀번호·키 파일은 리포에 절대 커밋하지 않는다.
+val keystorePropsFile = rootProject.file("keystore.properties")
+val keystoreProps = Properties().apply {
+    if (keystorePropsFile.exists()) {
+        keystorePropsFile.inputStream().use { load(it) }
+    }
+}
+if (!keystorePropsFile.exists()) {
+    logger.warn(
+        "WARNING: keystore.properties missing — release build will use the " +
+        "debug signing key (not installable over a Play/secure release)."
+    )
 }
 
 android {
@@ -16,8 +34,8 @@ android {
         applicationId = "chang.jkdesktop"
         minSdk = 28
         targetSdk = 34
-        versionCode = 1
-        versionName = "spike-0.20"
+        versionCode = 2
+        versionName = "0.21"
         // [P0 수형 — docs/106 §1-8] 빌드 지문(스테일 APK 판별 원존):
         // git sha를 BuildConfig로 주입 — 실행본이 어느 커밋인지 물을 수 있다.
         val gitSha = try {
@@ -46,6 +64,29 @@ android {
         cmake {
             path = file("src/main/jni/CMakeLists.txt")
             version = "3.22.1"
+        }
+    }
+
+    // [docs/127] 릴리스 서명 구성 — 속성 파일이 있을 때만 release 키 생성.
+    signingConfigs {
+        if (keystorePropsFile.exists()) {
+            create("release") {
+                storeFile = file(keystoreProps.getProperty("storeFile"))
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false  // 리플렉션/스크립트 경계 유지(난독화 이월)
+            signingConfig = if (keystorePropsFile.exists()) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 

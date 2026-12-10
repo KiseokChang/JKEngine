@@ -234,3 +234,27 @@ Focus(리모컨): 2px 링, 방향키 이동, Enter=활성
   `--client`/`--jkx` 인자도 대조.
 - 범위: 내장 앱·jkx 폴백·경로 jkx 3경로 모두. 클라 소멸/좀비 회수 시 맵 정리.
 - 실측(PC): gallery 2연발 = 1창 + `focused:true`, files 동형. 셀프테스트 1,137 PASS.
+
+## 15. 2026-12-10 자율 라인 — 검색·오케스트레이션·폰 정리
+
+사용자 지시("1번부터 6번까지 질문 없이, 재량껏")로 여섯 항목을 순서대로
+착지했다. 각 항목의 상세는 해당 문서가 소유한다.
+
+1. **P3-lite** — `Sort::Relevance` + RRF 골격(`8d795db0`, docs/119 §8.15).
+2. **벡터 채널 배선** — `MediaQuery.vec` 코사인 KNN + 텍스트/벡터 RRF 융합,
+   질의 JSON `"vec"`, 셀프테스트 media-2o. **이미지 임베딩 공급원은 유보**
+   (폰 22–74초/장, 현장 PC 부재) — 선택지 ①야간 배치 ②1GB llama.cpp 번들
+   ③클라우드 옵트인. 사용자 판정 대기(docs/119 §8.16).
+3. **오케스트레이션 최소 코어 MVP** — `include/orch/JKOrchCore.h`:
+   결정 파이프라인·레벨(병렬 축)·출력 계약·runId 재개·결정 원장(docs/125).
+   ruflo 도입 대신 자체 최소 코어(docs/107 §6 권고).
+4. **Termux 8090 철수** — `phone_8090_audit.sh`로 buildterm 프로세스·자동기동
+   감사/철수, **폰 실측 완료**: 철수 전 8090(Termux)·8091(APK) 동시 LISTEN →
+   철수 후 8091만 남음(docs/126).
+5. **릴리스 빌드** — 릴리스 서명 키(리포 밖 `.gitignore`), `versionCode 2`/
+   `versionName 0.21`, `assembleRelease`(docs/127).
+6. **하루 정리 심화** — "지난 7일/30일 정리" 기간 회고 + "정리 이력" 저장/열람
+   (docs/124), 폰 /talk leg 연결.
+
+셀프테스트는 media-2o·1n-ds·day-4..7·orch-1..10을 포함 **1,170 PASS**(RC=0,
+데스크톱 측정).
