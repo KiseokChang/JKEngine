@@ -1,6 +1,7 @@
 #include <client/JKClientApplication.h>
 
 #include <JKApplication.h>
+#include <JKImguiRebind.h>  // 약한 훅 — ImGui 앱만 강한 정의(헤더 계약)
 #include <JKSDLRenderBackend.h>
 #include <JKRenderCommandList.h>
 #include <JKOffscreenSurface.h>
@@ -644,6 +645,11 @@ bool JKClientApplication::ProcessOneEvent(const JKEvent& ev) {
             hiddenRenderer_ =
                 SDL_CreateSoftwareRenderer(SDL_GetWindowSurface(hiddenWindow_));
             renderBackend_ = std::make_unique<JKSDLRenderBackend>(hiddenRenderer_);
+            // [2026-12-11 사용자 실측 "설정 최대화 = 회색"] ImGui 앱(설정 등)의
+            // 오버레이는 옛 렌더러의 폰트 아틀라스 텍스처를 들고 있다 — 렌더러
+            // 파괴로 죽은 텍스처로 그리면 전 지오메트리가 실패하고 클리어 색만
+            // 남는다. ImGui를 링크한 모듈만 강한 정의(약한 심볼)로 재생성 예약.
+            if (JKImguiRebindRenderer) JKImguiRebindRenderer(hiddenRenderer_);
             targetTexture_ = JKRenderBackend::InvalidTexture;
             targetW_ = targetH_ = 0;
             // ★챠드 T3 진단 라인의 결함 ① 수형(2026-11-04 — "최대화 후 깃발

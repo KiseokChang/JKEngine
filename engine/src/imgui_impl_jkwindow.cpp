@@ -323,6 +323,25 @@ void ImGui_ImplJKWindow_Shutdown()
     IM_DELETE(bd);
 }
 
+// [2026-12-11] Android SW-renderer 리바인드 훅(헤더 계약). 렌더러 파괴와 함께
+// 그 렌더러가 만든 모든 SDL_Texture가 죽었으므로, 새 렌더러로 백엔드 핸들을
+// 갈고 아틀라스 재생성을 예약한다. 픽셀 원본은 ImGui(1.92)가 소유하므로
+// 다음 RenderDrawData의 UpdateTexture가 새 렌더러에 다시 만든다.
+extern "C" void JKImguiRebindRenderer(SDL_Renderer* renderer)
+{
+    if (renderer == nullptr || ImGui::GetCurrentContext() == nullptr)
+        return;
+    ImGui_ImplJKWindow_Data* bd = ImGui_ImplJKWindow_GetBackendData();
+    if (bd == nullptr)
+        return;
+    for (ImTextureData* tex : ImGui::GetPlatformIO().Textures)
+    {
+        tex->SetTexID(ImTextureID_Invalid);
+        tex->SetStatus(ImTextureStatus_WantCreate);
+    }
+    bd->Renderer = renderer;
+}
+
 void ImGui_ImplJKWindow_NewFrame(float dt, int display_w, int display_h)
 {
     ImGuiIO& io = ImGui::GetIO();

@@ -35,4 +35,18 @@ void ImGui_ImplJKWindow_NewFrame(float dt, int display_w, int display_h);
 // path — i.e. from the JKClientApplication::RenderOverlay hook (docs/23 §5.2-4).
 void ImGui_ImplJKWindow_RenderDrawData(ImDrawData* draw_data, SDL_Renderer* renderer);
 
+// [2026-12-11, docs/128 부록] Android SW-renderer 리바인드 훅 — 창 서버가
+// 서피스를 리사이즈하면 클라가 SDL_DestroyRenderer + 새 SW 렌더러 생성으로
+// 재결합한다(JKClientApplication::ProcessOneEvent SizeChanged). ImGui 백엔드는
+// **초기 렌더러와 그 렌더러가 만든 폰트 아틀라스 텍스처**를 들고 있으므로,
+// 재결합 뒤에도 옛 텍스처로 그리려다 전 지오메트리가 실패 → 화면은 앱 클리어
+// 색(회색)만 남는다("설정 최대화 = 회색" 사용자 실측). 이 훅은 백엔드
+// 렌더러를 새 것으로 바꾸고 모든 ImTextureData를 재생성 예약으로 되돌린다.
+//
+// **약한 심볼**: jkclient는 ImGui를 링크하지 않는다(비 ImGui 앱 모듈이
+// 다수). 호출부는 `if (JKImguiRebindRenderer) …`로 부르고, ImGui 앱만
+// imgui 타깃의 강한 정의로 해소된다. ImGui 컨텍스트가 없으면 무동작.
+// 선언은 JKImguiRebind.h(ImGui 무의존) — 여기서는 재수출만 한다.
+#include <JKImguiRebind.h>
+
 #endif // IMGUI_IMPL_JKWINDOW_H
