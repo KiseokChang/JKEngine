@@ -61,6 +61,7 @@ extern "C" __declspec(dllimport) int __stdcall closesocket(
 #include <media/JKMediaStore.h>  // selftest media-2a~2e — 인메모리 저장소·쿼리·세대/diff
 #include <media/JKMediaJson.h>   // selftest media-2j — 쿼리 JSON 텍스트 왕복/상한
 #include <media/JKMediaTags.h>   // selftest media-2l — 한국어 태그 별칭/표시
+#include <media/JKRankFusion.h>  // selftest media-2n — RRF 융합(P3 골격)
 #include <media/JKMediaSnapshot.h>  // selftest media-3a~3c — 스냅샷 영속성·손상/스키마 복구
 #include <media/JKMediaMeta.h>  // selftest media-4a1~4a3 — EXIF/MP4 촬영시각 파서(스펙 §4.3)
 #include <media/JKMediaScanner.h>  // selftest media-4a~4d — 스캐너 열거·제외·깊이·취소(스펙 §4.3)
@@ -10522,6 +10523,64 @@ int RunAppSelfTest() {
                   TagLabelKo("cat") == "고양이" &&
                   TagLabelKo("unknown_tag") == "unknown_tag",
               "media-2l: korean display label");
+    }
+
+    // [2026-12-10 P3-lite] 관련도 정렬 — 태그 정확(10) > 태그 부분(6) >
+    // 경로(2), 동점은 captured desc. 검색어가 없으면 일반 정렬.
+    {
+        using namespace jk::media;
+        MediaStore ts;
+        MediaItem a;
+        a.id = ts.NextId();
+        a.path = "p/a.jpg";
+        a.tags = {"cat"};
+        a.captured_at = 1;
+        ts.Upsert(a);
+        MediaItem b;
+        b.id = ts.NextId();
+        b.path = "p/cat_photo.jpg";
+        b.captured_at = 3;
+        ts.Upsert(b);
+        MediaItem c;
+        c.id = ts.NextId();
+        c.path = "p/c.jpg";
+        c.tags = {"catalog"};
+        c.captured_at = 2;
+        ts.Upsert(c);
+
+        MediaQuery q;
+        q.text = "cat";
+        q.sort = MediaQuery::Sort::Relevance;
+        MediaQueryResult r = ts.Query(q);
+        check(r.items.size() == 3 && r.items[0].id == a.id &&
+                  r.items[1].id == c.id && r.items[2].id == b.id,
+              "media-2m: relevance order (exact tag > partial > path)");
+
+        // 검색어 없음 + Relevance = 일반 정렬(captured desc)로 수렴.
+        q = MediaQuery{};
+        q.sort = MediaQuery::Sort::Relevance;
+        r = ts.Query(q);
+        check(r.items.size() == 3 && r.items[0].id == b.id,
+              "media-2m: relevance without text falls back to captured desc");
+    }
+
+    // [2026-12-10 P3 골격] RRF — 두 목록 융합, 동점 id 오름차순, 중복 무시.
+    {
+        using namespace jk::media;
+        std::vector<RankedList> lists(2);
+        lists[0].ids = {1, 2};
+        lists[0].weight = 1.0;
+        lists[1].ids = {2, 3};
+        lists[1].weight = 1.0;
+        const std::vector<RrfHit> hits = RrfFuse(lists, 60);
+        check(hits.size() == 3 && hits[0].id == 2 && hits[1].id == 1 &&
+                  hits[2].id == 3,
+              "media-2n: rrf fuses by reciprocal rank");
+        RankedList dup;
+        dup.ids = {7, 7, 8};
+        const std::vector<RrfHit> h2 = RrfFuse({dup}, 60);
+        check(h2.size() == 2 && h2[0].id == 7,
+              "media-2n: rrf dedupes within a list");
     }
 
     // [스펙 2026-11-28-media-index-gallery-design §4.5] 스냅샷 영속성 —

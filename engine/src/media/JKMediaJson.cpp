@@ -26,6 +26,7 @@ const char* SortName(MediaQuery::Sort s) {
         case MediaQuery::Sort::CapturedDesc: return "captured_at_desc";
         case MediaQuery::Sort::CapturedAsc:  return "captured_at_asc";
         case MediaQuery::Sort::NameAsc:      return "name_asc";
+        case MediaQuery::Sort::Relevance:    return "relevance";
     }
     return "captured_at_desc";
 }
@@ -34,6 +35,7 @@ bool ParseSort(const std::string& s, MediaQuery::Sort* out) {
     if (s == "captured_at_desc") { *out = MediaQuery::Sort::CapturedDesc; return true; }
     if (s == "captured_at_asc")  { *out = MediaQuery::Sort::CapturedAsc;  return true; }
     if (s == "name_asc")         { *out = MediaQuery::Sort::NameAsc;      return true; }
+    if (s == "relevance")        { *out = MediaQuery::Sort::Relevance;    return true; }
     return false;
 }
 

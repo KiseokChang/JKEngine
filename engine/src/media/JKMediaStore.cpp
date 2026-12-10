@@ -39,9 +39,16 @@ bool ContainsFolded(const std::string& hay, const std::string& needle) {
     return false;
 }
 
-// 공백 구분 토큰 AND — 모든 토큰이 path 또는 객체 태그 중 하나에 있어야
-// 통과(대소문자 무시). 빈 토큰은 무시.
-bool TextMatchesItem(const MediaItem& m, const std::string& text) {
+// 태그가 토큰과 '정확히' 같은가 — 영어 라벨 또는 한국어 별칭.
+bool TagExact(const std::string& tag, const std::string& token) {
+    return TagAsciiEqFolded(tag, token) || TagKoExact(tag, token);
+}
+
+// 관련도 점수(P3-lite, 2026-12-10): 공백 토큰 AND가 기본(불일치 = -1).
+// 토큰별 최고 일치를 합산한다 — 태그 정확 10 > 태그/별칭 부분 6 > 경로 2.
+// 같은 태그가 여러 토큰에 걸쳐도 토큰당 1회만 계상(간단·결정론).
+int TextScoreItem(const MediaItem& m, const std::string& text) {
+    int score = 0;
     std::size_t i = 0;
     while (i < text.size()) {
         while (i < text.size() &&
@@ -54,21 +61,22 @@ bool TextMatchesItem(const MediaItem& m, const std::string& text) {
             ++i;
         if (i > start) {
             const std::string token = text.substr(start, i - start);
-            bool ok = ContainsFolded(m.path, token);
-            if (!ok) {
-                for (const std::string& tag : m.tags) {
-                    // 영어 라벨 직접 일치 + 한국어 별칭("고양이"→cat).
-                    if (ContainsFolded(tag, token) ||
-                        TagMatchesKo(tag, token)) {
-                        ok = true;
-                        break;
-                    }
+            int best = 0;
+            for (const std::string& tag : m.tags) {
+                if (TagExact(tag, token)) {
+                    best = 10;
+                    break;  // 정확 일치가 최고 — 더 볼 필요 없음
                 }
+                // 영어 라벨 부분 일치 + 한국어 별칭("고양이"→cat).
+                if (ContainsFolded(tag, token) || TagMatchesKo(tag, token))
+                    best = (best < 6) ? 6 : best;
             }
-            if (!ok) return false;
+            if (ContainsFolded(m.path, token) && best < 2) best = 2;
+            if (best == 0) return -1;  // 모든 토큰이 어딘가에 있어야 함(AND)
+            score += best;
         }
     }
-    return true;
+    return score;
 }
 
 bool IsIdIn(const std::vector<std::uint32_t>& ids, std::uint32_t id) {
@@ -226,7 +234,9 @@ MediaQueryResult MediaStore::Query(const MediaQuery& q) const {
     const bool by_ids = !q.ids.empty();
 
     std::vector<const MediaItem*> picked;
+    std::vector<int> scores;  // picked와 병렬 — Relevance 정렬 전용
     picked.reserve(items_.size());
+    scores.reserve(items_.size());
     for (const MediaItem& m : items_) {
         if (!q.include_trashed && m.is_trashed) continue;
         // pending(외부 쓰기 500ms 안정화 대기)은 기본 목록에서 숨긴다 — 아직
@@ -236,8 +246,13 @@ MediaQueryResult MediaStore::Query(const MediaQuery& q) const {
         if (!by_ids && !q.kinds.empty() && !IsKindIn(q.kinds, m.kind)) continue;
         if (!q.source_ids.empty() && !IsIdIn(q.source_ids, m.source_id)) continue;
         if (by_ids && !IsIdIn(q.ids, m.id)) continue;
-        if (!by_ids && !q.text.empty() && !TextMatchesItem(m, q.text)) continue;
+        int score = 0;
+        if (!by_ids && !q.text.empty()) {
+            score = TextScoreItem(m, q.text);
+            if (score < 0) continue;  // 토큰 AND 불충족
+        }
         picked.push_back(&m);
+        scores.push_back(score);
     }
 
     const std::uint64_t total = static_cast<std::uint64_t>(picked.size());
@@ -249,6 +264,22 @@ MediaQueryResult MediaStore::Query(const MediaQuery& q) const {
     if (by_ids) {
         std::sort(picked.begin(), picked.end(),
                   [](const MediaItem* a, const MediaItem* b) { return a->id < b->id; });
+    } else if (q.sort == MediaQuery::Sort::Relevance && !q.text.empty()) {
+        // 관련도 정렬(P3-lite): 점수 desc, 동점 = captured desc·id asc.
+        // 텍스트가 없으면 의미 없음 — 아래 일반 정렬(ItemLess default=desc)로.
+        std::vector<std::size_t> order(picked.size());
+        for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+        std::stable_sort(
+            order.begin(), order.end(),
+            [&](std::size_t a, std::size_t b) {
+                if (scores[a] != scores[b]) return scores[a] > scores[b];
+                return ItemLess(*picked[a], *picked[b],
+                                MediaQuery::Sort::CapturedDesc);
+            });
+        std::vector<const MediaItem*> ordered;
+        ordered.reserve(picked.size());
+        for (std::size_t i : order) ordered.push_back(picked[i]);
+        picked.swap(ordered);
     } else {
         std::sort(picked.begin(), picked.end(), [&q](const MediaItem* a, const MediaItem* b) {
             return ItemLess(*a, *b, q.sort);

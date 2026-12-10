@@ -35,7 +35,7 @@ struct MediaQuery {
     bool include_trashed = false;
     bool resync = false;      // v1: 전체 스냅샷 요청 표식(서버 쿼리는 무상태)
     bool include_sources = false;
-    enum class Sort { CapturedDesc, CapturedAsc, NameAsc };
+    enum class Sort { CapturedDesc, CapturedAsc, NameAsc, Relevance };
     Sort sort = Sort::CapturedDesc;
     std::uint64_t cursor = 0;  // offset(0부터)
     std::uint32_t limit = 200; // 기본 200, Query에서 [1,500]으로 클램프(0 → 200)

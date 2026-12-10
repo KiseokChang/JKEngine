@@ -85,6 +85,31 @@ inline std::string TagLabelKo(const std::string& tag) {
     return tag;
 }
 
+// 별칭 중 하나가 토큰과 '정확히' 같은가 — 관련도 정렬의 최고 가점
+// (조사 없는 정확 질의). TagMatchesKo(부분/양방향)와 구분해 쓴다.
+inline bool TagKoExact(const std::string& tag, const std::string& token) {
+    if (token.empty()) return false;
+    std::size_t n = 0;
+    const TagKoEntry* table = TagKoTable(&n);
+    for (std::size_t i = 0; i < n; ++i) {
+        if (!TagAsciiEqFolded(tag, table[i].en)) continue;
+        const std::string aliases(table[i].ko);
+        std::size_t start = 0;
+        while (start <= aliases.size()) {
+            const std::size_t slash = aliases.find('/', start);
+            const std::string alias =
+                aliases.substr(start, slash == std::string::npos
+                                          ? std::string::npos
+                                          : slash - start);
+            if (alias == token) return true;
+            if (slash == std::string::npos) break;
+            start = slash + 1;
+        }
+        return false;
+    }
+    return false;
+}
+
 // 한국어 토큰이 태그와 매칭하는가 — 별칭 중 하나에 토큰이 포함되거나
 // 그 반대(조사 붙은 질의 "고양이가" 흡수). UTF-8 부분 일치.
 inline bool TagMatchesKo(const std::string& tag, const std::string& token) {

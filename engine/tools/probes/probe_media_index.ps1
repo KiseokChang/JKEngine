@@ -483,6 +483,13 @@ try {
         try { $so3 = $sr3.json | ConvertFrom-Json; $sr3Count = @($so3.items).Count } catch {}
     }
     Check "1b-search-none" ($sr3Count -eq 0) ("count=" + $sr3Count)
+    # P3-lite: relevance 정렬 와이어 수용 + 매치 1건(점수 정렬은 단위 테스트).
+    $sr4 = Invoke-MediaQuery '{"text":"b.png","sort":"relevance","limit":500}' 5000
+    $sr4Count = -1
+    if ($sr4 -ne $null -and $sr4.ok -ne 0) {
+        try { $so4 = $sr4.json | ConvertFrom-Json; $sr4Count = @($so4.items).Count } catch {}
+    }
+    Check "1b-search-relevance" ($sr4Count -eq 1) ("count=" + $sr4Count)
 
     # --- scenario 2: rename keeps id ---------------------------------------
     $bId = $null

@@ -231,7 +231,9 @@ void ClientGalleryApp::SendListPage(bool includeSources, std::uint64_t cursor,
     q.include_sources = includeSources;
     q.include_trashed = (filter_ == Filter::Trash);
     q.resync = (cursor == 0);
-    q.sort = media::MediaQuery::Sort::CapturedDesc;
+    // P3-lite: 검색어가 있으면 관련도 정렬(태그 정확 > 부분 > 경로).
+    q.sort = queryText_.empty() ? media::MediaQuery::Sort::CapturedDesc
+                                : media::MediaQuery::Sort::Relevance;
     q.cursor = cursor;
     q.limit = 500;  // 서버 상한(§4.4)
     if (filter_ == Filter::Images)

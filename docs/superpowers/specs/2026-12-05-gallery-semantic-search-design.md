@@ -74,6 +74,12 @@
 - EG2 모델을 옵션 다운로드로 둘지 / PC 배치만 허용할지.
 - 클라우드 캡션·임베딩 허용 여부(프라이버시).
 
+### P3-lite 완료 (2026-12-10)
+
+`Sort::Relevance`(태그 정확 10 > 부분 6 > 경로 2, 동점 captured desc) +
+`JKRankFusion.h`(RRF, k=60) 골격. 벡터 채널은 공급원 결정 후 연결.
+as-built: docs/119 §8.15.
+
 ### P2 스파이크 결과 (2026-12-06, docs/122)
 
 EfficientDet-Lite0(COCO 80) PC 실측: **정확한 COCO 객체는 잘 잡지만**
