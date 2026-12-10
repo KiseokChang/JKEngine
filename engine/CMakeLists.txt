@@ -374,6 +374,9 @@ add_library(jkserver STATIC
     # [스펙 §4.5] 감시 — ReadDirectoryChangesW(overlapped)/posix 폴링 + 디바운스
     # (Task 9). windows.h는 이 TU 안에서만 전개한다.
     src/media/JKMediaWatcher.cpp
+    # [docs/128] 벡터 sidecar 영속화 + 야간 배치 정책(순수) — 폰 안 갤러리 축.
+    src/media/JKVectorStore.cpp
+    src/media/JKVectorBatch.cpp
     # [스펙 §4.3/§4.7] 서버 미디어 서비스 — 소스 발견 + 스캔 워커/쿼리/변경/
     # 썸네일/이벤트 배선 (Task 7/9)
     src/server/JKMediaSources.cpp

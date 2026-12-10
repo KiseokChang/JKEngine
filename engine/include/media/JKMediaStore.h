@@ -94,11 +94,17 @@ public:
     // 없는 id = false. 호출자가 세대 증가/이벤트 큐잉을 소유한다(Upsert 동형).
     bool SetTags(std::uint64_t id, std::vector<std::string> tags,
                  std::uint32_t source);
-    // 벡터 채널(P3) — id별 임베딩. 스냅샷에는 직렬화하지 않는다(세션 스코프;
-    // 공급원 결정 후 영속화 계약을 정한다). 0 벡터/차원 불일치는 질의에서 제외.
+    // 벡터 채널(P3) — id별 임베딩. 스냅샷에는 직렬화하지 않는다(항목 JSON
+    // 비대 방지). 영속화는 sidecar(`media_vectors.json`, JKVectorStore.h)가
+    // 소유한다 — 야간 배치 결과가 재시작에도 살아남는다(docs/128).
+    // 0 벡터/차원 불일치는 질의에서 제외.
     bool SetVector(std::uint64_t id, std::vector<float> vec);
     void ClearVectors();
     std::size_t VectorCount() const { return vectors_.size(); }
+    // id의 벡터(없으면 nullptr). 포인터는 다음 변경까지 유효.
+    const std::vector<float>* GetVector(std::uint64_t id) const;
+    // 벡터가 있는 id 오름차순 — sidecar 저장의 결정론 순회.
+    std::vector<std::uint64_t> VectorIds() const;
 
     // 제거(휴지통 비우기/소스 소실). swap-remove 후 인덱스를 보정한다.
     bool Remove(std::uint64_t id);

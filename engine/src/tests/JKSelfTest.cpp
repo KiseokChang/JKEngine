@@ -61,6 +61,8 @@ extern "C" __declspec(dllimport) int __stdcall closesocket(
 #include <media/JKMediaStore.h>  // selftest media-2a~2e — 인메모리 저장소·쿼리·세대/diff
 #include <media/JKMediaJson.h>   // selftest media-2j — 쿼리 JSON 텍스트 왕복/상한
 #include <media/JKMediaTags.h>   // selftest media-2l — 한국어 태그 별칭/표시
+#include <media/JKVectorBatch.h> // selftest vec-4/5 — 야간 배치 정책
+#include <media/JKVectorStore.h> // selftest vec-1~3 — 벡터 sidecar
 #include <media/JKRankFusion.h>  // selftest media-2n — RRF 융합(P3 골격)
 #include <media/JKMediaSnapshot.h>  // selftest media-3a~3c — 스냅샷 영속성·손상/스키마 복구
 #include <media/JKMediaMeta.h>  // selftest media-4a1~4a3 — EXIF/MP4 촬영시각 파서(스펙 §4.3)
@@ -10842,6 +10844,121 @@ int RunAppSelfTest() {
                   back.vec.size() == 3 && back.vec[0] > 0.49f &&
                   back.vec[0] < 0.51f && back.vec[2] > 1.99f,
               "media-2o: query vec json roundtrip");
+    }
+
+    // [docs/128, 2026-12-11] 벡터 sidecar 영속화 + 야간 배치 정책 — "갤러리
+    // 기능은 폰 안에서". 배치 결과가 재시작에도 살아남고, 정책 판정이 결정론.
+    {
+        namespace fsx = std::filesystem;
+        using namespace jk::media;
+
+        // sidecar JSON 왕복·거부 계약.
+        std::vector<VectorRecord> recs;
+        recs.push_back(VectorRecord{1, "p/a.jpg", {0.1f, -0.2f, 0.3f}});
+        recs.push_back(VectorRecord{2, "p/b.jpg", {1.0f, 0.0f, 0.0f}});
+        const std::string vjson = VectorsToJson(recs);
+        std::vector<VectorRecord> back;
+        std::string verr;
+        check(!vjson.empty() &&
+                  VectorsFromJson(vjson, 3, &back, &verr) &&
+                  back.size() == 2 && back[1].id == 2 &&
+                  back[1].path == "p/b.jpg" && back[1].vec.size() == 3 &&
+                  std::fabs(back[0].vec[1] + 0.2f) < 1e-5f,
+              "vec-1 sidecar JSON 왕복");
+        check(!VectorsFromJson(vjson, 4, &back, &verr),
+              "vec-2 차원 불일치 = 거부");
+        check(!VectorsFromJson("{bad", 3, &back, &verr) &&
+                  !VectorsFromJson("{\"schema\":2,\"dim\":3,\"items\":[]}", 3,
+                                   &back, &verr),
+              "vec-2b 파손/미지 스키마 = 거부");
+        std::vector<VectorRecord> zero(1);
+        zero[0].id = 0;
+        zero[0].path = "x";
+        zero[0].vec = {1.0f};
+        check(VectorsToJson(zero).empty(), "vec-2c id 0 = 직렬화 거부");
+
+        // 저장/로드 — stale 경로 드롭, 파일 삭제.
+        const fsx::path vbase =
+            fsx::temp_directory_path() / "jkselftest_vecside";
+        std::error_code ec;
+        fsx::remove_all(vbase, ec);
+        fsx::create_directories(vbase, ec);
+        MediaStore st;
+        MediaItem a;
+        a.id = st.NextId();
+        a.path = "p/a.jpg";
+        a.kind = MediaKind::Image;
+        st.Upsert(a);
+        MediaItem b;
+        b.id = st.NextId();
+        b.path = "p/b.jpg";
+        b.kind = MediaKind::Image;
+        st.Upsert(b);
+        st.SetVector(a.id, {0.5f, 0.5f});
+        st.SetVector(b.id, {1.0f, 0.0f});
+        const bool vsaved = SaveVectorsFromStore(vbase.string(), st);
+        MediaStore st2;
+        MediaItem a2 = a;
+        st2.Upsert(a2);
+        MediaItem b2 = b;
+        b2.path = "p/moved.jpg";  // 재스캔으로 경로가 바뀐 항목
+        st2.Upsert(b2);
+        const int vloaded = LoadVectorsIntoStore(vbase.string(), &st2);
+        check(vsaved && vloaded == 1 && st2.GetVector(a.id) != nullptr &&
+                  st2.GetVector(b.id) == nullptr,
+              "vec-3 sidecar 저장/로드 — stale 경로 드롭");
+        check(LoadVectorsIntoStore((vbase / "none").string(), &st2) == 0 &&
+                  RemoveVectorFile(vbase.string()),
+              "vec-3b 파일 부재=0건, 삭제 성공");
+
+        // 야간 창 정책 — 충전/배터리/자정 넘김.
+        VectorBatchPolicy pol;
+        pol.start_hour = 1;
+        pol.end_hour = 6;
+        pol.min_battery_pct = 15;
+        check(BatchWindowOpen(2, true, 50, pol) &&
+                  !BatchWindowOpen(2, false, 50, pol) &&
+                  !BatchWindowOpen(2, true, 10, pol) &&
+                  !BatchWindowOpen(6, true, 50, pol) &&
+                  BatchWindowOpen(5, true, 50, pol),
+              "vec-4 배치 창/충전/배터리 판정");
+        pol.start_hour = 23;
+        pol.end_hour = 5;
+        check(BatchWindowOpen(23, true, 50, pol) &&
+                  BatchWindowOpen(4, true, 50, pol) &&
+                  !BatchWindowOpen(5, true, 50, pol) &&
+                  !BatchWindowOpen(12, true, 50, pol),
+              "vec-4b 자정 넘김 창");
+
+        // 배치 후보 — 이미지·비휴지통·벡터 없음만, id 오름차순·상한.
+        MediaStore bs;
+        MediaItem i1;
+        i1.id = bs.NextId();
+        i1.path = "p/1.jpg";
+        i1.kind = MediaKind::Image;
+        bs.Upsert(i1);
+        MediaItem i2;
+        i2.id = bs.NextId();
+        i2.path = "p/2.jpg";
+        i2.kind = MediaKind::Image;
+        bs.Upsert(i2);
+        bs.SetVector(i2.id, {1.0f, 0.0f});
+        MediaItem v1;
+        v1.id = bs.NextId();
+        v1.path = "p/v.mp4";
+        v1.kind = MediaKind::Video;
+        bs.Upsert(v1);
+        MediaItem t1;
+        t1.id = bs.NextId();
+        t1.path = "p/t.jpg";
+        t1.kind = MediaKind::Image;
+        bs.Upsert(t1);
+        bs.SetTrashed(t1.id, true, 100);
+        const std::vector<std::uint64_t> batch = NextVectorBatch(bs, 10);
+        check(batch.size() == 1 && batch[0] == i1.id &&
+                  NextVectorBatch(bs, 0).empty(),
+              "vec-5 배치 후보 = 벡터 없는 이미지만·상한 0 = 빈 목록");
+        fsx::remove_all(vbase, ec);
     }
 
     // [스펙 2026-11-28-media-index-gallery-design §4.5] 스냅샷 영속성 —

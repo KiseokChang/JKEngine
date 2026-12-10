@@ -188,6 +188,9 @@ add_library(jkserver STATIC
     ${ENG}/src/media/JKMediaThumb.cpp
     ${ENG}/src/media/JKMediaJson.cpp
     ${ENG}/src/media/JKMediaWatcher.cpp
+    # docs/128 — 벡터 sidecar + 야간 배치 정책.
+    ${ENG}/src/media/JKVectorStore.cpp
+    ${ENG}/src/media/JKVectorBatch.cpp
 )
 target_link_libraries(jkserver PUBLIC jkcore)
 

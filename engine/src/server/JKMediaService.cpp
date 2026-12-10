@@ -11,6 +11,8 @@
 #include <media/JKMediaScanner.h>
 #include <media/JKMediaSnapshot.h>
 #include <media/JKTagDetector.h>
+#include <media/JKVectorBatch.h>   // docs/128 — 야간 배치 정책(후속 워커 공용)
+#include <media/JKVectorStore.h>   // docs/128 — 벡터 sidecar 로드/저장
 #include <port/JKCrtShim.h>
 #include <server/JKMediaSources.h>
 #include <text/JKTextConv.h>
@@ -417,6 +419,15 @@ void MediaService::Start(const std::string& stateDir) {
             // 손상/스키마 불일치 = 무시 + 1행 로그(조용한 리셋 금지, 스펙 §4.7).
             std::fprintf(stderr, "media: snapshot ignored (%s)\n", err.c_str());
         }
+        // [docs/128] 야간 배치 결과 sidecar 로드 — 항목 id+경로가 일치하는
+        // 레코드만 적용(경로 변경 = stale). 파손/차원 불일치는 0건(다음 배치가
+        // 다시 만든다). 스캔 복제(local = store_)가 vectors_까지 복사하므로
+        // 첫 스캔 교체 뒤에도 유지된다.
+        const int vectorsLoaded =
+            media::LoadVectorsIntoStore(stateDir_, &store_);
+        if (vectorsLoaded > 0) {
+            std::fprintf(stderr, "media: vectors loaded %d\n", vectorsLoaded);
+        }
         store_.SetSources(sources_);
         roots = WatchRoots(sources_);
         scanRequested_ = true;
@@ -452,6 +463,11 @@ void MediaService::Stop() {
         if (!stateDir_.empty()) {
             dir = stateDir_;
             snap = MakeSnapshot(&store_);
+            // [docs/128] 야간 배치 벡터 sidecar 저장 — 워커/스캔이 모두 join된
+            // 뒤라 여기서는 저장소가 정지 상태다(짧은 락 유지, 종료 경로 한정).
+            if (!media::SaveVectorsFromStore(stateDir_, store_)) {
+                std::fprintf(stderr, "media: vector sidecar save failed\n");
+            }
         }
         scanning_ = false;
         scanRequested_ = false;

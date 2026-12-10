@@ -222,6 +222,19 @@ bool MediaStore::SetVector(std::uint64_t id, std::vector<float> vec) {
 
 void MediaStore::ClearVectors() { vectors_.clear(); }
 
+const std::vector<float>* MediaStore::GetVector(std::uint64_t id) const {
+    auto found = vectors_.find(id);
+    return found == vectors_.end() ? nullptr : &found->second;
+}
+
+std::vector<std::uint64_t> MediaStore::VectorIds() const {
+    std::vector<std::uint64_t> ids;
+    ids.reserve(vectors_.size());
+    for (const auto& kv : vectors_) ids.push_back(kv.first);
+    std::sort(ids.begin(), ids.end());
+    return ids;
+}
+
 bool MediaStore::Remove(std::uint64_t id) {
     auto found = index_.find(id);
     if (found == index_.end()) return false;
