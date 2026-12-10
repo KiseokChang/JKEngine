@@ -10583,6 +10583,51 @@ int RunAppSelfTest() {
               "media-2n: rrf dedupes within a list");
     }
 
+    // [2026-12-10 P3] 벡터 채널 — 순수 벡터 KNN, 텍스트와 RRF 융합, JSON 왕복.
+    {
+        using namespace jk::media;
+        MediaStore ts;
+        MediaItem a;
+        a.id = ts.NextId();
+        a.path = "p/a.jpg";
+        a.tags = {"cat"};
+        a.captured_at = 1;
+        ts.Upsert(a);
+        ts.SetVector(a.id, {1.0f, 0.0f});
+        MediaItem b;
+        b.id = ts.NextId();
+        b.path = "p/cat_b.jpg";
+        b.captured_at = 3;
+        ts.Upsert(b);
+        ts.SetVector(b.id, {0.0f, 1.0f});
+        MediaItem c;
+        c.id = ts.NextId();
+        c.path = "p/c.jpg";
+        c.tags = {"cat"};
+        c.captured_at = 2;
+        ts.Upsert(c);  // 벡터 없음
+
+        MediaQuery q;
+        q.vec = {1.0f, 0.0f};
+        MediaQueryResult r = ts.Query(q);
+        check(r.items.size() == 2 && r.items[0].id == a.id,
+              "media-2o: pure vector knn (no-vector items excluded)");
+
+        q.text = "cat";
+        q.sort = MediaQuery::Sort::Relevance;
+        r = ts.Query(q);
+        check(!r.items.empty() && r.items[0].id == a.id,
+              "media-2o: text+vector rrf keeps the shared top");
+
+        MediaQuery rq;
+        rq.vec = {0.5f, -1.0f, 2.0f};
+        MediaQuery back;
+        check(MediaQueryFromJson(MediaQueryToJson(rq), &back) &&
+                  back.vec.size() == 3 && back.vec[0] > 0.49f &&
+                  back.vec[0] < 0.51f && back.vec[2] > 1.99f,
+              "media-2o: query vec json roundtrip");
+    }
+
     // [스펙 2026-11-28-media-index-gallery-design §4.5] 스냅샷 영속성 —
     // 원자적 저장(.tmp+rename), UTF-8 경로 왕복, 손상(파스 실패)/미지 스키마
     // 거부(corrupt/schema). 64비트 항목 값은 JSON 문자열로 기록한다

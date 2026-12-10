@@ -4,6 +4,8 @@
 
 #include <media/JKMediaStore.h>
 #include <media/JKMediaTags.h>  // 한국어 태그 매칭(P2, 2026-12-09)
+#include <media/JKRankFusion.h>  // P3 — 텍스트/벡터 RRF 융합
+#include <cmath>
 
 #include <algorithm>
 #include <cstdint>
@@ -77,6 +79,21 @@ int TextScoreItem(const MediaItem& m, const std::string& text) {
         }
     }
     return score;
+}
+
+// 코사인 유사도(P3). 차원 불일치/0 벡터 = -1(질의에서 제외 표지).
+double CosineSim(const std::vector<float>& a, const std::vector<float>& b) {
+    if (a.empty() || a.size() != b.size()) return -1.0;
+    double dot = 0.0, na = 0.0, nb = 0.0;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        const double x = static_cast<double>(a[i]);
+        const double y = static_cast<double>(b[i]);
+        dot += x * y;
+        na += x * x;
+        nb += y * y;
+    }
+    if (na <= 0.0 || nb <= 0.0) return -1.0;
+    return dot / (std::sqrt(na) * std::sqrt(nb));
 }
 
 bool IsIdIn(const std::vector<std::uint32_t>& ids, std::uint32_t id) {
@@ -196,12 +213,22 @@ bool MediaStore::SetTags(std::uint64_t id, std::vector<std::string> tags,
     return true;
 }
 
+bool MediaStore::SetVector(std::uint64_t id, std::vector<float> vec) {
+    if (id == 0 || vec.empty() || vec.size() > 1024) return false;
+    if (index_.find(id) == index_.end()) return false;
+    vectors_[id] = std::move(vec);
+    return true;
+}
+
+void MediaStore::ClearVectors() { vectors_.clear(); }
+
 bool MediaStore::Remove(std::uint64_t id) {
     auto found = index_.find(id);
     if (found == index_.end()) return false;
     const std::size_t pos = found->second;
     const std::size_t last = items_.size() - 1;
     index_.erase(found);
+    vectors_.erase(id);  // 벡터 채널도 함께 소거(세션 스코프)
     if (pos != last) {
         items_[pos] = std::move(items_[last]);
         index_[items_[pos].id] = pos;
@@ -255,6 +282,36 @@ MediaQueryResult MediaStore::Query(const MediaQuery& q) const {
         scores.push_back(score);
     }
 
+    // P3 벡터 채널: 질의 벡터가 있으면 텍스트 순위와 벡터 순위를 RRF로 융합.
+    const bool useVec = !q.vec.empty();
+    std::vector<double> sims;
+    if (useVec) {
+        if (q.text.empty()) {
+            // 순수 벡터 모드 — 벡터 없는 항목은 매칭 불가(제외).
+            std::vector<const MediaItem*> p2;
+            std::vector<int> s2;
+            p2.reserve(picked.size());
+            s2.reserve(picked.size());
+            for (std::size_t i = 0; i < picked.size(); ++i) {
+                auto v = vectors_.find(picked[i]->id);
+                if (v == vectors_.end() || v->second.size() != q.vec.size())
+                    continue;
+                p2.push_back(picked[i]);
+                s2.push_back(scores[i]);
+            }
+            picked.swap(p2);
+            scores.swap(s2);
+        }
+        sims.assign(picked.size(), -1.0);
+        for (std::size_t i = 0; i < picked.size(); ++i) {
+            auto v = vectors_.find(picked[i]->id);
+            if (v != vectors_.end()) sims[i] = CosineSim(q.vec, v->second);
+        }
+    }
+
+    // total은 벡터 필터(순수 벡터 모드는 벡터 없는 항목을 제외) 이후에
+    // 확정한다 — 필터 전 크기로 자르면 picked 범위를 넘어 UB가 된다
+    // (media-2o가 이 함정을 잡았다, 2026-12-10).
     const std::uint64_t total = static_cast<std::uint64_t>(picked.size());
     out.total_estimate =
         picked.size() > std::numeric_limits<std::uint32_t>::max()
@@ -264,6 +321,58 @@ MediaQueryResult MediaStore::Query(const MediaQuery& q) const {
     if (by_ids) {
         std::sort(picked.begin(), picked.end(),
                   [](const MediaItem* a, const MediaItem* b) { return a->id < b->id; });
+    } else if (useVec) {
+        // 순위 목록 2개(텍스트·벡터) → RRF(k=60). 텍스트가 없으면 벡터 단독.
+        std::vector<std::size_t> order(picked.size());
+        for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+        auto byText = [&](std::size_t a, std::size_t b) {
+            if (scores[a] != scores[b]) return scores[a] > scores[b];
+            return ItemLess(*picked[a], *picked[b],
+                            MediaQuery::Sort::CapturedDesc);
+        };
+        auto byVec = [&](std::size_t a, std::size_t b) {
+            if (sims[a] != sims[b]) return sims[a] > sims[b];
+            return ItemLess(*picked[a], *picked[b],
+                            MediaQuery::Sort::CapturedDesc);
+        };
+        std::vector<RankedList> lists;
+        if (!q.text.empty()) {
+            std::vector<std::size_t> torder = order;
+            std::stable_sort(torder.begin(), torder.end(), byText);
+            RankedList tl;
+            tl.weight = 1.0;
+            for (std::size_t i : torder) tl.ids.push_back(picked[i]->id);
+            lists.push_back(std::move(tl));
+        }
+        std::vector<std::size_t> vorder;
+        for (std::size_t i = 0; i < picked.size(); ++i)
+            if (sims[i] >= 0.0) vorder.push_back(i);
+        std::stable_sort(vorder.begin(), vorder.end(), byVec);
+        RankedList vl;
+        vl.weight = 1.0;
+        for (std::size_t i : vorder) vl.ids.push_back(picked[i]->id);
+        lists.push_back(std::move(vl));
+        const std::vector<RrfHit> fused = RrfFuse(lists, 60);
+        std::unordered_map<std::uint64_t, std::size_t> pos;
+        for (std::size_t i = 0; i < fused.size(); ++i) pos[fused[i].id] = i;
+        std::vector<std::size_t> finalOrder = order;
+        std::stable_sort(
+            finalOrder.begin(), finalOrder.end(),
+            [&](std::size_t a, std::size_t b) {
+                auto pa = pos.find(picked[a]->id);
+                auto pb = pos.find(picked[b]->id);
+                const std::size_t ra =
+                    pa == pos.end() ? fused.size() : pa->second;
+                const std::size_t rb =
+                    pb == pos.end() ? fused.size() : pb->second;
+                if (ra != rb) return ra < rb;
+                return ItemLess(*picked[a], *picked[b],
+                                MediaQuery::Sort::CapturedDesc);
+            });
+        std::vector<const MediaItem*> ordered;
+        ordered.reserve(picked.size());
+        for (std::size_t i : finalOrder) ordered.push_back(picked[i]);
+        picked.swap(ordered);
     } else if (q.sort == MediaQuery::Sort::Relevance && !q.text.empty()) {
         // 관련도 정렬(P3-lite): 점수 desc, 동점 = captured desc·id asc.
         // 텍스트가 없으면 의미 없음 — 아래 일반 정렬(ItemLess default=desc)로.

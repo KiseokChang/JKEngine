@@ -43,6 +43,10 @@ struct MediaQuery {
     // 대소문자 무시(ASCII) 부분 일치. 최대 256바이트 — 초과는 파싱 fail-closed.
     // ids 직접 조회 모드는 텍스트를 무시한다(kinds/sort와 같은 우회 계약).
     std::string text;
+    // 질의 벡터(P3, 2026-12-10) — 선택. 비어 있으면 기존 경로 그대로.
+    // 텍스트와 함께 오면 RRF로 융합(태그/텍스트 순위 + 벡터 순위, k=60).
+    // 차원은 저장 벡터와 같아야 하며(불일치 = 그 항목 제외), 최대 1024.
+    std::vector<float> vec;
 };
 
 struct MediaQueryResult {
@@ -90,6 +94,11 @@ public:
     // 없는 id = false. 호출자가 세대 증가/이벤트 큐잉을 소유한다(Upsert 동형).
     bool SetTags(std::uint64_t id, std::vector<std::string> tags,
                  std::uint32_t source);
+    // 벡터 채널(P3) — id별 임베딩. 스냅샷에는 직렬화하지 않는다(세션 스코프;
+    // 공급원 결정 후 영속화 계약을 정한다). 0 벡터/차원 불일치는 질의에서 제외.
+    bool SetVector(std::uint64_t id, std::vector<float> vec);
+    void ClearVectors();
+    std::size_t VectorCount() const { return vectors_.size(); }
 
     // 제거(휴지통 비우기/소스 소실). swap-remove 후 인덱스를 보정한다.
     bool Remove(std::uint64_t id);
@@ -132,6 +141,7 @@ private:
 
     std::vector<MediaItem> items_;
     std::unordered_map<std::uint64_t, std::size_t> index_;
+    std::unordered_map<std::uint64_t, std::vector<float>> vectors_;
     std::vector<MediaSource> sources_;
 
     std::uint64_t generation_ = 0;

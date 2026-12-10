@@ -80,6 +80,15 @@
 `JKRankFusion.h`(RRF, k=60) 골격. 벡터 채널은 공급원 결정 후 연결.
 as-built: docs/119 §8.15.
 
+### P3 벡터 배선 완료 · 공급원 유보 (2026-12-10)
+
+`MediaQuery.vec` + `MediaStore::SetVector` + 코사인 KNN + 텍스트/벡터 RRF 융합이
+동작한다(순수 벡터 모드는 벡터 없는 항목 제외, `total`은 필터 후 확정). 셀프테스트
+media-2o 3건 포함 1,149 PASS. **이미지 임베딩 생성기는 아직 없다** — D4의 전제
+(상시 PC/야간 배치)가 현장 환경(docs/105)에서 성립하지 않고, 폰 이미지 임베딩은
+22-74초/장(docs/121 §2)이라 인라인 불가. 선택지 ①폰 야간 배치 ②8-bit llama.cpp
+번들(~1GB) ③클라우드 옵트인 — 사용자 판정 대기. as-built: docs/119 §8.16.
+
 ### P2 스파이크 결과 (2026-12-06, docs/122)
 
 EfficientDet-Lite0(COCO 80) PC 실측: **정확한 COCO 객체는 잘 잡지만**

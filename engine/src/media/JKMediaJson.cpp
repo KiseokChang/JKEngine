@@ -13,7 +13,9 @@
 #include <agent/JKAgentJson.h>
 #include <json/JKJson.h>
 
+#include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <cstdlib>
 #include <utility>
 #include <vector>
@@ -356,6 +358,18 @@ std::string MediaQueryToJson(const MediaQuery& q) {
         out += ",\"text\":";
         out += jk::json::Quote(q.text);
     }
+    if (!q.vec.empty()) {
+        // 질의 벡터(P3) — 선택 필드. 부재 = 벡터 채널 없음.
+        out += ",\"vec\":[";
+        char num[32];
+        for (std::size_t k = 0; k < q.vec.size(); ++k) {
+            if (k != 0) out += ',';
+            std::snprintf(num, sizeof(num), "%.6g",
+                          static_cast<double>(q.vec[k]));
+            out += num;
+        }
+        out += ']';
+    }
     out += ",\"sort\":";
     out += jk::json::Quote(SortName(q.sort));
     out += ",\"cursor\":";
@@ -401,6 +415,41 @@ bool MediaQueryFromJson(const std::string& json, MediaQuery* out) {
         std::string text;
         if (!doc.GetStr("text", text) || text.size() > 256) return false;
         q.text = std::move(text);
+    }
+    // 질의 벡터(P3) — [num,...], 최대 1024, 유한값. 실수 배열 접근자가 없어
+    // 원문을 수동 파스한다(strtod + 엄격 구분자).
+    std::string vecRaw;
+    if (doc.GetRaw("vec", vecRaw)) {
+        const char* p = vecRaw.c_str();
+        auto skipWs = [&p]() {
+            // 공백 판정은 수치로 한다 -- 이 파일은 한 번 문자 리터럴이
+            // 개행에 깨진 적이 있어(12-10) 이스케이프를 쓰지 않는다.
+            while (*p == 32 || *p == 9 || *p == 10 || *p == 13) ++p;
+        };
+        skipWs();
+        if (*p != '[') return false;
+        ++p;
+        for (;;) {
+            skipWs();
+            if (*p == ']') break;
+            char* end = nullptr;
+            const double v = std::strtod(p, &end);
+            if (end == p || !std::isfinite(v) || v < -1e6 || v > 1e6)
+                return false;
+            q.vec.push_back(static_cast<float>(v));
+            if (q.vec.size() > 1024) return false;
+            p = end;
+            skipWs();
+            if (*p == ',') {
+                ++p;
+                continue;
+            }
+            if (*p == ']') break;
+            return false;
+        }
+        ++p;  // ']'
+        skipWs();
+        if (*p != 0) return false;  // 배열 뒤 잔여물 금지
     }
     if (doc.GetRaw("sort", raw)) {
         std::string name;
