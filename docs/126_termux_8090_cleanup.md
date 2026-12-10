@@ -57,6 +57,21 @@ bash ~/JKENGINE/engine/tools/probes/phone_8090_audit.sh --apply   # 철수까지
 5. 갤러리 클라 cmdline 확인 — `buildterm/`이 아니라 APK의 `libjkc.so`
    경로여야 한다.
 
+## 3b. 실측 결과 (2026-12-10, 폰 연결 상태)
+
+- 감사 첫 실행: Termux buildterm 프로세스 6개(서버 `--server` + 클라이언트
+  gallery×3·files·taskbar) 발견, 자동기동 참조 0.
+  → `--apply`로 6개 종료, 남은 buildterm 프로세스 0.
+- **함정(실측)**: Termux 안에서 띄운 `./jkweb --port 8090`은 cmdline에
+  "buildterm/"이 없어 `pgrep -f 'buildterm/[j]kweb'`을 빠져나갔다. 수정 =
+  `/proc/<pid>/exe` 실경로로 판정(`proc_legacy`). 재실행에서 pid 5913을 잡아
+  종료 → buildterm 프로세스 0.
+- **함정(실측)**: Termux 쪽 `/proc/net/tcp`는 다른 UID(APK) 소켓이 보이지
+  않는다("8091 리스너 없음" 오판). 포트의 권위 측정은 adb 셸:
+  `adb shell "cat /proc/net/tcp /proc/net/tcp6 | grep -E ':1F9A|:1F9B'"`
+  (8090=1F9A, 8091=1F9B). 철수 전 두 포트 모두 LISTEN(8090 uid 10004 =
+  Termux, 8091 uid 10205 = APK), 철수 후 **8090만 소멸, 8091 유지** 확인.
+
 ## 4. 레거시 프로브
 
 `phone_promote.sh`·`phone_web_chat.sh`는 Termux 8090 서버를 띄우는 옛

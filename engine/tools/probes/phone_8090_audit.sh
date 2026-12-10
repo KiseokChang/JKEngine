@@ -33,6 +33,21 @@ STAMP=$(date +%Y%m%d-%H%M%S)
 say() { printf '%s\n' "$*"; }
 hr()  { printf '%s\n' "------------------------------------------------------------"; }
 
+# buildterm 산출물 프로세스 — **argv가 아니라 /proc/<pid>/exe 실경로**로 판정.
+# 실측(2026-12-10): `./jkweb --port 8090`(cwd=buildterm) 형태는 cmdline에
+# "buildterm/"이 없어 pgrep -f 'buildterm/[j]kweb'을 빠져나간다. 스크립트가
+# 같은 cwd에서 띄운 jkweb이 대표 사례.
+proc_legacy() {
+  local d pid exe
+  for d in /proc/[0-9]*; do
+    pid=${d#/proc/}
+    exe=$(readlink "$d/exe" 2>/dev/null) || continue
+    case "$exe" in
+      */JKENGINE/engine/buildterm/*) echo "$pid" ;;
+    esac
+  done
+}
+
 # /proc/net/tcp의 로컬 포트(hex) → pid 매핑(권한 밖 uid는 pid 없음).
 port_listeners() { # $1 = decimal port
   local hex
@@ -73,16 +88,12 @@ for port in 8090 8091; do
   done
 done
 hr
-say "[2] buildterm 프로세스"
+say "[2] buildterm 프로세스 (exe 실경로 판정 — argv 형식 무관)"
 found_proc=0
-for pat in 'buildterm/[j]kweb' 'buildterm/[j]kdesktop' 'buildterm/[j]kbridge'; do
-  pids=$(pgrep -f "$pat" 2>/dev/null || true)
-  [ -z "$pids" ] && continue
+for pid in $(proc_legacy); do
   found_proc=1
-  for pid in $pids; do
-    cmd=$(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | cut -c1-200)
-    say "  pid=$pid  cmd=$cmd"
-  done
+  cmd=$(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | cut -c1-200)
+  say "  pid=$pid  cmd=$cmd"
 done
 [ "$found_proc" = 0 ] && say "  없음"
 hr
@@ -111,16 +122,15 @@ if [ "$APPLY" = 0 ]; then
 fi
 
 say "[적용] 레거시 철수 시작"
-# (a) 프로세스 — buildterm 경로만. APK·Termux 셸은 무접촉.
-for pat in 'buildterm/[j]kweb' 'buildterm/[j]kdesktop' 'buildterm/[j]kbridge'; do
-  pids=$(pgrep -f "$pat" 2>/dev/null || true)
-  [ -z "$pids" ] && continue
-  say "  종료: $pat ($(echo $pids | tr '\n' ' '))"
+# (a) 프로세스 — exe가 buildterm 경로인 것만. APK·Termux 셸은 무접촉.
+pids=$(proc_legacy)
+if [ -n "$pids" ]; then
+  say "  종료 대상 pid: $(echo $pids | tr '\n' ' ')"
   # shellcheck disable=SC2086
   kill $pids 2>/dev/null || true
-done
+fi
 sleep 1
-say "  남은 buildterm 프로세스: $(pgrep -f 'buildterm/[j]k' 2>/dev/null | wc -l)"
+say "  남은 buildterm 프로세스: $(proc_legacy | wc -l)"
 
 # (b) 자동기동 행 주석 처리(+백업). 파일당 1회 백업.
 for f in "$HOME_DIR/.bashrc" "$HOME_DIR/.profile" "$HOME_DIR/.bash_profile" \
