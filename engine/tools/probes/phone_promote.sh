@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# [2026-12-10 docs/126] 레거시 — 폰 정본 /talk는 APK in-process jkweb(:8091)
+# 이 probe가 띄우는 buildterm jkweb(:8090)는 철수 대상. 8090 감사/철수:
+#   bash engine/tools/probes/phone_8090_audit.sh [--apply]
 # 폰 자연어 승격 E2E probe (채팅 LLM 승격 라인 T5 — plan 2026-10-08-chat-llm-promotion,
 # phone_chat_close.sh(phone_apps.sh) 기계 승계 — 윈도 측 드라이버 + 폰 측 영수증
 # 스크립트 구성). 영수증 목표:

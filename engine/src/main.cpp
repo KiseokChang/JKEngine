@@ -1476,7 +1476,8 @@ static int RunMain(int argc, char* argv[]) {
         }
 #if defined(__ANDROID__)
         // 스펙 §5 — jkweb 본체를 in-process 스레드로(별도 바이너리 폐기):
-        // /talk POST(localhost:8090) → ChatRouteTurn → JKAgentClient(같은
+        // /talk POST(localhost:8091 — docs/126: 8090은 Termux 레거시) →
+        // ChatRouteTurn → JKAgentClient(같은
         // 서버 IPC 루프백) → spawn/close/focus 위임. jkweb 단독 빌드와 동일
         // 진실원(tools/jkweb/main.cpp의 JK_WEB_INPROCESS leg).
 #if defined(JK_WEB_INPROCESS)

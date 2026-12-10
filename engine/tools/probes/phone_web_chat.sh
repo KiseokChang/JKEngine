@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# [2026-12-10 docs/126] 레거시 — 폰 정본 /talk는 APK in-process jkweb(:8091)
+# 이 probe가 띄우는 buildterm jkweb(:8090)는 철수 대상. 8090 감사/철수:
+#   bash engine/tools/probes/phone_8090_audit.sh [--apply]
 # 폰 웹 채팅 실측 probe (스펙 2026-10-07-desktop-chat-app §5.1 Task 7 —
 # phone_chat.sh 원준 재용, 그 fix r1의 tetris 회귀 어설션 계약 승계).
 # 영수증 목표: ① tar-over-ssh 재배포(jkweb 신규 1종 + CMakeLists + 라우터 2종
