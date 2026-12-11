@@ -283,6 +283,21 @@ int JKApplication::Run() {
             }
         }
 
+        // [2026-12-12] 화면 배율 라이브 — 재시작 없이 셀 메트릭/크롬 갱신.
+        // 이 루프(서버·단일 프로세스 앱)는 ImGui가 없어 폰트 훅 불요 — 다음
+        // 그리기부터 GetCellMetrics가 새 배율을 낸다.
+        {
+            static auto s_displayLast = std::chrono::steady_clock::now();
+            const auto now = std::chrono::steady_clock::now();
+            if (now - s_displayLast >= std::chrono::milliseconds(500)) {
+                s_displayLast = now;
+                if (jk::text::PollDisplayScaleFile()) {
+                    if (mainWindow_) mainWindow_->Invalidate();
+                    OnDisplayScaleChanged();
+                }
+            }
+        }
+
         // Compose scene and send to render thread.
         ComposeScene();
 

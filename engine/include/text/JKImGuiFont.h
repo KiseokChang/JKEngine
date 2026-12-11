@@ -18,10 +18,19 @@
 namespace jk {
 namespace text {
 
-// [2026-12-11] 화면 배율(설정 text.font_scale) 적용 후의 폰트 px. 미설정 = 1.0
-// (기존 16px 그대로). 최소 8px 방어.
+// [2026-12-11 화면 배율, 2026-12-12 라이브 적용] 폰트 등록 px = 원 px × 배율.
+// 미설정 = 1.0(기존 16px 그대로). 최소 8px 방어.
+// **로드 시 배율 기록**: 이미 24px로 구운 아틀라스에 대해 라이브 훅은
+// FontGlobalScale = 새배율/로드배율 비율을 쓴다(아틀라스 재굽기 없이 즉시 반영).
+inline float& ImGuiFontScaleAtLoadRef() {
+    static float s = 1.0f;
+    return s;
+}
+inline float ImGuiFontScaleAtLoad() { return ImGuiFontScaleAtLoadRef(); }
+
 inline float ScaledImGuiFontSize(float sizePx) {
-    const float s = ConfiguredDisplayScale();
+    const float s = LiveImGuiScale();
+    ImGuiFontScaleAtLoadRef() = (s > 0.0f ? s : 1.0f);
     const float v = sizePx * (s > 0.0f ? s : 1.0f);
     return v < 8.0f ? 8.0f : v;
 }

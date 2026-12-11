@@ -110,12 +110,22 @@ inline int StretchNearestIndex(int dstIdx, int srcSpan, int dstSpan) {
     return src >= srcSpan ? srcSpan - 1 : src;
 }
 
-// [2026-12-11 사용자 요청 "윈도우 디스플레이 배율 같은 것"] **ImGui 화면 배율**.
+// [2026-12-11 사용자 요청 "윈도우 디스플레이 배율 같은 것"] **화면 배율**.
 // settings.json `text.font_scale`이 **명시되어 있고** 유효 범위 [1.0,3.0]일 때만
-// 그 값을, 미설정/파손이면 1.0을 돌려준다 — 레거시 셀 텍스트의 플랫폼 기본
-// (posix 1.5)을 ImGui에 자동 전파하지 않는다(폰 UI의 돌연 확대 방지).
-// 소비: JKImGuiFont(폰트 px)·JKThemeImGui(스타일 지오메트리). 재시작 적용.
-float ConfiguredDisplayScale();
+// 그 값을 쓰고, 미설정/파손이면:
+//   LiveDisplayScale()  = DefaultFontScale()  (레거시 셀 텍스트 — Win 1.0/폰 1.5)
+//   LiveImGuiScale()    = 1.0                 (ImGui — 폰 UI 돌연 확대 방지)
+// **라이브 적용(2026-12-12)**: PollDisplayScaleFile()이 settings.json mtime을
+// 폴링해 값이 바뀌면 상태를 갱신하고 true를 돌려준다 — GetCellMetrics는 다음
+// 호출에서 새 메트릭을 내고, 클라 루프는 ImGui 폰트/스타일 훅을 부른다.
+// (테마 핫스왑 docs/52와 같은 mtime 폴링 계약 — 모든 클라 프로세스 공용.)
+// 배율 텍스트 파서(순수 — 셀프테스트 공용): 전체 소비 숫자 + [1.0,3.0]만 수용.
+bool ParseDisplayScaleText(const std::string& text, float* out);
+
+float LiveDisplayScale();   // 레거시 메트릭 축(플랫폼 기본 포함)
+float LiveImGuiScale();     // ImGui 축(명시 없으면 1.0)
+// settings.json mtime/값 변화 감지. 변화 시 내부 배율 상태 갱신 후 true.
+bool PollDisplayScaleFile();
 
 // 설정 진실원: settings.json `text.font_scale`(문자열 float)을 **직독**해
 // 산출한다(ResolveDesktopFontPath의 settings 직독 선례). 함수 로컬 static —

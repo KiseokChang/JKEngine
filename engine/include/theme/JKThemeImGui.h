@@ -108,28 +108,29 @@ inline void ApplyToImGui(ImGuiStyle& style) {
     style.Colors[ImGuiCol_TabDimmedSelected]= ToImVec4(Lighten(t.windowClientBg, 0.10f));
 }
 
-// 편의 래퍼 — CreateContext() 직후 1회 호출용.
-//
-// [2026-12-11 사용자 요청 "윈도우 디스플레이 배율 같은 것"] 설정 text.font_scale
-// 은 레거시 셀 메트릭만 키우고 ImGui 앱(설정·갤러리·파일…)은 16px 고정이었다 —
-// 작은 모니터에서 글자가 작은 진원. 여기서 스타일 지오메트리(패딩·스크롤바·
-// 프레임)를 같은 배율로 **한 번만 델타 적용**한다(테마 핫스왑 재호출 시 누적
-// 금지). 폰트 px는 JKImGuiFont가 같은 배율로 등록한다.
-inline void ApplyImGuiTheme() {
-    ApplyToImGui(ImGui::GetStyle());
+// [2026-12-11 화면 배율, 2026-12-12 라이브] 스타일 지오메트리(패딩·스크롤바·
+// 프레임)를 배율에 맞춰 **컨텍스트당 1회 델타** 적용(테마 핫스왑 재호출에
+// 누적 금지). 폰트 px는 JKImGuiFont가 같은 배율로 등록하고, 라이브 변경은
+// JKImguiApplyDisplayScale(FontGlobalScale 비율 + 이 함수)이 처리한다.
+inline void SyncImGuiScale(float s) {
+    ImGuiContext* ctx = ImGui::GetCurrentContext();
+    if (ctx == nullptr || s <= 0.0f) return;
     static ImGuiContext* scaledCtx = nullptr;
     static float appliedScale = 1.0f;
-    ImGuiContext* ctx = ImGui::GetCurrentContext();
-    if (ctx == nullptr) return;
     if (ctx != scaledCtx) {  // 새 컨텍스트 = 스타일 기본값에서 다시 출발
         scaledCtx = ctx;
         appliedScale = 1.0f;
     }
-    const float s = jk::text::ConfiguredDisplayScale();
-    if (s > 0.0f && s != appliedScale) {
+    if (s != appliedScale) {
         ImGui::GetStyle().ScaleAllSizes(s / appliedScale);
         appliedScale = s;
     }
+}
+
+// 편의 래퍼 — CreateContext() 직후 1회 호출용(+라이브 배율 동기화).
+inline void ApplyImGuiTheme() {
+    ApplyToImGui(ImGui::GetStyle());
+    SyncImGuiScale(jk::text::LiveImGuiScale());
 }
 
 } } // namespace jk::theme

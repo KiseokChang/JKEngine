@@ -15,4 +15,12 @@ struct SDL_Renderer;
 extern "C" void JKImguiRebindRenderer(SDL_Renderer* renderer)
     __attribute__((weak));
 
+// [2026-12-12 라이브 배율] 설정 text.font_scale 변경(500ms settings.json 폴링)
+// 시 클라 루프가 부른다. ImGui 앱만 강한 정의(imgui_impl_jkwindow.cpp):
+// 아틀라스는 등록 시 배율(16×s)로 구웠으므로 FontGlobalScale = s/등록배율,
+// 스타일 지오메트리는 SyncImGuiScale 델타. ImGui 컨텍스트/백엔드가 없으면
+// 무동작(null 또는 본체 early-return) — 재시작 없이 즉시 반영.
+extern "C" void JKImguiApplyDisplayScale(float scale)
+    __attribute__((weak));
+
 #endif  // JK_IMGUI_REBIND_H

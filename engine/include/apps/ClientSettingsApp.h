@@ -27,6 +27,9 @@ protected:
     void OnInit() override;
     void OnClose() override;
     void OnThemeChanged() override;   // ImGui 팔레트 재적용 (docs/52)
+    // [2026-12-12] 배율 라이브 변경 — 외부(에이전트/폰) 변경도 라벨·입력에
+    // 즉시 반영하도록 settings_read 재조회.
+    void OnDisplayScaleChanged() override;
     bool PreProcessMessage(const JKEvent& ev) override;
     bool IsFrameDirty() const override { return frameDirty_; }
     void OnFrameCommitted() override;

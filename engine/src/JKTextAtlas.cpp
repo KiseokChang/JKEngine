@@ -12,6 +12,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <system_error>
 
 namespace jk {
 
@@ -152,48 +154,97 @@ std::string text::ResolveDesktopFallbackPath() {
 // text-scale — posix selftest 쌍둥이가 g++ 직링크로 이 순수 부품을 단정; 산출식
 // 원문 그대로 이동). 이 cpp에는 settings를 소비하는 GetCellMetrics만 남는다.
 
-float jk::text::ConfiguredDisplayScale() {
-    // 프로세스당 1회 — GetCellMetrics와 같은 직독 계약(재시작 적용).
-    static const float s = []() -> float {
-        if (auto json = LoadDesktopSettingsJson()) {
-            std::string v;
-            if (json->GetObjStr("text", "font_scale", v) && !v.empty()) {
-                char* end = nullptr;
-                const double d = std::strtod(v.c_str(), &end);
-                if (end != v.c_str() && *end == '\0' && d >= 1.0 && d <= 3.0) {
-                    return static_cast<float>(d);
-                }
-            }
+bool jk::text::ParseDisplayScaleText(const std::string& text, float* out) {
+    if (out == nullptr || text.empty()) return false;
+    char* end = nullptr;
+    const double d = std::strtod(text.c_str(), &end);
+    if (end == text.c_str() || *end != '\0') return false;
+    if (!(d >= 1.0 && d <= 3.0)) return false;
+    *out = static_cast<float>(d);
+    return true;
+}
+
+namespace {
+// 화면 배율 파일 상태(2026-12-12 라이브 적용) — UI/서버 루프 단일 스레드 계약.
+struct ScaleFileState {
+    bool loaded = false;
+    bool hasExplicit = false;
+    float explicitValue = 1.0f;
+    long long mtime = -1;
+};
+ScaleFileState g_scaleState;
+
+std::string SettingsFilePath() {
+#ifdef _WIN32
+    return ExeDir() + "state\\settings.json";
+#else
+    return ExeDir() + "state/settings.json";
+#endif
+}
+
+long long SettingsMtime(const std::string& path) {
+    std::error_code ec;
+    const auto t =
+        std::filesystem::last_write_time(std::filesystem::path(path), ec);
+    if (ec) return 0;
+    return static_cast<long long>(t.time_since_epoch().count());
+}
+
+void LoadScaleStateLocked() {
+    g_scaleState.loaded = true;
+    g_scaleState.hasExplicit = false;
+    g_scaleState.explicitValue = 1.0f;
+    g_scaleState.mtime = SettingsMtime(SettingsFilePath());
+    if (auto json = LoadDesktopSettingsJson()) {
+        std::string v;
+        float parsed = 1.0f;
+        if (json->GetObjStr("text", "font_scale", v) && !v.empty() &&
+            jk::text::ParseDisplayScaleText(v, &parsed)) {
+            g_scaleState.hasExplicit = true;
+            g_scaleState.explicitValue = parsed;
         }
-        return 1.0f;
-    }();
-    return s;
+    }
+}
+
+void EnsureScaleState() {
+    if (!g_scaleState.loaded) LoadScaleStateLocked();
+}
+}  // namespace
+
+float jk::text::LiveDisplayScale() {
+    EnsureScaleState();
+    return g_scaleState.hasExplicit ? g_scaleState.explicitValue
+                                    : jk::text::DefaultFontScale();
+}
+
+float jk::text::LiveImGuiScale() {
+    EnsureScaleState();
+    return g_scaleState.hasExplicit ? g_scaleState.explicitValue : 1.0f;
+}
+
+bool jk::text::PollDisplayScaleFile() {
+    EnsureScaleState();
+    const long long m = SettingsMtime(SettingsFilePath());
+    if (m == g_scaleState.mtime) return false;
+    const bool oldExplicit = g_scaleState.hasExplicit;
+    const float oldValue = g_scaleState.explicitValue;
+    LoadScaleStateLocked();
+    return g_scaleState.hasExplicit != oldExplicit ||
+           (g_scaleState.hasExplicit &&
+            g_scaleState.explicitValue != oldValue);
 }
 
 const jk::text::CellMetrics& jk::text::GetCellMetrics() {
-    // 함수 로컬 static — C++11 스레드 안전 초기화, **프로세스당 1회** 산출.
-    // MeasureText가 static이라 모든 텍스트 경로(MeasureText/TextOut/위젯)가
-    // 이 경유하며, 설정 반영 시점은 재시작(스펙: text.font_scale 옵트인).
-    static const CellMetrics m = []() -> CellMetrics {
-        // 미설정/파싱 실패/범위 밖 = 소자 기본 배율 (컴파일타임 플랫폼 상수:
-        // Win 1.0 픽셀동일 승계 · posix 1.5 — 스펙 2026-10-09-phone-text-scale
-        // 사용자 확정. 이전까지의 1.0 전면 기각은 posix 클라 글리프 비트맵
-        // 고정 결함의 배경 — T1 원장 §결론 후보 ⑤).
-        float s = jk::text::DefaultFontScale();
-        if (auto json = LoadDesktopSettingsJson()) {
-            std::string v;
-            if (json->GetObjStr("text", "font_scale", v) && !v.empty()) {
-                char* end = nullptr;
-                const double d = std::strtod(v.c_str(), &end);
-                // 전체 소비 + 숫자 + 허용 범위만 수용 — "1.5x"·"-2"·"abc"류는
-                // 전부 기각해 기본 배율(DefaultFontScale)로 폴백한다.
-                if (end != v.c_str() && *end == '\0' && d >= 1.0 && d <= 3.0) {
-                    s = static_cast<float>(d);
-                }
-            }
-        }
-        return ComputeCellMetrics(s);
-    }();
+    // [2026-12-12 라이브 적용] 캐시는 배율 키 — PollDisplayScaleFile이 배율을
+    // 갱신하면 다음 MeasureText/드로우부터 새 메트릭을 낸다(재시작 불요).
+    // 단일 스레드(UI/서버 루프) 계약 — MeasureText는 그 두 축에서만 불린다.
+    static CellMetrics m{};
+    static float cachedScale = -1.0f;
+    const float s = jk::text::LiveDisplayScale();
+    if (s != cachedScale) {
+        m = ComputeCellMetrics(s);
+        cachedScale = s;
+    }
     return m;
 }
 

@@ -2216,9 +2216,11 @@ void JKWindowServer::HandleAgentQuery(JKClientConnection& client,
                               "\"detail\":\"" + JsonEsc(kvErr) + "\"}";
             } else {
                 textFontScale_ = valStr;
+                // [2026-12-12] 라이브 적용 — 클라 루프가 settings.json mtime을
+                // 500ms 폴링해 ImGui 폰트/스타일과 레거시 메트릭을 갱신한다.
                 reply = std::string("{\"ok\":true,\"applied\":{"
                                     "\"text_font_scale\":\"") +
-                        JsonEsc(valStr) + "\"},\"note\":\"applies_on_restart\"}";
+                        JsonEsc(valStr) + "\"},\"note\":\"applies_live\"}";
             }
         } else if (key == "capture_allow") {
             // §2.2 키별 Ask: value 1=allow, 0=ask. 승인 시점에 두 캡처 도구를

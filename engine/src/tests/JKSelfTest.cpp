@@ -4344,6 +4344,20 @@ int RunAppSelfTest() {
                   jk::text::StretchNearestIndex(1, 8, 1) == 7 &&
                   jk::text::StretchNearestIndex(-1, 8, 8) == 0,
               "2t-f 2.0 확대 샘플 + 병적 입력 첫 샘플 수렴(방어선)");
+        // [2026-12-12] 화면 배율 라이브 폴링의 파서 — 전체 소비 + 범위만.
+        {
+            float sc = 0.0f;
+            check(jk::text::ParseDisplayScaleText("1.5", &sc) && sc == 1.5f &&
+                      jk::text::ParseDisplayScaleText("3.0", &sc) && sc == 3.0f &&
+                      jk::text::ParseDisplayScaleText("1", &sc) && sc == 1.0f,
+                  "2t-g 배율 파서 — 1.0-3.0 전체 소비 숫자 수용");
+            check(!jk::text::ParseDisplayScaleText("1.5x", &sc) &&
+                      !jk::text::ParseDisplayScaleText("0.5", &sc) &&
+                      !jk::text::ParseDisplayScaleText("3.5", &sc) &&
+                      !jk::text::ParseDisplayScaleText("", &sc) &&
+                      !jk::text::ParseDisplayScaleText("abc", &sc),
+                  "2t-h 배율 파서 — 접미/범위 밖/빈값 거부");
+        }
         // 3b) 크롬 타이틀 밴드 높이 산식 (T3 — 스펙 2026-10-09-phone-text-scale
         // 결정 1): 현행 상수 24 = 비트맵 셀 16 + 여백 8(4+4)의 합이라는 원문
         // 실측의 산치를 순수 부품으로 잠근다. 소비처 양축 — JKWindow.cpp

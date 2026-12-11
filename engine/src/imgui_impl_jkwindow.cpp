@@ -10,9 +10,13 @@
 #ifndef IMGUI_DISABLE
 
 #include <JKEvent.h>
+#include <JKImguiRebind.h>
 #include <SDL.h>
 #include <stdint.h>
 #include <string.h>
+
+#include "text/JKImGuiFont.h"   // ImGuiFontScaleAtLoad — 라이브 배율 비율
+#include "theme/JKThemeImGui.h" // SyncImGuiScale — 스타일 지오메트리 델타
 
 #if !SDL_VERSION_ATLEAST(2, 0, 17)
 #error This backend requires SDL 2.0.17+ because of SDL_RenderGeometry()
@@ -327,6 +331,19 @@ void ImGui_ImplJKWindow_Shutdown()
 // 그 렌더러가 만든 모든 SDL_Texture가 죽었으므로, 새 렌더러로 백엔드 핸들을
 // 갈고 아틀라스 재생성을 예약한다. 픽셀 원본은 ImGui(1.92)가 소유하므로
 // 다음 RenderDrawData의 UpdateTexture가 새 렌더러에 다시 만든다.
+// [2026-12-12 라이브 배율] 클라 루프가 settings.json 폴링 변화 시 호출.
+// 폰트 아틀라스 재굽기 없이 FontGlobalScale 비율 + 스타일 델타로 즉시 반영.
+extern "C" void JKImguiApplyDisplayScale(float scale)
+{
+    if (scale <= 0.0f) return;
+    if (ImGui::GetCurrentContext() == nullptr) return;
+    if (ImGui_ImplJKWindow_GetBackendData() == nullptr) return;
+    const float loaded = jk::text::ImGuiFontScaleAtLoad();
+    ImGui::GetIO().FontGlobalScale =
+        (loaded > 0.0f) ? (scale / loaded) : scale;
+    jk::theme::SyncImGuiScale(scale);
+}
+
 extern "C" void JKImguiRebindRenderer(SDL_Renderer* renderer)
 {
     if (renderer == nullptr || ImGui::GetCurrentContext() == nullptr)

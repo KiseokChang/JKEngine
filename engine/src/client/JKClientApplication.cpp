@@ -465,6 +465,26 @@ int JKClientApplication::Run() {
             }
         }
 
+        // [2026-12-12 사용자 요청 "껐다 켜지 않고 적용"] 화면 배율 라이브 —
+        // 테마 핫스왑과 같은 500ms settings.json mtime 폴링. 값이 바뀌면
+        // (a) ImGui 앱은 FontGlobalScale 비율 + 스타일 델타(약한 훅),
+        // (b) 레거시 메트릭은 GetCellMetrics가 다음 호출부터 새 값.
+        // 창 트리는 무효화해 다음 프레임에 새 여백으로 다시 그린다.
+        {
+            static auto s_displayLast = std::chrono::steady_clock::now();
+            const auto now = std::chrono::steady_clock::now();
+            if (now - s_displayLast >= std::chrono::milliseconds(500)) {
+                s_displayLast = now;
+                if (jk::text::PollDisplayScaleFile()) {
+                    const float ds = jk::text::LiveImGuiScale();
+                    if (JKImguiApplyDisplayScale) JKImguiApplyDisplayScale(ds);
+                    if (mainWindow_) mainWindow_->Invalidate();
+                    OnDisplayScaleChanged();
+                    themeActivity = true;  // 테마 축과 같은 렌더 1회 강제
+                }
+            }
+        }
+
         OnIdle();
         const auto t3 = std::chrono::steady_clock::now();
         const Uint32 nowMs = SDL_GetTicks();

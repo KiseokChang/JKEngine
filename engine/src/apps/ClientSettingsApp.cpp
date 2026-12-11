@@ -69,6 +69,13 @@ void ClientSettingsApp::OnClose() {
     }
 }
 
+void ClientSettingsApp::OnDisplayScaleChanged() {
+    // [2026-12-12] 배율이 바뀌면 현재값 라벨·입력 버퍼를 새 값으로 재시드
+    // (첫 settings_read 도착 시 ApplyRead가 다시 채운다).
+    scaleSeeded_ = false;
+    SendQuery("settings_read", "{}", Query::Read);
+}
+
 void ClientSettingsApp::OnThemeChanged() {
     if (imguiReady_) jk::theme::ApplyImGuiTheme();   // docs/52 hot-swap
 }
@@ -425,7 +432,8 @@ void ClientSettingsApp::BuildUi(int w, int h) {
 
         // [2026-12-11 사용자 요청] 화면 배율 — 윈도우즈 디스플레이 배율처럼
         // 레거시 셀 텍스트 + ImGui 폰트/위젯 지오메트리를 함께 키운다. 저장
-        // 키는 기존 text.font_scale 그대로(하위 호환), 재시작 적용.
+        // 키는 기존 text.font_scale 그대로(하위 호환). [2026-12-12] 라이브
+        // 적용 — 클라 루프가 settings.json을 500ms 폴링(테마 핫스왑 동형).
         // 시드는 ApplyRead 1회 래치(위). 현재값과 다를 때만 전송.
         const std::string curScaleRaw = KvStr("text.font_scale", "1.0");
         const std::string curScale =
@@ -462,8 +470,8 @@ void ClientSettingsApp::BuildUi(int w, int h) {
         }
         ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::InputText(koreanFont_
-                                 ? "화면 배율(1.0-3.0, 직접 입력 · 재시작 적용)"
-                                 : "display scale (1.0-3.0, restart)",
+                                 ? "화면 배율(1.0-3.0, 직접 입력 · 즉시 적용)"
+                                 : "display scale (1.0-3.0, live)",
                              scaleBuf_, sizeof(scaleBuf_),
                              ImGuiInputTextFlags_EnterReturnsTrue)) {
             const std::string v(scaleBuf_);

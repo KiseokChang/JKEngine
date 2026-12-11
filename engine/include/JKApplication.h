@@ -98,6 +98,10 @@ protected:
     // detected a preset swap and mainWindow_->ApplyTheme() re-walked the
     // widget tree. Server-mode apps override for their own snapshots.
     virtual void OnThemeChanged() {}
+    // [2026-12-12] 화면 배율 라이브 변경(settings.json text.font_scale 폴링).
+    // 레거시 메트릭은 GetCellMetrics가 다음 호출부터 새 값 — 앱 캐시가 있으면
+    // 여기서 갱신한다. 기본 무시.
+    virtual void OnDisplayScaleChanged() {}
 
 private:
     SDL_Window* sdlWindow_ = nullptr;

@@ -129,6 +129,10 @@ protected:
     // The base class does not link imgui, so ImGui apps override and call
     // jk::theme::ApplyImGuiTheme() themselves.
     virtual void OnThemeChanged() {}
+    // [2026-12-12] 화면 배율 라이브 변경(settings.json text.font_scale 폴링).
+    // ImGui 폰트/스타일 훅은 코어가 약한 심볼로 이미 호출했다 — 앱은 자체
+    // 캐시·레이아웃이 있으면 여기서 갱신한다. 기본 무시.
+    virtual void OnDisplayScaleChanged() {}
     // 설정 허브(스펙 2026-09-18-settings-hub §2.3): 코어가 에이전트 이벤트의
     // 유일 소비자(단일 펌프 — 이중 드레인 경쟁 봉쇄)이고, 앱은 이 훅으로
     // 받는다. 기본 구현은 무시(이벤트 소실 무해). audio.master는 코어가
