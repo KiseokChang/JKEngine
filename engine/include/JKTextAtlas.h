@@ -110,6 +110,13 @@ inline int StretchNearestIndex(int dstIdx, int srcSpan, int dstSpan) {
     return src >= srcSpan ? srcSpan - 1 : src;
 }
 
+// [2026-12-11 사용자 요청 "윈도우 디스플레이 배율 같은 것"] **ImGui 화면 배율**.
+// settings.json `text.font_scale`이 **명시되어 있고** 유효 범위 [1.0,3.0]일 때만
+// 그 값을, 미설정/파손이면 1.0을 돌려준다 — 레거시 셀 텍스트의 플랫폼 기본
+// (posix 1.5)을 ImGui에 자동 전파하지 않는다(폰 UI의 돌연 확대 방지).
+// 소비: JKImGuiFont(폰트 px)·JKThemeImGui(스타일 지오메트리). 재시작 적용.
+float ConfiguredDisplayScale();
+
 // 설정 진실원: settings.json `text.font_scale`(문자열 float)을 **직독**해
 // 산출한다(ResolveDesktopFontPath의 settings 직독 선례). 함수 로컬 static —
 // C++11 스레드 안전 초기화로 프로세스당 1회 산출. MeasureText가 static이라

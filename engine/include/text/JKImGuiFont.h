@@ -18,10 +18,19 @@
 namespace jk {
 namespace text {
 
+// [2026-12-11] 화면 배율(설정 text.font_scale) 적용 후의 폰트 px. 미설정 = 1.0
+// (기존 16px 그대로). 최소 8px 방어.
+inline float ScaledImGuiFontSize(float sizePx) {
+    const float s = ConfiguredDisplayScale();
+    const float v = sizePx * (s > 0.0f ? s : 1.0f);
+    return v < 8.0f ? 8.0f : v;
+}
+
 // ImGui 기본 폰트로 데스크톱 한글 폰트를 등록한다.
 // 반환 = 등록 성공(폰트 부재/로드 실패 = false — 호출자는 기본 글리프로 계속).
 inline bool AddImGuiKoreanFont(ImFontAtlas* atlas, float sizePx = 16.0f) {
     if (!atlas) return false;
+    sizePx = ScaledImGuiFontSize(sizePx);  // 2026-12-11 화면 배율
 #if defined(__ANDROID__)
     // Android stb 실측(2026-11-29): SECCJK-Regular-Extra는 cmap 글리프가 전부 0
     // (.notdef — 단독 사용 시 전면 두부), OneUISansKR-VF는 ASCII가 0이고 한글만
@@ -76,6 +85,7 @@ inline bool AddImGuiKoreanFont(ImFontAtlas* atlas, float sizePx = 16.0f) {
 inline bool AddImGuiKoreanFont(ImFontAtlas* atlas, float sizePx,
                                const ImWchar* ranges) {
     if (!atlas || !ranges) return false;
+    sizePx = ScaledImGuiFontSize(sizePx);  // 2026-12-11 화면 배율
 #if defined(__ANDROID__)
     // Android에서는 커스텀 범위(★☆ 등)보다 ASCII+한글 기본 병합이 우선이다.
     // 단독 한글 폰트/빈 폰트 선택은 전면 두부를 만든다(위 실측).

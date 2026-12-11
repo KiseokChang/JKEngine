@@ -15,7 +15,9 @@
 #include <SDL.h>
 
 #include <cfloat>
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 
 namespace jk {
@@ -421,17 +423,47 @@ void ClientSettingsApp::BuildUi(int w, int h) {
             }
         }
 
-        // 셀 확대 배율 (docs/63 §6 Task 3): 숫자 문자열(1.0–3.0) — 옵트인,
-        // 재시작 적용. 시드는 ApplyRead 1회 래치(위). 현재값과 다를 때만 전송
-        // (빈 Enter 스팸 방지 — 보조 폰트 행 선례).
-        const std::string curScale = KvStr("text.font_scale", "1.0");
-        jk::ui::SecondaryTextF(
-            "%s: %s",
-            koreanFont_ ? "셀 배율" : "cell scale",
-            (curScale.empty() ? std::string("1.0") : curScale).c_str());
+        // [2026-12-11 사용자 요청] 화면 배율 — 윈도우즈 디스플레이 배율처럼
+        // 레거시 셀 텍스트 + ImGui 폰트/위젯 지오메트리를 함께 키운다. 저장
+        // 키는 기존 text.font_scale 그대로(하위 호환), 재시작 적용.
+        // 시드는 ApplyRead 1회 래치(위). 현재값과 다를 때만 전송.
+        const std::string curScaleRaw = KvStr("text.font_scale", "1.0");
+        const std::string curScale =
+            curScaleRaw.empty() ? std::string("1.0") : curScaleRaw;
+        jk::ui::SecondaryTextF("%s: %s",
+                               koreanFont_ ? "화면 배율" : "display scale",
+                               curScale.c_str());
+        auto ScaleIs = [&](const char* v) {
+            return std::fabs(std::atof(curScale.c_str()) - std::atof(v)) < 1e-3;
+        };
+        auto SetScale = [&](const char* v) {
+            if (curScale == v) return;
+            SendQuery("settings_set",
+                      std::string("{\"key\":\"text_font_scale\","
+                                  "\"value\":\"") +
+                          v + "\"}",
+                      Query::Set, "text_font_scale");
+        };
+        static const char* kScalePresets[][2] = {
+            {"100%", "1.0"}, {"125%", "1.25"},
+            {"150%", "1.5"}, {"200%", "2.0"},
+        };
+        for (int i = 0; i < 4; ++i) {
+            if (i > 0) ImGui::SameLine();
+            ImGui::PushID(100 + i);
+            if (ScaleIs(kScalePresets[i][1])) {
+                ImGui::BeginDisabled();
+                ImGui::Button(kScalePresets[i][0]);
+                ImGui::EndDisabled();
+            } else if (ImGui::Button(kScalePresets[i][0])) {
+                SetScale(kScalePresets[i][1]);
+            }
+            ImGui::PopID();
+        }
         ImGui::SetNextItemWidth(-FLT_MIN);
-        if (ImGui::InputText(koreanFont_ ? "셀 배율(1.0-3.0, 재시작 적용)"
-                                         : "cell scale (1.0-3.0, restart)",
+        if (ImGui::InputText(koreanFont_
+                                 ? "화면 배율(1.0-3.0, 직접 입력 · 재시작 적용)"
+                                 : "display scale (1.0-3.0, restart)",
                              scaleBuf_, sizeof(scaleBuf_),
                              ImGuiInputTextFlags_EnterReturnsTrue)) {
             const std::string v(scaleBuf_);

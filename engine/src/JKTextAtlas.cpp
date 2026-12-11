@@ -152,6 +152,24 @@ std::string text::ResolveDesktopFallbackPath() {
 // text-scale — posix selftest 쌍둥이가 g++ 직링크로 이 순수 부품을 단정; 산출식
 // 원문 그대로 이동). 이 cpp에는 settings를 소비하는 GetCellMetrics만 남는다.
 
+float jk::text::ConfiguredDisplayScale() {
+    // 프로세스당 1회 — GetCellMetrics와 같은 직독 계약(재시작 적용).
+    static const float s = []() -> float {
+        if (auto json = LoadDesktopSettingsJson()) {
+            std::string v;
+            if (json->GetObjStr("text", "font_scale", v) && !v.empty()) {
+                char* end = nullptr;
+                const double d = std::strtod(v.c_str(), &end);
+                if (end != v.c_str() && *end == '\0' && d >= 1.0 && d <= 3.0) {
+                    return static_cast<float>(d);
+                }
+            }
+        }
+        return 1.0f;
+    }();
+    return s;
+}
+
 const jk::text::CellMetrics& jk::text::GetCellMetrics() {
     // 함수 로컬 static — C++11 스레드 안전 초기화, **프로세스당 1회** 산출.
     // MeasureText가 static이라 모든 텍스트 경로(MeasureText/TextOut/위젯)가
