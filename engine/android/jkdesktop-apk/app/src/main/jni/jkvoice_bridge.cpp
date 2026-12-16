@@ -38,6 +38,8 @@ static jclass g_browserClass = nullptr;
 // [P2 2026-12-07] 객체 태그 검출기 클래스 캐시(JNI_OnLoad — Java 스레드
 // 진입점이라 FindClass 성립). 태그 워커(std::thread)에서 호출한다.
 static jclass g_tagClass = nullptr;
+// [2026-12-16 docs/128] 전원 상태(JkPower.state()) — 야간 벡터 배치 게이트.
+static jclass g_powerClass = nullptr;
 
 // 전방 선언(정의는 g_voiceMtx 뒤 — JNI_OnLoad의 주입이 앞서 쓴다).
 static jk::agent::LlmHttpPostResult JkHttpsTransportCall(
@@ -79,6 +81,17 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void*) {
             env->ExceptionClear();
             __android_log_print(ANDROID_LOG_WARN, "jksrv",
                                 "[jkdesk] JkTagDetector class not found at load");
+        }
+    }
+    if (!g_powerClass) {
+        jclass local = env->FindClass("chang/jkdesktop/JkPower");
+        if (local) {
+            g_powerClass = static_cast<jclass>(env->NewGlobalRef(local));
+            env->DeleteLocalRef(local);
+        } else {
+            env->ExceptionClear();
+            __android_log_print(ANDROID_LOG_WARN, "jksrv",
+                                "[jkdesk] JkPower class not found at load");
         }
     }
     if (!g_httpClass) {
@@ -174,6 +187,46 @@ extern "C" int JkDetectTags(const char* path, char* out, int cap) {
                 env->DeleteLocalRef(jTags);
             }
             env->DeleteLocalRef(jPath);
+        }
+    } else {
+        env->ExceptionClear();
+    }
+    if (attached) g_vm->DetachCurrentThread();
+    return result;
+}
+
+// [2026-12-16 docs/128] 전원 상태 — JkPower.state() ("1,87") 파스.
+extern "C" int JkPowerState(int* charging, int* pct) {
+    if (!g_vm || !g_powerClass || !charging || !pct) return 0;
+    JNIEnv* env = nullptr;
+    bool attached = false;
+    const jint got = g_vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
+    if (got == JNI_EDETACHED) {
+        if (g_vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return 0;
+        attached = true;
+    } else if (got != JNI_OK) {
+        return 0;
+    }
+    int result = 0;
+    jmethodID mid =
+        env->GetStaticMethodID(g_powerClass, "state", "()Ljava/lang/String;");
+    if (mid) {
+        jstring js = static_cast<jstring>(
+            env->CallStaticObjectMethod(g_powerClass, mid));
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        } else if (js != nullptr) {
+            const char* utf = env->GetStringUTFChars(js, nullptr);
+            if (utf != nullptr) {
+                int c = 0, p = 0;
+                if (std::sscanf(utf, "%d,%d", &c, &p) == 2) {
+                    *charging = (c != 0) ? 1 : 0;
+                    *pct = p < 0 ? 0 : (p > 100 ? 100 : p);
+                    result = 1;
+                }
+                env->ReleaseStringUTFChars(js, utf);
+            }
+            env->DeleteLocalRef(js);
         }
     } else {
         env->ExceptionClear();

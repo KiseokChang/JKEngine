@@ -771,6 +771,42 @@ void HandleConn(jk::net::Socket conn) {
 
     if (method == "GET" && target == "/") {
         HttpReply(conn, 200, kChatPage, "text/html; charset=utf-8");
+    } else if (method == "GET" && target == "/shot/latest") {
+        // [2026-12-16] 최신 화면 캡처 PNG 인라인 — 릴리스(비디버그) APK는
+        // run-as가 막혀 /shot이 남긴 파일을 꺼낼 수 없다. state/screenshots/의
+        // shot_*_region.png 중 최신 1장만 읽는다(임의 경로 서빙 금지).
+        std::string bestName;
+        std::error_code ec;
+        for (const auto& e : std::filesystem::directory_iterator(
+                 std::filesystem::path("state/screenshots"), ec)) {
+            if (!e.is_regular_file(ec)) continue;
+            const std::string nm = e.path().filename().string();
+            if (nm.size() <= 16 || nm.rfind("shot_", 0) != 0 ||
+                nm.compare(nm.size() - 11, 11, "_region.png") != 0)
+                continue;
+            if (bestName.empty() || nm > bestName) bestName = nm;
+        }
+        if (bestName.empty()) {
+            HttpReply(conn, 404, "{\"ok\":false,\"error\":\"no_shot\"}",
+                      "application/json");
+        } else {
+            std::FILE* f = std::fopen(
+                (std::string("state/screenshots/") + bestName).c_str(), "rb");
+            if (!f) {
+                HttpReply(conn, 404, "{\"ok\":false,\"error\":\"unreadable\"}",
+                          "application/json");
+            } else {
+                std::string png;
+                char buf[8192];
+                size_t n;
+                while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0)
+                    png.append(buf, n);
+                std::fclose(f);
+                HttpReply(conn, 200, png, "image/png");
+            }
+        }
+        jk::net::Close(conn);
+        return;
     } else if (method == "POST" && target == "/shot") {
         // [2026-11-26] 화면 캡처 HTTP 출구 — 실기기 화면 검증용(adb screencap이
         // DeX 표면에서 막혀 있어 엔진 합성 프레임을 서버 도구로 찍는다).

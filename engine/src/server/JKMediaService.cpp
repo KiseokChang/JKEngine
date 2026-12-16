@@ -13,6 +13,14 @@
 #include <media/JKTagDetector.h>
 #include <media/JKVectorBatch.h>   // docs/128 — 야간 배치 정책(후속 워커 공용)
 #include <media/JKVectorStore.h>   // docs/128 — 벡터 sidecar 로드/저장
+#if defined(__ANDROID__)
+#include <jkhooks_android.h>       // JkPowerState (약한 JNI 훅)
+#include <media/JKEmbedClient.h>   // llama-server /v1/embeddings 클라이언트
+#include <fs/JKFs.h>
+#include <net/JKNet.h>
+#include <process/JKProcess.h>
+#include <unistd.h>
+#endif
 #include <port/JKCrtShim.h>
 #include <server/JKMediaSources.h>
 #include <text/JKTextConv.h>
@@ -441,6 +449,7 @@ void MediaService::Start(const std::string& stateDir) {
     scanThread_ = std::thread([this] { ScanLoop(); });
     StartTagWorker();
     EnqueueUntaggedImages();  // 복원 스냅샷의 태그 없는 이미지(첫 업데이트)
+    StartVectorWorker();      // docs/128 — 야간/충전 벡터 배치(Android)
 }
 
 void MediaService::Stop() {
@@ -454,6 +463,7 @@ void MediaService::Stop() {
     scanCv_.notify_all();
     if (scanThread_.joinable()) scanThread_.join();
     StopTagWorker();
+    StopVectorWorker();
     thumbs_.Stop();
 
     std::string dir;
@@ -1455,5 +1465,342 @@ int MediaService::SetSourcesForTest(std::vector<media::MediaSource> sources,
     if (!purge) return 0;
     return PurgeItemsForRemovedSourcesLocked();
 }
+
+// ---------------------------------------------------------------------------
+// [2026-12-16 docs/128] 야간/충전 벡터 배치 워커 — 폰 안에서 완결.
+// ---------------------------------------------------------------------------
+#if defined(__ANDROID__)
+namespace {
+
+struct VectorBatchCfg {
+    bool force = false;          // 테스트: 창/충전/배터리 무시
+    int start_hour = 1;
+    int end_hour = 6;
+    bool require_charging = true;
+    int min_battery = 15;
+    int max_images = 500;
+    int port = 18091;
+    int threads = 4;
+};
+
+VectorBatchCfg LoadVectorBatchCfg(const std::string& stateDir) {
+    VectorBatchCfg c;
+    const std::string path = stateDir + "/vector_batch.json";
+    std::FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return c;
+    std::string text;
+    char chunk[2048];
+    size_t n;
+    while ((n = std::fread(chunk, 1, sizeof(chunk), f)) > 0)
+        text.append(chunk, n);
+    std::fclose(f);
+    agent::AgentJson doc(text);
+    if (!doc.ok()) return c;  // 파손 = 기본 정책(보수적)
+    int v = 0;
+    if (doc.GetInt("force", v)) c.force = (v != 0);
+    if (doc.GetInt("start_hour", v)) c.start_hour = v;
+    if (doc.GetInt("end_hour", v)) c.end_hour = v;
+    if (doc.GetInt("require_charging", v)) c.require_charging = (v != 0);
+    if (doc.GetInt("min_battery", v)) c.min_battery = v;
+    if (doc.GetInt("max_images", v) && v > 0) c.max_images = v;
+    if (doc.GetInt("port", v) && v > 0 && v < 65536) c.port = v;
+    if (doc.GetInt("threads", v) && v > 0 && v <= 16) c.threads = v;
+    return c;
+}
+
+bool ReadPhonePower(bool* charging, int* pct) {
+    if (!JkPowerState) return false;
+    int c = 0, p = 0;
+    if (!JkPowerState(&c, &p)) return false;
+    *charging = (c != 0);
+    *pct = p;
+    return true;
+}
+
+std::string ExeDirWithSlash() {
+    const std::string exe = jk::fs::GetExecutablePath();
+    const size_t cut = exe.find_last_of('/');
+    if (cut == std::string::npos) return "";
+    return exe.substr(0, cut + 1);
+}
+
+bool FileReadable(const std::string& p) {
+    return !p.empty() && ::access(p.c_str(), R_OK) == 0;
+}
+bool FileExecutable(const std::string& p) {
+    return !p.empty() && ::access(p.c_str(), X_OK) == 0;
+}
+
+}  // namespace
+#endif  // __ANDROID__
+
+void MediaService::StartVectorWorker() {
+#if defined(__ANDROID__)
+    if (vectorThread_.joinable()) return;
+    vectorStop_ = false;
+    vectorThread_ = std::thread([this] { VectorLoop(); });
+#endif
+}
+
+void MediaService::StopVectorWorker() {
+#if defined(__ANDROID__)
+    if (!vectorThread_.joinable()) return;
+    {
+        std::lock_guard<std::mutex> lock(vectorMutex_);
+        vectorStop_ = true;
+        // 임베딩 대기 중이면 서버를 먼저 내려 HTTP를 즉시 깨운다(join 지연
+        // 최소화 — 최대 이미지 74초 대기 회피). 셸 자식(llama-server)까지
+        // 죽이려면 Job(프로세스 그룹) 킬 — SpawnResult.process 단독 킬은
+        // 셸만 죽고 llama가 살아남는 것을 폰 실측(2026-12-16).
+        if (vectorServerJob_ != nullptr) {
+            jk::process::TerminateJobTree(vectorServerJob_, 0);
+        } else if (vectorServerProc_ != nullptr) {
+            jk::process::KillProcess(vectorServerProc_, 0);
+        }
+    }
+    vectorCv_.notify_all();
+    vectorThread_.join();
+    {
+        std::lock_guard<std::mutex> lock(vectorMutex_);
+        // RunVectorBatchOnce가 남긴 핸들이 있으면 여기서 닫는다(정상은 이미
+        // 정리돼 null — Stop이 대기 중일 때만 도달).
+        if (vectorServerJob_ != nullptr) {
+            jk::process::CloseHandleLike(vectorServerJob_);
+            vectorServerJob_ = nullptr;
+        }
+        if (vectorServerProc_ != nullptr) {
+            jk::process::CloseHandleLike(vectorServerProc_);
+            vectorServerProc_ = nullptr;
+        }
+    }
+#endif
+}
+
+#if defined(__ANDROID__)
+void MediaService::VectorLoop() {
+    for (;;) {
+        {
+            std::unique_lock<std::mutex> lock(vectorMutex_);
+            vectorCv_.wait_for(lock, std::chrono::seconds(60),
+                               [this] { return vectorStop_.load(); });
+        }
+        if (vectorStop_.load()) return;
+        RunVectorBatchOnce();
+    }
+}
+
+void MediaService::RunVectorBatchOnce() {
+    if (vectorStop_.load()) return;
+    std::string stateDir;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        stateDir = stateDir_;
+    }
+    if (stateDir.empty()) return;
+    const VectorBatchCfg cfg = LoadVectorBatchCfg(stateDir);
+
+    // 1) 정책 게이트 — 충전/배터리/시간창(force면 생략).
+    if (!cfg.force) {
+        const std::time_t now = std::time(nullptr);
+        std::tm lt{};
+        localtime_r(&now, &lt);
+        bool charging = false;
+        int pct = 0;
+        const bool powerOk = ReadPhonePower(&charging, &pct);
+        if (!powerOk) {
+            charging = false;  // 조회 실패 = 보수적(충전 아님)
+            pct = 0;
+        }
+        media::VectorBatchPolicy pol;
+        pol.require_charging = cfg.require_charging;
+        pol.min_battery_pct = cfg.min_battery;
+        pol.start_hour = cfg.start_hour;
+        pol.end_hour = cfg.end_hour;
+        pol.max_images_per_run = cfg.max_images;
+        if (!media::BatchWindowOpen(lt.tm_hour, charging, pct, pol)) return;
+    }
+
+    // 2) 모델/서버 존재 — 부재는 조용히 스킵하지 않고 1회 로그 후 대기.
+    std::string modelDir;
+    {
+        const char* candidates[] = { "models/",
+            "/storage/emulated/0/Download/jkmodel/" };
+        for (const char* dir : candidates) {
+            const std::string text = std::string(dir) + "embeddinggemma-2-Q8_0.gguf";
+            const std::string mm =
+                std::string(dir) + "mmproj-embeddinggemma-2-Q8_0.gguf";
+            if (FileReadable(text) && FileReadable(mm)) {
+                modelDir = dir;
+                break;
+            }
+        }
+    }
+    if (modelDir.empty()) {
+        if (!vectorModelWarned_) {
+            vectorModelWarned_ = true;
+            std::fprintf(stderr,
+                         "[vectors] model absent — expected models/ or "
+                         "/sdcard/Download/jkmodel/ gguf pair\n");
+        }
+        return;
+    }
+    vectorModelWarned_ = false;
+    const std::string serverPath = ExeDirWithSlash() + "libllamaserver.so";
+    if (!FileExecutable(serverPath)) {
+        if (!vectorServerWarned_) {
+            vectorServerWarned_ = true;
+            std::fprintf(stderr, "[vectors] llama-server absent: %s\n",
+                         serverPath.c_str());
+        }
+        return;
+    }
+    vectorServerWarned_ = false;
+
+    // 3) 대상 — 벡터 없는 이미지(정책 상한).
+    std::vector<std::uint64_t> ids;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        ids = media::NextVectorBatch(store_, static_cast<std::size_t>(cfg.max_images));
+    }
+    if (ids.empty()) return;
+
+    // 4) llama-server 스폰 + 준비 폴링.
+    const std::string modelText = modelDir + "embeddinggemma-2-Q8_0.gguf";
+    const std::string modelMmproj =
+        modelDir + "mmproj-embeddinggemma-2-Q8_0.gguf";
+    jk::process::SpawnOptions opt;
+    opt.commandLineUtf8 = "'" + serverPath + "' -m '" + modelText +
+                          "' --mmproj '" + modelMmproj +
+                          "' --embeddings --host 127.0.0.1 --port " +
+                          std::to_string(cfg.port) +
+                          " --ctx-size 4096 --batch-size 4096 -t " +
+                          std::to_string(cfg.threads);
+    opt.hideWindow = true;
+    const jk::process::SpawnResult sp = jk::process::Spawn(opt);
+    if (!sp.ok) {
+        std::fprintf(stderr, "[vectors] spawn failed (%s)\n",
+                     sp.error.c_str());
+        return;
+    }
+    // 셸(-c) 자식까지 통째로 죽이는 Job — 프로세스 그룹 킬(폰 실측: 단독
+    // KillProcess는 셸만 죽여 llama-server가 포트를 쥔 채 고아로 남았다).
+    void* job = jk::process::CreateKillOnCloseJob();
+    if (job != nullptr && !jk::process::AssignToJob(job, sp)) {
+        jk::process::CloseHandleLike(job);
+        job = nullptr;
+    }
+    {
+        std::lock_guard<std::mutex> lock(vectorMutex_);
+        vectorServerProc_ = sp.process;
+        vectorServerJob_ = job;
+    }
+    std::fprintf(stderr, "[vectors] llama-server pid=%u model_dir=%s\n",
+                 sp.pid, modelDir.c_str());
+    // 준비 = /health 200(모델 로드 완료). TCP 리슨만 보고 보내면 로드 중
+    // 400이 온다(폰 실측: model loaded 3.3s vs connect 직후 요청).
+    bool ready = false;
+    for (int i = 0; i < 240 && !vectorStop_.load(); ++i) {
+        if (media::EmbedServerReady(static_cast<std::uint16_t>(cfg.port))) {
+            ready = true;
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    }
+    if (!ready) {
+        std::fprintf(stderr, "[vectors] llama-server not ready — abort\n");
+    }
+
+    // 5) 배치 순회 — 이미지 1장씩 임베딩 → SetVector → 주기적 sidecar.
+    int done = 0, failed = 0;
+    for (std::size_t n = 0; ready && n < ids.size() && !vectorStop_.load();
+         ++n) {
+        std::string path;
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            const media::MediaItem* it = store_.Get(ids[n]);
+            if (it != nullptr) path = it->path;
+        }
+        if (path.empty()) continue;
+        std::string b64, mime, err;
+        if (!media::Base64EncodeFile(path, &b64, &mime, &err)) {
+            ++failed;
+            std::fprintf(stderr, "[vectors] encode fail id=%llu (%s)\n",
+                         static_cast<unsigned long long>(ids[n]), err.c_str());
+            continue;
+        }
+        const std::string body = media::BuildEmbedImageJson(b64, mime);
+        std::vector<float> vec;
+        bool okEmbed = false;
+        for (int attempt = 0; attempt < 2 && !vectorStop_.load(); ++attempt) {
+            err.clear();
+            if (media::EmbedRequest(static_cast<std::uint16_t>(cfg.port), body,
+                                    180000, &vec, &err)) {
+                okEmbed = true;
+                break;
+            }
+            if (attempt == 0)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+        }
+        if (!okEmbed) {
+            ++failed;
+            std::fprintf(stderr,
+                         "[vectors] embed fail id=%llu (%s) bodyLen=%zu "
+                         "head=%.140s\n",
+                         static_cast<unsigned long long>(ids[n]), err.c_str(),
+                         body.size(), body.c_str());
+            continue;
+        }
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            store_.SetVector(ids[n], vec);
+        }
+        ++done;
+        ++vectorEmbedded_;
+        std::fprintf(stderr,
+                     "[vectors] embedded id=%llu dim=%zu (%d/%zu)\n",
+                     static_cast<unsigned long long>(ids[n]), vec.size(), done,
+                     ids.size());
+        if (done % 5 == 0) {
+            std::lock_guard<std::mutex> lock(mu_);
+            media::SaveVectorsFromStore(stateDir, store_);
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (done > 0 && !media::SaveVectorsFromStore(stateDir, store_)) {
+            std::fprintf(stderr, "[vectors] sidecar save failed\n");
+        }
+    }
+
+    // 6) 서버 정리 — Job 트리 킬(셸+llama-server) 후 핸들 1회씩 닫는다
+    // (Stop과 경합해도 lock+null 가드).
+    void* proc = nullptr;
+    void* jobDone = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(vectorMutex_);
+        proc = vectorServerProc_;
+        jobDone = vectorServerJob_;
+        vectorServerProc_ = nullptr;
+        vectorServerJob_ = nullptr;
+    }
+    if (jobDone != nullptr) {
+        jk::process::TerminateJobTree(jobDone, 0);
+    } else if (proc != nullptr) {
+        jk::process::KillProcess(proc, 0);
+    }
+    if (proc != nullptr) {
+        jk::process::WaitForExit(proc, 3000);
+        jk::process::CloseHandleLike(proc);
+    }
+    if (jobDone != nullptr) {
+        jk::process::CloseHandleLike(jobDone);
+    }
+    std::fprintf(stderr, "[vectors] batch done embedded=%d failed=%d\n", done,
+                 failed);
+}
+#else
+void MediaService::VectorLoop() {}
+void MediaService::RunVectorBatchOnce() {}
+#endif  // __ANDROID__
 
 }  // namespace jk::server

@@ -54,6 +54,10 @@ android {
                     // nativeLibraryDir exec 계약 — 실행 파일을 lib*.so로 포장.
                     // useLegacyPackaging과 짝(아래 packaging 블록).
                     "-DJK_SPIKE_EXEC_PACK=ON",
+                    // [2026-12-16 저메모리] NDK 기본 -g를 끄고(-g0) 최적화를 O3→O2.
+                    // 디버그 정보가 clang/lld 메모리와 .so 크기를 크게 키운다.
+                    "-DCMAKE_C_FLAGS_RELEASE=-O2 -DNDEBUG -g0",
+                    "-DCMAKE_CXX_FLAGS_RELEASE=-O2 -DNDEBUG -g0",
                 )
             }
         }
@@ -88,6 +92,13 @@ android {
                 signingConfigs.getByName("debug")
             }
         }
+    }
+
+    // [2026-12-16 저메모리] lint는 별도 대형 JVM/워커를 띄워 릴리스 빌드
+    // 메모리 피크를 키운다 — 정적검사는 수동/별도 게이트로 이월.
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
     }
 
     packaging {

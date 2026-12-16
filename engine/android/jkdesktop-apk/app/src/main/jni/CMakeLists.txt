@@ -148,8 +148,12 @@ add_library(jkcore SHARED
     ${ENG}/src/apps/ChatSessionLog.cpp
     ${ENG}/src/json/JKJson.cpp
     ${ENG}/src/json/JKJsonQuick.cpp
+    ${ENG}/src/JKImguiHooks.cpp
     ${ENG}/src/text/JKTextParts.cpp
     ${ENG}/src/apps/DaySummaryPrompt.cpp  # 하루 정리 리더(순수 TU — jkweb·셀프테스트)
+    # docs/125 오케스트레이션 최소 코어 — JKSelfTest가 참조(APK 링크 누락 수형
+    # 2026-12-16 릴리스 빌드 실측: undefined symbol jk::orch::ParseOrchSpec).
+    ${ENG}/src/orch/JKOrchCore.cpp
     ${ENG}/src/JKVectorFont.cpp
     ${ENG}/src/script/JKScriptHost.cpp
     ${ENG}/src/script/JKScriptCanvas.cpp
@@ -191,6 +195,7 @@ add_library(jkserver STATIC
     # docs/128 — 벡터 sidecar + 야간 배치 정책.
     ${ENG}/src/media/JKVectorStore.cpp
     ${ENG}/src/media/JKVectorBatch.cpp
+    ${ENG}/src/media/JKEmbedClient.cpp
 )
 target_link_libraries(jkserver PUBLIC jkcore)
 
@@ -307,6 +312,8 @@ target_include_directories(imgui PUBLIC
     ${ENG}/third_party/imgui_club
 )
 target_link_libraries(imgui PUBLIC SDL2::SDL2)
+# [2026-12-16] ImGui 백엔드 → jkcore 훅 레지스트리.
+target_link_libraries(imgui PUBLIC jkcore)
 # [P1 — docs/106 §2-2] SHARED 전환: 모듈 29개가 엔진+QuickJS+imgui를
 # 각자 상처 복제(APK 라이브러리 88MB 중 76.3MB) → 공유 라이브러리 1벌.
 set_target_properties(jkcore jkclient imgui PROPERTIES PREFIX "lib")
@@ -535,3 +542,11 @@ add_library(jkapp_filedlg SHARED
 target_compile_definitions(jkapp_filedlg PRIVATE JKAPP_MODULE_BUILD)
 target_link_libraries(jkapp_filedlg PRIVATE jkclient imgui)
 set_target_properties(jkapp_filedlg PROPERTIES PREFIX "lib")
+
+# [2026-12-16 저메모리] JKSelfTest.cpp는 1만 줄 TU — clang 메모리 피크의 주범.
+# -O1/-g0으로 낮춰 빌드 메모리를 줄인다(테스트 코드라 성능 무관).
+if(ANDROID)
+  set_source_files_properties(
+      ${ENG}/src/tests/JKSelfTest.cpp
+      PROPERTIES COMPILE_OPTIONS "-O1;-g0")
+endif()

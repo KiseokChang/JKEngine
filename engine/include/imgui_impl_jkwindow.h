@@ -43,10 +43,10 @@ void ImGui_ImplJKWindow_RenderDrawData(ImDrawData* draw_data, SDL_Renderer* rend
 // 색(회색)만 남는다("설정 최대화 = 회색" 사용자 실측). 이 훅은 백엔드
 // 렌더러를 새 것으로 바꾸고 모든 ImTextureData를 재생성 예약으로 되돌린다.
 //
-// **약한 심볼**: jkclient는 ImGui를 링크하지 않는다(비 ImGui 앱 모듈이
-// 다수). 호출부는 `if (JKImguiRebindRenderer) …`로 부르고, ImGui 앱만
-// imgui 타깃의 강한 정의로 해소된다. ImGui 컨텍스트가 없으면 무동작.
-// 선언은 JKImguiRebind.h(ImGui 무의존) — 여기서는 재수출만 한다.
+// **레지스트리**: 약한 심볼은 Android SHARED+dlopen 순서에서 GOT=0으로
+// 굳는 실측(2026-12-16)이 있어, imgui_impl_jkwindow.cpp가 정적 초기화로
+// jk::imgui_hooks::Register에 자기 함수를 등록하고 jkclient는 레지스트리
+// 함수만 부른다(JKImguiRebind.h 계약 — ImGui 무의존).
 #include <JKImguiRebind.h>
 
 #endif // IMGUI_IMPL_JKWINDOW_H

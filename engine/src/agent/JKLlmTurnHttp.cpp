@@ -119,8 +119,11 @@ void SplitHostPort(const std::string& hostNorm, std::string& hostOut,
     hostOut = hostNorm;
     const size_t scheme = hostOut.find("://");
     if (scheme != std::string::npos) hostOut = hostOut.substr(scheme + 3);
+    // [2026-12-16 폰 실측 수형] 호출부 fallback(*portOut 초기값)을 존중한다 —
+    // 이전 코드는 무조건 11434로 덮어써 HttpPostPlain("127.0.0.1", 18091)이
+    // 폰의 Ollama(11434)로 가 "invalid input type"을 받았다(임베딩 워커 400).
+    uint16_t port = portOut ? *portOut : 0;
     const size_t colon = hostOut.find(':');
-    uint16_t port = 0;
     if (colon != std::string::npos) {
         port = static_cast<uint16_t>(std::atoi(hostOut.c_str() + colon + 1));
         hostOut = hostOut.substr(0, colon);
@@ -193,10 +196,22 @@ LlmHttpPostResult HttpPostPlain(const std::string& hostNorm,
     req += "Connection: close\r\n\r\n";
     req += bodyJson;
 
-    if (net::Send(s, req.data(), static_cast<int>(req.size())) <= 0) {
-        out.status = "send failed";
-        net::Close(s);
-        return out;
+    // [2026-12-16 폰 실측 400 수형] net::Send는 raw send() 1회 패스스루(부분 전송
+    // 가능) — 2.6MB 임베딩 요청이 잘려 서버가 400을 주었다. 전체 전송 루프.
+    {
+        std::size_t sent = 0;
+        while (sent < req.size()) {
+            const std::size_t remain = req.size() - sent;
+            const int chunk = static_cast<int>(
+                remain > (1u << 20) ? (1u << 20) : remain);
+            const int n = net::Send(s, req.data() + sent, chunk);
+            if (n <= 0) {
+                out.status = "send failed";
+                net::Close(s);
+                return out;
+            }
+            sent += static_cast<std::size_t>(n);
+        }
     }
     // 단발 recv 루프(jk::net::Recv — T2): 0 = 정직 EOF(왕복 종료 계약)·-1 =
     // 타임아웃/오류. 4MB 상한 — 데몬 회신 상한 방어.
@@ -205,7 +220,7 @@ LlmHttpPostResult HttpPostPlain(const std::string& hostNorm,
     while (resp.size() < (1u << 22)) {
         const int got = net::Recv(s, buf, sizeof(buf));
         if (got <= 0) break;
-        resp += buf;
+        resp.append(buf, static_cast<std::size_t>(got));
     }
     net::ShutdownBoth(s);
     net::Close(s);

@@ -48,6 +48,12 @@ JK_WEAK_HOOK int JkAudioPing(const char* path);
 // 반환 1 = 검출기 실행 성공(out은 빈 문자열일 수 있음 = 태그 없음),
 // 0 = 실패(미지원/오류). 소비 = jk::media::DetectImageTags.
 JK_WEAK_HOOK int JkDetectTags(const char* path, char* out, int cap);
+
+// [2026-12-16 docs/128] 전원 상태 — 야간 벡터 배치 게이트(충전/배터리).
+// 반환 1 = 조회 성공(*charging 0/1, *pct 0..100), 0 = 실패(훅 부재/오류).
+// 소비 = MediaService 벡터 워커(Android 전용). 폰 앱 UID는 배터리 sysfs가
+// SELinux로 막혀 BatteryManager JNI(JkPower) 경유만 성립(실측).
+JK_WEAK_HOOK int JkPowerState(int* charging, int* pct);
 }
 
 #endif  // JK_HOOKS_ANDROID_H

@@ -63,6 +63,8 @@ extern "C" __declspec(dllimport) int __stdcall closesocket(
 #include <media/JKMediaTags.h>   // selftest media-2l — 한국어 태그 별칭/표시
 #include <media/JKVectorBatch.h> // selftest vec-4/5 — 야간 배치 정책
 #include <media/JKVectorStore.h> // selftest vec-1~3 — 벡터 sidecar
+#include <media/JKEmbedClient.h> // selftest emb-1~5 — llama-server 임베딩 클라이언트
+#include <JKImguiRebind.h>       // selftest rebind-1 — ImGui 훅 레지스트리
 #include <media/JKRankFusion.h>  // selftest media-2n — RRF 융합(P3 골격)
 #include <media/JKMediaSnapshot.h>  // selftest media-3a~3c — 스냅샷 영속성·손상/스키마 복구
 #include <media/JKMediaMeta.h>  // selftest media-4a1~4a3 — EXIF/MP4 촬영시각 파서(스펙 §4.3)
@@ -2565,6 +2567,13 @@ int RunAppSelfTest() {
             (void)jk::ChatRouterRoute("정리 이력", a);
             check(a.days == 1,
                   "1n-ds4 days는 기간 회고 명중 시에만(다른 kind=1)");
+            // [2026-12-16 4순위] 기간 어휘 확장(14일/2주/3일).
+            (void)jk::ChatRouterRoute("지난 2주 정리해줘", a);
+            check(a.kind == jk::ChatAction::DaySummaryRange && a.days == 14,
+                  "1n-ds5 기간 회고(지난 2주) = days=14");
+            (void)jk::ChatRouterRoute("지난 3일 정리해줘", a);
+            check(a.kind == jk::ChatAction::DaySummaryRange && a.days == 3,
+                  "1n-ds6 기간 회고(지난 3일) = days=3");
             // Focus 2형 — 트리거 긴 형이 짧은 형에 잡아먹히지 않음(표 순서)
             (void)jk::ChatRouterRoute("창 포커스", a);
             check(a.kind == jk::ChatAction::Focus && a.app.empty(),
@@ -10973,6 +10982,92 @@ int RunAppSelfTest() {
                   NextVectorBatch(bs, 0).empty(),
               "vec-5 배치 후보 = 벡터 없는 이미지만·상한 0 = 빈 목록");
         fsx::remove_all(vbase, ec);
+    }
+
+    // [2026-12-16 docs/128] llama-server 임베딩 클라이언트 — 오프라인 프로토콜
+    // 단정(base64/요청 JSON/응답 파스/파일 인코딩).
+    {
+        using namespace jk::media;
+        namespace fsx = std::filesystem;
+        const std::string a3 = Base64Encode(
+            reinterpret_cast<const unsigned char*>("abc"), 3);
+        const std::string a2 = Base64Encode(
+            reinterpret_cast<const unsigned char*>("ab"), 2);
+        const std::string a1 = Base64Encode(
+            reinterpret_cast<const unsigned char*>("a"), 1);
+        check(a3 == "YWJj" && a2 == "YWI=" && a1 == "YQ==",
+              "emb-1 base64 패딩 계약(abc/ab/a)");
+        const std::string tq = BuildEmbedTextQueryJson("고양이 \"집\"");
+        check(tq.find("task: search result | query: ") != std::string::npos &&
+                  tq.find("고양이") != std::string::npos &&
+                  tq.find("\\\"집\\\"") != std::string::npos,
+              "emb-2 텍스트 질의 JSON — EG2 프리픽스+이스케이프");
+        const std::string iq =
+            BuildEmbedImageJson("AAAA", "image/png");
+        check(iq ==
+                  "{\"model\":\"embeddinggemma-2\",\"input\":[{\"content\":["
+                  "{\"type\":\"image_url\",\"image_url\":{\"url\":"
+                  "\"data:image/png;base64,AAAA\"}}]}]}",
+              "emb-3b 이미지 요청 정확 문자열 계약");
+        check(iq.find("\"content\"") != std::string::npos &&
+                  iq.find("\"image_url\"") != std::string::npos &&
+                  iq.find("data:image/png;base64,AAAA") != std::string::npos,
+              "emb-3 이미지 요청 — 중첩 content + data URL");
+        std::vector<float> v;
+        std::string err;
+        check(ParseEmbedReply(
+                  "{\"data\":[{\"embedding\":[0.1,-0.2,0.3]}]}", &v, &err) &&
+                  v.size() == 3 && std::fabs(v[0] - 0.1f) < 1e-6f &&
+                  std::fabs(v[1] + 0.2f) < 1e-6f,
+              "emb-4 임베딩 응답 파스");
+        check(!ParseEmbedReply("{\"data\":[]}", &v, &err) &&
+                  !ParseEmbedReply("not json", &v, &err) &&
+                  !ParseEmbedReply("{\"data\":[{\"embedding\":[]}]}", &v,
+                                   &err),
+              "emb-4b 빈/파손 응답 거부");
+        const fsx::path fbase =
+            fsx::temp_directory_path() / "jkselftest_embed";
+        std::error_code ec;
+        fsx::remove_all(fbase, ec);
+        fsx::create_directories(fbase, ec);
+        const fsx::path png = fbase / "x.png";
+        {
+            std::FILE* f = std::fopen(png.string().c_str(), "wb");
+            if (f) {
+                const unsigned char bytes[4] = {0x89, 'P', 'N', 'G'};
+                std::fwrite(bytes, 1, 4, f);
+                std::fclose(f);
+            }
+        }
+        std::string b64, mime;
+        check(Base64EncodeFile(png.string(), &b64, &mime, &err) &&
+                  mime == "image/png" && b64 == "iVBORw==" &&
+                  !Base64EncodeFile((fbase / "missing.jpg").string(), &b64,
+                                    &mime, &err),
+              "emb-5 파일 인코딩 — png MIME/base64, 부재 = false");
+        check(!EmbedServerReady(45999),
+              "emb-6 health 확인 — 닫힌 포트 = false");
+        fsx::remove_all(fbase, ec);
+    }
+
+    // [2026-12-16] ImGui 훅 레지스트리 — 등록/해제/무등록 무동작 (약한 심볼
+    // 대신 jkcore 저장소; dlopen 순서 무관 계약).
+    {
+        namespace hooks = jk::imgui_hooks;
+        static int s_rebinds = 0;
+        static float s_lastScale = 0.0f;
+        hooks::Register(
+            [](SDL_Renderer*) { ++s_rebinds; },
+            [](float s) { s_lastScale = s; });
+        hooks::RebindRenderer(nullptr);
+        hooks::ApplyDisplayScale(1.5f);
+        check(s_rebinds == 1 && s_lastScale == 1.5f,
+              "rebind-1 훅 레지스트리 — 등록 후 호출 전달");
+        hooks::Register(nullptr, nullptr);
+        hooks::RebindRenderer(nullptr);
+        hooks::ApplyDisplayScale(2.0f);
+        check(s_rebinds == 1 && s_lastScale == 1.5f,
+              "rebind-2 해제 후 무동작(미등록 프로세스 안전)");
     }
 
     // [스펙 2026-11-28-media-index-gallery-design §4.5] 스냅샷 영속성 —

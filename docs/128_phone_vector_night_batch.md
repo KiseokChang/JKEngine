@@ -62,3 +62,68 @@
    배치 순회 → sidecar 저장 → 서버 종료. 진행 로그는 stderr 1행/장.
 4. 검색창 벡터 질의 연결(서버 생존 시) + RRF 융합(이미 배선됨).
 5. 폰 실측: 야간 창 시뮬레이션(정책 파라미터 임시 조정), 회수 건수·소요 시간 기록.
+
+## 5. 런타임 연결 as-built (2026-12-16)
+
+- **프리빌트 재사용**: `engine/tmp/eg2/build-android/bin/`의 llama-server
+  (arm64, PR #30054)와 공유 라이브러리 7종을 APK `jniLibs/arm64-v8a/`로
+  복사 — `llama-server`는 `libllamaserver.so`, NDK의 `libomp.so` 동봉.
+  `llvm-strip --strip-debug`로 252MB→**28MB**(jniLibs 총 88MB, APK 66MB).
+- **모델 배치**: gguf 2종(310MB+555MB)을 폰 `files/models/`에 넣는다(내부
+  저장소 = 재설치 -k 후에도 유지). 워커는 `models/` 또는
+  `/storage/emulated/0/Download/jkmodel/` 순으로 찾는다.
+- **전원 JNI**: 앱 UID는 `/sys/class/power_supply/battery/*`가 SELinux로
+  Permission denied(실측) → `JkPower.java`(BatteryManager) + JNI 훅
+  `JkPowerState(&charging,&pct)`. `MainActivity.onCreate`에서 `JkPower.init`.
+- **워커**(`MediaService::VectorLoop`, Android): 60초 주기 →
+  `state/vector_batch.json`(없으면 기본 01–06시·충전·15%·500장, `force`로
+  게이트 우회 테스트) → 모델/서버 존재 확인(부재 1회 로그) → `NextVectorBatch`
+  → llama-server 스폰(`--embeddings --mmproj --host 127.0.0.1 --port 18091
+  --ctx-size 4096 --batch-size 4096 -t 4`) → **`/health` 200 대기**(TCP 리슨만
+  보고 보내면 로드 중 400 — 폰 실측: model loaded 3.3s) → 이미지별
+  base64→`/v1/embeddings`→`SetVector`→5장마다 sidecar → 종료.
+- **정리**: `CreateKillOnCloseJob`/`AssignToJob`/`TerminateJobTree`로 프로세스
+  그룹 킬(Spawn이 `/bin/sh -c`라 단독 `KillProcess`는 셸만 죽고 llama-server가
+  고아로 남아 포트를 쥐는 것을 폰 실측).
+- **프로토콜 실측(폰, 직접 curl)**: 중첩 content 이미지 요청 → HTTP 200,
+  prompt_tokens 256, 24초/장(1.9MB PNG). 텍스트 질의 → 200. `/health` → 200.
+- **미완**: APK 재설치 후 배치 워커 E2E 1장 회수 확인(adb 무선 연결이 끊겨
+  설치 대기 — 재연결 후 force 설정으로 확인 예정).
+
+### 5.1 실측에서 나온 2차 수형 — SplitHostPort가 fallbackPort를 무시 (2026-12-16)
+
+- 워커 첫 실측: `llama-server` 스폰·모델 로드·`/health` 200까지 성공했지만
+  이미지 임베딩이 **http 400 `invalid input type`**. 같은 JSON을 Termux curl로
+  보내면 200(24초). 요청 본문 길이·앞부분은 curl과 바이트 일치(2,633,746B)였다.
+- 진원: `HttpPostPlain("127.0.0.1", 18091, …)`이 실제로는 **11434**로 갔다 —
+  `SplitHostPort`가 포트 없는 host에서 호출부 fallbackPort를 무시하고 늘 11434
+  (Ollama 기본)로 덮어쓴다. 폰 Termux에 Ollama가 11434로 떠 있어서(실측 `ps`에
+  ollama 존재) 거절 응답("invalid input type")을 받았다. 수형 = `*portOut`
+  초기값(호출부 fallback) 존중, 0일 때만 11434. (JKLlmEngine 기존 호출은
+  fallback=11434라 무변.)
+- 부수 수형 2건: ① `HttpPostPlain`이 request를 `net::Send` 1회로 보내던 것 —
+  raw send는 부분 전송 가능하므로 전체 전송 루프(1MB 청크)로 강화.
+  ② 응답 수집이 `resp += buf`(NUL 종료 가정)이던 것 → `append(buf, got)`.
+- 정리(Job) 수형은 실측 확인: 실패 배치 후에도 llama-server 프로세스 잔존 0
+  (`CreateKillOnCloseJob`/`AssignToJob`/`TerminateJobTree` — 프로세스 그룹 킬).
+- 재빌드 후 워커 E2E(force 1장) 확인 예정.
+
+### 5.2 워커 E2E 성공 (2026-12-16, 디버그 APK, force 1장)
+
+- `/health` 200 대기 → 이미지 1장 `/v1/embeddings` → **embedded id=1 dim=768 (1/1)**,
+  `batch done embedded=1 failed=0`. 소요: 서버 로드 ~3s + 임베딩 ~25s.
+- sidecar `state/media_vectors.json` 생성(9,874B, schema1 dim768 id1, 벡터 값이
+  curl 실측과 동일 — `-0.076982833…`).
+- Job 정리 확인: 배치 후 llama-server 프로세스 0.
+- 부수 발견: 폰 Termux에 Ollama가 11434로 상시 실행 중 — SplitHostPort 수형이
+  없었다면 임베딩 요청이 계속 Ollama로 갔을 것(실측 400).
+- 테스트 후 `state/vector_batch.json`(force) 제거 → 기본 야간 정책으로 복귀.
+  settings.json 배율은 사용자 원래 값 1.5로 복원.
+
+## 6. 이월 (정직)
+
+- 실제 야간 자동 실행(충전·01–06시)은 실시간 야간 대기 대신 `force` 설정으로
+  같은 코드 경로를 검증했다(정책 판정은 selftest vec-4/4b, 전원 JNI는 실기기
+  로드 확인 수준). 전원 상태 값의 실측 로그는 후속.
+- 질의 측 텍스트 임베딩(검색 시 0.3s)은 미연결 — 현재 검색은 태그+텍스트.
+  서버가 살아있을 때만 벡터 질의를 허용하는 배선은 후속.

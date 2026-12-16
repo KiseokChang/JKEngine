@@ -331,20 +331,43 @@ void ImGui_ImplJKWindow_Shutdown()
 // 그 렌더러가 만든 모든 SDL_Texture가 죽었으므로, 새 렌더러로 백엔드 핸들을
 // 갈고 아틀라스 재생성을 예약한다. 픽셀 원본은 ImGui(1.92)가 소유하므로
 // 다음 RenderDrawData의 UpdateTexture가 새 렌더러에 다시 만든다.
-// [2026-12-12 라이브 배율] 클라 루프가 settings.json 폴링 변화 시 호출.
-// 폰트 아틀라스 재굽기 없이 FontGlobalScale 비율 + 스타일 델타로 즉시 반영.
-extern "C" void JKImguiApplyDisplayScale(float scale)
+// [2026-12-12 라이브 배율, 2026-12-16 선명도 재굽기] 클라 루프가 settings.json
+// 폴링 변화 시 호출. ImGui 1.92 동적 폰트 — ClearFonts 후 앱이 등록한 폰트를
+// 원래 px로 다시 등록하면 새 배율 px로 아틀라스를 다시 굽는다(큰 배율에서
+// FontGlobalScale 비율 확대의 흐릿함 제거). 재등록이 불가하면 비율 폴백.
+static void ImguiApplyDisplayScaleImpl(float scale)
 {
     if (scale <= 0.0f) return;
     if (ImGui::GetCurrentContext() == nullptr) return;
     if (ImGui_ImplJKWindow_GetBackendData() == nullptr) return;
+    ImGuiIO& io = ImGui::GetIO();
     const float loaded = jk::text::ImGuiFontScaleAtLoad();
-    ImGui::GetIO().FontGlobalScale =
-        (loaded > 0.0f) ? (scale / loaded) : scale;
+    const std::vector<jk::imgui_hooks::ImGuiFontSpec>& specs =
+        jk::imgui_hooks::ImGuiFontSpecs();
+    if (scale != loaded && !specs.empty() &&
+        jk::text::LiveImGuiScale() == scale)
+    {
+        io.Fonts->ClearFonts();
+        for (const jk::imgui_hooks::ImGuiFontSpec& sp : specs)
+        {
+            if (sp.custom)
+                jk::text::AddImGuiKoreanFont(
+                    io.Fonts, sp.basePx,
+                    static_cast<const ImWchar*>(sp.ranges));
+            else
+                jk::text::AddImGuiKoreanFont(io.Fonts, sp.basePx);
+        }
+        io.FontGlobalScale = 1.0f;
+        // AddImGuiKoreanFont가 ImGuiFontScaleAtLoadRef를 새 배율로 갱신.
+    }
+    else
+    {
+        io.FontGlobalScale = (loaded > 0.0f) ? (scale / loaded) : scale;
+    }
     jk::theme::SyncImGuiScale(scale);
 }
 
-extern "C" void JKImguiRebindRenderer(SDL_Renderer* renderer)
+static void ImguiRebindRendererImpl(SDL_Renderer* renderer)
 {
     if (renderer == nullptr || ImGui::GetCurrentContext() == nullptr)
         return;
@@ -358,6 +381,18 @@ extern "C" void JKImguiRebindRenderer(SDL_Renderer* renderer)
     }
     bd->Renderer = renderer;
 }
+
+// [2026-12-16] 레지스트리 등록(jkcore 단일 저장소) — jkclient가 libimgui보다
+// 먼저 적재돼도 훅이 확실히 불린다(약한 심볼 GOT=0 수형 소각).
+namespace {
+struct ImguiHookRegistrar {
+    ImguiHookRegistrar() {
+        jk::imgui_hooks::Register(&ImguiRebindRendererImpl,
+                                  &ImguiApplyDisplayScaleImpl);
+    }
+};
+ImguiHookRegistrar g_imguiHookRegistrar;
+}  // namespace
 
 void ImGui_ImplJKWindow_NewFrame(float dt, int display_w, int display_h)
 {

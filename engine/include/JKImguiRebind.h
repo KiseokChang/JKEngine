@@ -1,26 +1,54 @@
-// include/JKImguiRebind.h — ImGui 렌더러 리바인드 약한 훅 (2026-12-11).
+// include/JKImguiRebind.h — ImGui 렌더러 리바인드/화면 배율 훅 레지스트리
+// (2026-12-16).
 //
-// jkclient는 ImGui를 링크하지 않는다(비 ImGui 앱 모듈이 다수) — 그래서 훅은
-// **약한 심볼**이다. 호출부(JKClientApplication의 Android 리사이즈)는
-// `if (JKImguiRebindRenderer) …`로 부르고, ImGui를 링크한 앱 모듈만
-// imgui_impl_jkwindow.cpp의 강한 정의로 해소한다. 그 밖에서는 null = 무동작.
+// 왜 약한 심볼이 아니라 레지스트리인가: Android APK는 jkclient가 SHARED
+// 라이브러리(libjkclient.so)이고 ImGui는 앱 모듈 dlopen 시점에야 libimgui.so로
+// 적재된다. jkclient의 약한 심볼 참조는 libimgui가 없을 때 GOT=0으로 굳어
+// libimgui가 나중에 적재돼도 훅이 불리지 않았다(실측: 설정 최대화 회색이
+// 수정 후에도 지속, nm에서 libimgui의 정의가 W).
 //
-// 계약: SDL 렌더러가 파괴/재생성된 직후 호출한다(이전 렌더러가 만든 ImGui
-// 텍스처 전부 무효). ImGui 컨텍스트가 없으면 함수 본체가 그냥 돌아온다.
+// 수형: jkcore가 단일 저장소(함수 로컬 static)를 소유하고, ImGui 백엔드
+// (imgui_impl_jkwindow.cpp)가 정적 초기화로 자기 함수를 등록한다. jkclient는
+// 레지스트리 함수만 부른다 — 적재 순서·링크 모델(Win 정적/DLL, Android SHARED,
+// Linux) 무관. ImGui 앱이 아닌 프로세스는 미등록 = 무동작.
+//
+// 계약:
+//   RebindRenderer(r): SDL 렌더러가 파괴·재생성된 직후 호출(이전 렌더러가 만든
+//     ImGui 텍스처 전부 무효). 백엔드 렌더러를 갈고 아틀라스 재생성 예약.
+//   ApplyDisplayScale(s): 화면 배율 라이브 변경 — FontGlobalScale 비율+스타일
+//     지오메트리 델타.
 #ifndef JK_IMGUI_REBIND_H
 #define JK_IMGUI_REBIND_H
 
+#include <vector>
+
 struct SDL_Renderer;
 
-extern "C" void JKImguiRebindRenderer(SDL_Renderer* renderer)
-    __attribute__((weak));
+namespace jk {
+namespace imgui_hooks {
 
-// [2026-12-12 라이브 배율] 설정 text.font_scale 변경(500ms settings.json 폴링)
-// 시 클라 루프가 부른다. ImGui 앱만 강한 정의(imgui_impl_jkwindow.cpp):
-// 아틀라스는 등록 시 배율(16×s)로 구웠으므로 FontGlobalScale = s/등록배율,
-// 스타일 지오메트리는 SyncImGuiScale 델타. ImGui 컨텍스트/백엔드가 없으면
-// 무동작(null 또는 본체 early-return) — 재시작 없이 즉시 반영.
-extern "C" void JKImguiApplyDisplayScale(float scale)
-    __attribute__((weak));
+using RebindFn = void (*)(SDL_Renderer* renderer);
+using ScaleFn = void (*)(float scale);
+
+// ImGui 백엔드가 적재 시 1회 등록(등록 없음 = 무동작). nullptr 허용(해제).
+void Register(RebindFn rebind, ScaleFn scale);
+
+void RebindRenderer(SDL_Renderer* renderer);
+void ApplyDisplayScale(float scale);
+
+// [2026-12-16 3순위] 폰트 재등록 레지스트리 — 라이브 배율 변경 시 ImGui 1.92
+// ClearFonts() 후 앱이 등록한 폰트를 새 px로 다시 굽기 위해 원래(스케일 전)
+// px와 커스텀 범위 포인터를 기록한다. JKImGuiFont의 등록 함수가 자동 호출.
+struct ImGuiFontSpec {
+    float basePx = 16.0f;
+    const void* ranges = nullptr;  // 커스텀 범위(정적 배열 포인터) 또는 nullptr
+    bool custom = false;
+};
+void RegisterImGuiFont(float basePx, const void* ranges, bool custom);
+const std::vector<ImGuiFontSpec>& ImGuiFontSpecs();
+void ClearImGuiFontSpecs();  // 테스트 전용
+
+}  // namespace imgui_hooks
+}  // namespace jk
 
 #endif  // JK_IMGUI_REBIND_H

@@ -477,7 +477,7 @@ int JKClientApplication::Run() {
                 s_displayLast = now;
                 if (jk::text::PollDisplayScaleFile()) {
                     const float ds = jk::text::LiveImGuiScale();
-                    if (JKImguiApplyDisplayScale) JKImguiApplyDisplayScale(ds);
+                    jk::imgui_hooks::ApplyDisplayScale(ds);  // ImGui 앱이 등록했을 때만 동작
                     if (mainWindow_) mainWindow_->Invalidate();
                     OnDisplayScaleChanged();
                     themeActivity = true;  // 테마 축과 같은 렌더 1회 강제
@@ -669,7 +669,7 @@ bool JKClientApplication::ProcessOneEvent(const JKEvent& ev) {
             // 오버레이는 옛 렌더러의 폰트 아틀라스 텍스처를 들고 있다 — 렌더러
             // 파괴로 죽은 텍스처로 그리면 전 지오메트리가 실패하고 클리어 색만
             // 남는다. ImGui를 링크한 모듈만 강한 정의(약한 심볼)로 재생성 예약.
-            if (JKImguiRebindRenderer) JKImguiRebindRenderer(hiddenRenderer_);
+            jk::imgui_hooks::RebindRenderer(hiddenRenderer_);  // ImGui 앱만 등록됨
             targetTexture_ = JKRenderBackend::InvalidTexture;
             targetW_ = targetH_ = 0;
             // ★챠드 T3 진단 라인의 결함 ① 수형(2026-11-04 — "최대화 후 깃발

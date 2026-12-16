@@ -11,6 +11,7 @@
 #include <imgui.h>
 
 #include <JKTextAtlas.h>   // jk::text::ResolveDesktopFontPath
+#include <JKImguiRebind.h>  // ImGuiFontSpecs — 라이브 배율 폰트 재등록
 
 #include <cstdio>
 #include <string>
@@ -39,7 +40,9 @@ inline float ScaledImGuiFontSize(float sizePx) {
 // 반환 = 등록 성공(폰트 부재/로드 실패 = false — 호출자는 기본 글리프로 계속).
 inline bool AddImGuiKoreanFont(ImFontAtlas* atlas, float sizePx = 16.0f) {
     if (!atlas) return false;
+    const float basePx = sizePx;
     sizePx = ScaledImGuiFontSize(sizePx);  // 2026-12-11 화면 배율
+    jk::imgui_hooks::RegisterImGuiFont(basePx, nullptr, false);
 #if defined(__ANDROID__)
     // Android stb 실측(2026-11-29): SECCJK-Regular-Extra는 cmap 글리프가 전부 0
     // (.notdef — 단독 사용 시 전면 두부), OneUISansKR-VF는 ASCII가 0이고 한글만
@@ -94,13 +97,17 @@ inline bool AddImGuiKoreanFont(ImFontAtlas* atlas, float sizePx = 16.0f) {
 inline bool AddImGuiKoreanFont(ImFontAtlas* atlas, float sizePx,
                                const ImWchar* ranges) {
     if (!atlas || !ranges) return false;
-    sizePx = ScaledImGuiFontSize(sizePx);  // 2026-12-11 화면 배율
+    const float basePx = sizePx;
 #if defined(__ANDROID__)
     // Android에서는 커스텀 범위(★☆ 등)보다 ASCII+한글 기본 병합이 우선이다.
     // 단독 한글 폰트/빈 폰트 선택은 전면 두부를 만든다(위 실측).
+    // 기본 오버로드가 스케일·레지스트리 등록을 담당한다(이중 스케일 방지 —
+    // 2026-12-16 수리: 이전 코드는 여기서 스케일 후 위임해 2배로 커졌다).
     (void)ranges;
-    return AddImGuiKoreanFont(atlas, sizePx);
+    return AddImGuiKoreanFont(atlas, basePx);
 #else
+    sizePx = ScaledImGuiFontSize(sizePx);  // 2026-12-11 화면 배율
+    jk::imgui_hooks::RegisterImGuiFont(basePx, ranges, true);
     const std::string fontPath = ResolveDesktopFontPath();
     if (fontPath.empty()) return false;
     return atlas->AddFontFromFileTTF(fontPath.c_str(), sizePx, nullptr, ranges) !=

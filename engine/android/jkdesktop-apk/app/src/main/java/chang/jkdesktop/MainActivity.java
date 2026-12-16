@@ -47,6 +47,8 @@ public class MainActivity extends SDLActivity {
         // P2 객체 태그 — MediaPipe가 Application Context를 요구한다.
         // SDLActivity.onCreate(네이티브 부트)보다 먼저 초기화한다.
         JkTagDetector.init(this);
+        // docs/128 야간 벡터 배치 — 충전/배터리 조회(전원 상태).
+        JkPower.init(this);
         super.onCreate(savedInstanceState);
     }
 

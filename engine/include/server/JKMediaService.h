@@ -207,6 +207,25 @@ private:
     std::deque<std::uint64_t> tagQueue_;
 
     media::ThumbService thumbs_;
+
+    // [2026-12-16 docs/128] 야간/충전 벡터 배치 워커(Android 전용).
+    // 60초 주기로 정책(state/vector_batch.json 또는 기본 01-06시·충전·15%·
+    // 500장)을 확인하고, 통과하면 폰 내장 llama-server(libllamaserver.so)를
+    // 띄워 벡터 없는 이미지를 임베딩 → SetVector → sidecar 저장 → 종료.
+    // 모델/서버 부재는 조용히 스킵하지 않고 1회 로그 후 대기(CLAUDE.md 규율).
+    void StartVectorWorker();
+    void StopVectorWorker();
+    void VectorLoop();
+    void RunVectorBatchOnce();
+    std::thread vectorThread_;
+    std::atomic<bool> vectorStop_{false};
+    std::condition_variable vectorCv_;
+    std::mutex vectorMutex_;
+    void* vectorServerProc_ = nullptr;  // SpawnResult::process (vectorMutex_)
+    void* vectorServerJob_ = nullptr;   // KillOnCloseJob — 셸 자식(llama) 트리 킬
+    bool vectorModelWarned_ = false;
+    bool vectorServerWarned_ = false;
+    std::uint64_t vectorEmbedded_ = 0;  // 세션 누적(진단)
 };
 
 }  // namespace jk::server

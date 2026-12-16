@@ -54,3 +54,27 @@ adb shell "input mouse -d 2 tap 1436 286"
 # 캡처: Termux curl로 APK in-process /shot → run-as로 pull
 ssh -p 8022 termux 'curl -s -X POST http://127.0.0.1:8091/shot'
 ```
+
+## 6. 폰 재검증에서 드러난 2차 원인 — 약한 심볼 GOT=0 (2026-12-16)
+
+수형(§3)을 넣고 폰에서 재현하니 **여전히 회색**이었다. APK 라이브러리 심볼
+검사(`llvm-nm -D`)로 원인 확인:
+
+- `libimgui.so`의 `JKImguiRebindRenderer` 정의가 **W(weak)** — 헤더의
+  `__attribute__((weak))` 선언이 정의에도 전염됐다.
+- Android APK는 `jkclient`와 `imgui`가 **SHARED**다. 클라 프로세스(libjkc.so)는
+  `libjkclient.so`를 먼저 적재하고, `libimgui.so`는 앱 모듈 dlopen 때 함께
+  적재된다 — 그 시점에 libjkclient의 약한 참조 GOT는 이미 0으로 굳어
+  훅이 `if (JKImguiRebindRenderer)`에서 스킵됐다.
+
+**수형 = 레지스트리**: `jkcore`가 `jk::imgui_hooks::{Register,RebindRenderer,
+ApplyDisplayScale}` 저장소(원자 함수 포인터)를 소유한다(`src/JKImguiHooks.cpp`).
+ImGui 백엔드는 정적 초기화로 자기 구현을 등록하고, `JKClientApplication`은
+레지스트리 함수만 부른다. `imgui` 타깃이 `jkcore`를 링크한다(데스크톱·APK
+CMake 모두). 셀프테스트 `rebind-1/2`(등록 전달·해제 후 무동작).
+
+**폰 실측(2026-12-16, 디버그 APK)**:
+- 설정 창 최대화 → 본문(테마~권한 표) 정상 표시, 회색 해소 확인(`/shot` 캡처).
+- 화면 배율 라이브: settings.json의 `text.font_scale` 1.5→1.0을 외부에서
+  변경 → 재시작 없이 폰에서 UI 축소 반영(500ms mtime 폴링+레지스트리 훅).
+- 데스크톱 셀프테스트 1,190 PASS.

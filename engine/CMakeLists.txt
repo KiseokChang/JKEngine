@@ -276,6 +276,8 @@ add_library(jkcore STATIC
     src/apps/ChatSessionLog.cpp
     # JSON 이스케이프 정본(docs/106 §2-5 통합) — pure TU.
     src/json/JKJson.cpp
+    # [2026-12-16] ImGui 리바인드/배율 훅 레지스트리(약한 심볼 dlopen 함정 소각).
+    src/JKImguiHooks.cpp
     src/json/JKJsonQuick.cpp
     # 벡터 텍스트 지연 부품 번들(docs/106 §3) — 셸·태스크바·배너 공용
     src/text/JKTextParts.cpp
@@ -305,6 +307,8 @@ target_compile_definitions(jkcore PUBLIC
 )
 
 target_link_libraries(jkcore PUBLIC quickjs SDL2::SDL2 SDL2_mixer::SDL2_mixer)
+# [2026-12-16] imgui 백엔드가 jkcore 훅 레지스트리에 등록(JKImguiRebind.h).
+target_link_libraries(imgui PUBLIC jkcore)
 
 # docs/78 TX2: bionic libc has NO iconv — the Termux libiconv package is a
 # separate library, and its iconv.h renames the symbols (iconv_open ->
@@ -377,6 +381,8 @@ add_library(jkserver STATIC
     # [docs/128] 벡터 sidecar 영속화 + 야간 배치 정책(순수) — 폰 안 갤러리 축.
     src/media/JKVectorStore.cpp
     src/media/JKVectorBatch.cpp
+    # [docs/128] llama-server /v1/embeddings 클라이언트(야간 배치 런타임).
+    src/media/JKEmbedClient.cpp
     # [스펙 §4.3/§4.7] 서버 미디어 서비스 — 소스 발견 + 스캔 워커/쿼리/변경/
     # 썸네일/이벤트 배선 (Task 7/9)
     src/server/JKMediaSources.cpp

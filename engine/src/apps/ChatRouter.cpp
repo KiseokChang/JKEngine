@@ -178,6 +178,10 @@ constexpr RouteEntry kRouteTable[] = {
     {ChatAction::DaySummaryRange, "이번 주 정리해줘", true, "", "", 7},
     {ChatAction::DaySummaryRange, "지난 30일 정리해줘", true, "", "", 30},
     {ChatAction::DaySummaryRange, "지난 한 달 정리해줘", true, "", "", 30},
+    // [2026-12-16 4순위] 기간 어휘 확장 — 14일/2주/3일.
+    {ChatAction::DaySummaryRange, "지난 14일 정리해줘", true, "", "", 14},
+    {ChatAction::DaySummaryRange, "지난 2주 정리해줘", true, "", "", 14},
+    {ChatAction::DaySummaryRange, "지난 3일 정리해줘", true, "", "", 3},
     {ChatAction::DaySummaryHistory, "정리 이력", true},
     {ChatAction::DaySummaryHistory, "요약 이력", true},
 
