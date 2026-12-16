@@ -477,6 +477,7 @@ int JKClientApplication::Run() {
                 s_displayLast = now;
                 if (jk::text::PollDisplayScaleFile()) {
                     const float ds = jk::text::LiveImGuiScale();
+                    std::fprintf(stderr, "[scale] live %.2f\n", ds);
                     jk::imgui_hooks::ApplyDisplayScale(ds);  // ImGui 앱이 등록했을 때만 동작
                     if (mainWindow_) mainWindow_->Invalidate();
                     OnDisplayScaleChanged();

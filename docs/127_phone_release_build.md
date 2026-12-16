@@ -90,3 +90,20 @@ CMAKE_BUILD_PARALLEL_LEVEL=1 \
 - 서명 키·properties·버전·gradle 구성은 **커밋됨**(산출 검증만 대기). 빌드가
   성공하면 `apksigner verify --print-certs`로 지문을, 설치 후 `/talk` 세 레그로
   기능을 확인한다(§4 순서).
+
+## 6. 실측 (2026-12-16 — 저메모리 프로필로 빌드 성공)
+
+- `assembleDebug`/`assembleRelease` 모두 성공(저메모리 프로필: Gradle workers=1·
+  JVM 896m·lint off·NDK `-O2 -g0`·JKSelfTest `-O1`·llama 프리빌트 strip).
+  - `app-release.apk` **61,757,615B**, 서명 `CN=JKEngine Desktop`,
+    SHA-256 `7897ae23…83bca`(릴리스 키), versionCode 2 / versionName 0.21.
+  - `app-debug.apk` **68,965,712B** — 폰 설치·검증용(아래 서명 문제).
+- **설치 함정(실측)**: 기존 폰 설치본은 debug 서명(AOSP 키, 인증서 226b9dcd)이라
+  release APK를 덮어쓰면 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. `pm uninstall -k`로
+  데이터를 남겨도 패키지의 기존 서명 레코드가 남아 같은 오류가 난다(run-as도
+  불가). 완전 삭제 시 `files/models`(865MB)·`state/chat.json`(API 키)·정리 이력·
+  벡터 sidecar가 함께 소실.
+- **현재 폰 상태**: 같은 코드의 debug APK(빌드 9, 저메모리·stat 수정 포함)를
+  재설치해 데이터를 보존하고 전 기능을 검증했다. release APK는 산출·서명
+  검증 완료 상태로 보관 — 서명 전환은 백업/복원 경로(또는 데이터 소실 동의)
+  결정 후 진행.

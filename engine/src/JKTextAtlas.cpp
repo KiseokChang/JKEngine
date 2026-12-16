@@ -13,6 +13,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <sys/stat.h>
+#include <sys/types.h>
 #include <system_error>
 
 namespace jk {
@@ -183,11 +185,12 @@ std::string SettingsFilePath() {
 }
 
 long long SettingsMtime(const std::string& path) {
-    std::error_code ec;
-    const auto t =
-        std::filesystem::last_write_time(std::filesystem::path(path), ec);
-    if (ec) return 0;
-    return static_cast<long long>(t.time_since_epoch().count());
+    // [2026-12-16 폰 실측] std::filesystem::last_write_time이 Android에서
+    // 실패(ec)하면 0으로 굳어 폴링이 영원히 false였다(라이브 배율 무반응) —
+    // POSIX/Windows 공통 stat()로 교체(초 단위, 부재 = 0).
+    struct stat st {};
+    if (::stat(path.c_str(), &st) != 0) return 0;
+    return static_cast<long long>(st.st_mtime);
 }
 
 void LoadScaleStateLocked() {
