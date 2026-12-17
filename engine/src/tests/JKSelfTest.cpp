@@ -10064,8 +10064,9 @@ int RunAppSelfTest() {
         }
         // permission_set = 유일한 고정(런타임 RMW 제외) 행 — WritePermissionsEntry
         // 출력 행수 = rows-1 계약의 근거.
-        check(rows == 42 && tools.size() == rows,
-              "108-3a 권한 매트릭스 42행·도구명 유일(도구 분기 44종 중 비권한 2종)");
+        // [2026-12-18] day_summary_history·orch_status 행 추가로 44행.
+        check(rows == 44 && tools.size() == rows,
+              "108-3a 권한 매트릭스 44행·도구명 유일(신설 2종 포함)");
         check(gatesOk && defltOk,
               "108-3b 게이트·기본값 어휘 = 폐집합(오타 즉시 적발)");
         check(fixedRows == 1,
@@ -10854,11 +10855,35 @@ int RunAppSelfTest() {
         check(r.items.size() == 2 && r.items[0].id == a.id,
               "media-2o: pure vector knn (no-vector items excluded)");
 
+        // [2026-12-18] 하이브리드 융합 = 텍스트 채널 ∪ 벡터 채널 — 태그/경로
+        // 불일치여도 벡터가 맞으면 결과에 포함돼야 한다(의미 검색).
+        MediaItem d;
+        d.id = ts.NextId();
+        d.path = "p/d.jpg";
+        d.captured_at = 4;
+        ts.Upsert(d);
+        ts.SetVector(d.id, {0.8f, 0.6f});
+
         q.text = "cat";
         q.sort = MediaQuery::Sort::Relevance;
         r = ts.Query(q);
-        check(!r.items.empty() && r.items[0].id == a.id,
-              "media-2o: text+vector rrf keeps the shared top");
+        bool hasD = false;
+        for (const auto& it : r.items)
+            if (it.id == d.id) hasD = true;
+        check(!r.items.empty() && r.items[0].id == a.id &&
+                  r.items.size() == 4 && hasD,
+              "media-2o: text+vector rrf keeps the shared top (union)");
+
+        MediaQuery sq;
+        sq.semantic = "고양이";
+        MediaQuery sb;
+        check(MediaQueryFromJson(MediaQueryToJson(sq), &sb) &&
+                  sb.semantic == "고양이",
+              "media-2p: semantic query json roundtrip");
+        const std::string tooLong(257, 'x');
+        check(!MediaQueryFromJson("{\"semantic\":\"" + tooLong + "\"}",
+                                  &sb),
+              "media-2p: semantic >256 rejected");
 
         MediaQuery rq;
         rq.vec = {0.5f, -1.0f, 2.0f};

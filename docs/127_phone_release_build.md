@@ -107,3 +107,40 @@ CMAKE_BUILD_PARALLEL_LEVEL=1 \
   재설치해 데이터를 보존하고 전 기능을 검증했다. release APK는 산출·서명
   검증 완료 상태로 보관 — 서명 전환은 백업/복원 경로(또는 데이터 소실 동의)
   결정 후 진행.
+
+## 7. 서명 전환 데이터 보존 — 외부 백업 1회 복원 (2026-12-18)
+
+- 수형: `jksrv_main.cpp`의 `RestoreBackupIfNeeded()` — 부팅 시(chdir 직후)
+  `/storage/emulated/0/Download/jkdesktop-backup/`에 `restore.flag`가 있고
+  내부 state가 비어 있으면(새 설치) `state/`·`theme.json`·`models/`를 복원하고
+  flag를 `restore.done`으로 소비한다. flag 없는 백업은 무시(사용자가 데이터를
+  지운 뒤 옛 백업이 되살아나는 사고 방지). `JK_RESTORE_DIR` env로 경로 변경.
+- 전환 절차(실측):
+  1. debug 앱에서 백업 생성: `run-as cp -r files/state`, `files/theme.json`,
+     `files/models/*.gguf` → `/sdcard/Download/jkdesktop-backup/` + `restore.flag`
+     (`appops set chang.jkdesktop MANAGE_EXTERNAL_STORAGE allow` 선행, 865MB
+     로컬 복사 7초).
+  2. `pm uninstall chang.jkdesktop`(완전 삭제) → release APK 설치(1m25s) →
+     `appops set ... MANAGE_EXTERNAL_STORAGE allow` → `am start --display 2`.
+  3. 부팅 로그(`/sdcard/Download/jk_srv.err.log` — MainActivity가 8초 간격으로
+     `srv.err`를 Downloads로 내보내는 기존 채널): `[restore] fresh install —
+     restoring from ...`, `[restore] model ... ec=0` ×2, `[restore] done
+     files=118`. `restore.flag` → `restore.done` 확인.
+- 릴리스 앱은 비디버그라 run-as 불가 — 로그는 위 Downloads 사본과 `/shot/latest`
+  로만 확인한다(둘 다 릴리스 빌드에서 동작).
+- 같은 release 서명 유지 중 증분 업데이트는 `adb install -r`로 데이터 보존.
+- **폰 실측 상태(2026-12-18)**: release 설치·복원 완료 확인. 폰이 잠금(Doze)
+  상태여서 화면·`/talk` 라이브 확인은 잠금 해제 후로 대기.
+
+## 8. 2026-12-18 오후 — 릴리스 빌드 메모리 리퍼 중단 (정직)
+
+- release_9(02:19 완료, 5m, SUCCESS)를 폰에 `install -r`(같은 릴리스 서명,
+  데이터 보존)로 설치 완료 — 포함: 백업 복원 훅, 벡터 야간 배치(게이트 재확인·
+  질의 임베딩 `MediaQuery.semantic`·하이브리드 RRF), 설정 앱 하루 정리 이력,
+  저메모리/`jkFullOpt` 빌드 스위치.
+- 그 후 `orch_status`(및 `day_summary_history` 최종 반영) 포함 재빌드
+  release_10은 네이티브 컴파일(02:30~31 libjkc/libjkdesk — 심볼 확인)까지
+  진행 후 APK 패키징 단계에서 **시스템 메모리 리퍼가 프로세스를 종료**했다.
+  산출물 `app-release.apk` 없음(산출 디렉터리 정리됨). 시스템 규칙상 자동
+  재시도하지 않았고, 메모리 회복 후 사용자 지시로 `assembleRelease` 1회 재실행
+  (명령은 §3). 변경된 네이티브 오브젝트는 남아 있어 증분 빌드로 짧게 끝난다.

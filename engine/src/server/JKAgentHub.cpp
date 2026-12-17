@@ -9,6 +9,8 @@
 
 #include <agent/JKAgentJson.h>
 #include <apps/MusicDirStore.h>
+#include <apps/DaySummaryPrompt.h>  // day_summary_history — 정리 이력 읽기
+#include <orch/JKOrchCore.h>     // orch_status — 오케스트레이션 원장 요약(읽기 전용)
 #include <fs/JKFs.h>
 #include <theme/JKTheme.h>
 
@@ -2978,6 +2980,29 @@ void JKWindowServer::HandleAgentQuery(JKClientConnection& client,
                        "\",\"default\":\"" + row.deflt + "\"}";
             }
             reply = out + "]}";
+        }
+    } else if (tool == "day_summary_history") {
+        // [2026-12-18 3순위] 설정 앱 이력 표시 — /talk "정리 이력"과 같은
+        // 진실원(RecentHistory: state/day_summary/history.jsonl, 최신 7건).
+        const std::string hist = jk::daysummary::RecentHistory(StateDir(), 7);
+        reply = std::string("{\"ok\":true,\"text\":\"") + JsonEsc(hist) + "\"}";
+    } else if (tool == "orch_status") {
+        // [2026-12-18 3순위] 오케스트레이션 원장 조회(읽기 전용) — docs/125.
+        // orch_run(쓰기)은 승인 대기 응답의 지연 회송 배관이 필요해 이월
+        // (docs/125 §5 — 승인 페이로드·비동기 응답).
+        std::string runId;
+        req.GetObjStr("args", "runId", runId);
+        if (!jk::orch::ValidRunId(runId)) {
+            reply = "{\"ok\":false,\"error\":\"bad_run_id\"}";
+        } else {
+            const std::string summary =
+                jk::orch::LedgerSummary(StateDir(), runId);
+            if (summary.empty()) {
+                reply = "{\"ok\":false,\"error\":\"no_ledger\"}";
+            } else {
+                reply = std::string("{\"ok\":true,\"summary\":\"") +
+                        JsonEsc(summary) + "\"}";
+            }
         }
     } else if (tool == "installed_list") {
         // 스펙 §2.4: 셸 런처 스캔의 이름/kind. shell_ 미기동 = 빈 배열(정상).

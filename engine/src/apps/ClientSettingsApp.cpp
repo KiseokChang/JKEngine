@@ -59,6 +59,7 @@ void ClientSettingsApp::OnInit() {
     koreanFont_ = jk::text::AddImGuiKoreanFont(io.Fonts);
     SendQuery("settings_read", "{}", Query::Read);
     SendQuery("agent_permissions", "{}", Query::Perms);
+    SendQuery("day_summary_history", "{}", Query::History);  // 2026-12-18 이력 표시
 }
 
 void ClientSettingsApp::OnClose() {
@@ -225,6 +226,12 @@ void ClientSettingsApp::ApplyReply(Query kind, const std::string& json,
             }
             break;
         }
+        case Query::History:
+            summaryHistory_.clear();
+            if (r.ok()) {
+                r.GetStr("text", summaryHistory_);
+            }
+            break;
         case Query::ThemeSet:
             if (r.ok()) {
                 std::string preset;
@@ -586,6 +593,18 @@ void ClientSettingsApp::BuildUi(int w, int h) {
                 ImGui::PopID();
                 if (li + 1 < layouts_.size()) ImGui::SameLine();
             }
+        }
+    }
+
+    // ---- 3b. 하루 정리 이력 (2026-12-18 3순위) — state/day_summary/history.jsonl ----
+    jk::ui::SectionHeader(koreanFont_ ? "하루 정리" : "Day summaries");
+    {
+        if (summaryHistory_.empty()) {
+            jk::ui::SecondaryText(
+                koreanFont_ ? "저장된 정리가 없어요 — /talk '오늘 정리해줘'로 만듭니다"
+                            : "no saved summaries yet");
+        } else {
+            ImGui::TextUnformatted(summaryHistory_.c_str());
         }
     }
 

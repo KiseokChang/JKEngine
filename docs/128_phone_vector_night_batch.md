@@ -127,3 +127,23 @@
   로드 확인 수준). 전원 상태 값의 실측 로그는 후속.
 - 질의 측 텍스트 임베딩(검색 시 0.3s)은 미연결 — 현재 검색은 태그+텍스트.
   서버가 살아있을 때만 벡터 질의를 허용하는 배선은 후속.
+
+### 5.3 배치 중 정책 재확인 + 질의측 텍스트 임베딩 (2026-12-18)
+
+- 워커: 배치 시작과 **이미지마다** 정책 게이트를 재확인(`GateOpen` 람다 —
+  충전 해제/배터리 하한/시간창 이탈 시 중단, `[vectors] gate closed mid-batch`).
+  시작 시 `[vectors] gate open hour=.. charging=.. pct=.. force=..` 1행 로그.
+- 질의 임베딩(검색 시 0.3s): `MediaQuery.semantic`(≤256B) 신설 — 갤러리 검색어가
+  함께 전송되면 서버(`MediaService::QueryEmbed`)가 텍스트 전용 llama-server
+  (`libllamaserver.so -m embeddinggemma-2-Q8_0.gguf --embeddings --port 18092
+  --ctx-size 512 --batch-size 512 -t 2`, mmproj 없음)로 임베딩해 `vec`를 채운다.
+  결과는 LRU 32 캐시(갤러리 재조회 반복 대응), 준비 대기 최대 4s, 실패 = vec
+  없음(텍스트 필터 폴백). MediaService Start에서 백그라운드 스폰, Stop에서 Job 킬.
+- 하이브리드 RRF 의미 정정: `vec`가 있으면 `text`는 **필터가 아니라 순위 채널** —
+  태그/경로 불일치 항목도 벡터 채널에 실려 RRF 합집합 결과에 포함(이전엔 텍스트
+  AND 필터가 의미 검색 후보를 잘라냈다). 셀프테스트 media-2o(합집합)·media-2p
+  (semantic JSON).
+- 텍스트 전용 서버 검증(Termux, 스트립 llama libs): 모델 로드 1.8s,
+  `{"model":"embeddinggemma-2","input":"task: search result | query: 고양이"}`
+  → HTTP 200, 11 tokens, **0.117s**, 768d. (APK 내부 QueryEmbed E2E는 폰 잠금
+  해제 후.)

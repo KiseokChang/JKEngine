@@ -85,3 +85,9 @@ exact 행이므로 접사 발화는 LLM/근사 경로로 간다(D1 무인자 강
   (kind=DaySummary, 11.9s, cloud) → "정리 이력"이 방금 저장된 요약을 반환.
   "지난 7일 정리해줘" → kind=DaySummaryRange(6.7s, 한국어 3부 요약).
 - 이월: 설정 앱 안 이력 화면은 미구현(/talk 표면 전용).
+
+### 6.1 설정 앱 이력 표시 (2026-12-18 3순위)
+
+- 서버 도구 `day_summary_history`(none/allow) — `RecentHistory(StateDir(), 7)`을
+  그대로 반환(/talk "정리 이력"과 같은 진실원).
+- 설정 앱: "하루 정리" 섹션 — 응답 텍스트를 그대로 표시, 없으면 안내 1행.

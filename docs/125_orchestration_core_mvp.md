@@ -74,3 +74,13 @@
   (현재 APK는 이 코어를 링크하지 않는다 — 호출부 없음, 링크 오류 0).
 - 서버 도구(`orch_run`/`orch_status`) 노출은 후속 — 도구 계약·권한 매트릭스
   (44종) 개정이 필요해 별도 단계로 둔다.
+
+## 6. 서버 노출 (2026-12-18 3순위)
+
+- `orch_status` 도구 노출(읽기 전용, gate none/allow): `args.runId` →
+  `LedgerSummary(StateDir(), runId)` — 원장 부재 = `{"ok":false,"error":"no_ledger"}`.
+  권한 매트릭스 44행(day_summary_history·orch_status 신설), 108-3a 갱신.
+- `orch_run`은 이월: permission ask 승인 대기(`pendingApprovals_`)의 지연 응답
+  배관 — 파이프라인은 임의 길이 명령이라 서버 루프에서 동기 실행하면 전체
+  데스크톱이 멈춘다. app_tool의 `deferred`(HandleToolResult가 회송) 같은 지연
+  응답 큐가 선행 조건.

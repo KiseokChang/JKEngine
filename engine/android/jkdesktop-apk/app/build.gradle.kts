@@ -7,6 +7,10 @@ plugins {
     id("com.android.application") version "8.6.0"
 }
 
+// [2026-12-18 4순위] 정식 최적화 빌드 스위치 — 기본 = 저메모리(-O2 -g0,
+// JKSelfTest -O1). `-PjkFullOpt=1` 이면 -O3 -g0 + JKSelfTest -O1 해제.
+val fullOpt = (findProperty("jkFullOpt") as String?) == "1"
+
 // [docs/127, 2026-12-10] 릴리스 서명 — keystore.properties(프로젝트 루트,
 // .gitignore 대상)가 있으면 release 키, 없으면 debug 키 폴백 + 경고.
 // 비밀번호·키 파일은 리포에 절대 커밋하지 않는다.
@@ -56,9 +60,14 @@ android {
                     "-DJK_SPIKE_EXEC_PACK=ON",
                     // [2026-12-16 저메모리] NDK 기본 -g를 끄고(-g0) 최적화를 O3→O2.
                     // 디버그 정보가 clang/lld 메모리와 .so 크기를 크게 키운다.
-                    "-DCMAKE_C_FLAGS_RELEASE=-O2 -DNDEBUG -g0",
-                    "-DCMAKE_CXX_FLAGS_RELEASE=-O2 -DNDEBUG -g0",
+                    "-DCMAKE_C_FLAGS_RELEASE=" +
+                        (if (fullOpt) "-O3" else "-O2") + " -DNDEBUG -g0",
+                    "-DCMAKE_CXX_FLAGS_RELEASE=" +
+                        (if (fullOpt) "-O3" else "-O2") + " -DNDEBUG -g0",
                 )
+                // 저메모리 기본은 인자 불변(AGP CMake 해시 유지 — 증분 재사용).
+                // -PjkFullOpt=1일 때만 JK_LEAN_BUILD=OFF로 JKSelfTest -O1 해제.
+                if (fullOpt) arguments += "-DJK_LEAN_BUILD=OFF"
             }
         }
     }

@@ -46,7 +46,13 @@ struct MediaQuery {
     // 질의 벡터(P3, 2026-12-10) — 선택. 비어 있으면 기존 경로 그대로.
     // 텍스트와 함께 오면 RRF로 융합(태그/텍스트 순위 + 벡터 순위, k=60).
     // 차원은 저장 벡터와 같아야 하며(불일치 = 그 항목 제외), 최대 1024.
+    // [2026-12-18] vec가 있으면 text는 **필터가 아니라 순위 채널**이다 —
+    // 태그 불일치 항목도 벡터 채널에 실려 RRF 융합 결과에 포함된다.
     std::vector<float> vec;
+    // [2026-12-18 질의측 임베딩] 검색어 원문 — 서버(MediaService)가 폰의
+    // 텍스트 임베딩(llama-server, 0.3s)로 vec를 채운다. 최대 256B, fail-closed.
+    // 임베딩 불가(모델 부재 등)면 vec 없이 text 채널만으로 응답(정직 폴백).
+    std::string semantic;
 };
 
 struct MediaQueryResult {

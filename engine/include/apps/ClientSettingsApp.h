@@ -38,7 +38,7 @@ protected:
 
 private:
     enum class Query { Read, Perms, ThemeSet, TriggerToggle, Set, LayoutSave,
-                       LayoutRestore, Launch };
+                       LayoutRestore, Launch, History };
     struct PendingQuery { Query kind; std::string arg; };
 
     void BuildUi(int w, int h);
@@ -62,6 +62,7 @@ private:
     bool koreanFont_ = false;
     uint32_t nextQueryId_ = 1;
     std::string status_;
+    std::string summaryHistory_;  // 하루 정리 이력(day_summary_history 응답)
     std::string pendingCapture_;   // 승인 대기 표시
     jk::ui::Banner banner_;        // 경고/결과 통지 — 리터럴 색 대체
     // 볼륨 슬라이더 커밋-on-release(vplayer seekingUi_ 선례): 드래그 중에는

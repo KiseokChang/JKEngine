@@ -358,6 +358,11 @@ std::string MediaQueryToJson(const MediaQuery& q) {
         out += ",\"text\":";
         out += jk::json::Quote(q.text);
     }
+    if (!q.semantic.empty()) {
+        // [2026-12-18] 검색어 원문(질의 임베딩 요청) — 선택 필드.
+        out += ",\"semantic\":";
+        out += jk::json::Quote(q.semantic);
+    }
     if (!q.vec.empty()) {
         // 질의 벡터(P3) — 선택 필드. 부재 = 벡터 채널 없음.
         out += ",\"vec\":[";
@@ -415,6 +420,11 @@ bool MediaQueryFromJson(const std::string& json, MediaQuery* out) {
         std::string text;
         if (!doc.GetStr("text", text) || text.size() > 256) return false;
         q.text = std::move(text);
+    }
+    if (doc.GetRaw("semantic", raw)) {
+        std::string sem;
+        if (!doc.GetStr("semantic", sem) || sem.size() > 256) return false;
+        q.semantic = std::move(sem);
     }
     // 질의 벡터(P3) — [num,...], 최대 1024, 유한값. 실수 배열 접근자가 없어
     // 원문을 수동 파스한다(strtod + 엄격 구분자).

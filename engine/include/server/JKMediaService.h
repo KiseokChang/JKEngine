@@ -43,6 +43,7 @@
 #include <deque>
 #include <mutex>
 #include <set>
+#include <unordered_map>
 #include <string>
 #include <thread>
 #include <vector>
@@ -226,6 +227,19 @@ private:
     bool vectorModelWarned_ = false;
     bool vectorServerWarned_ = false;
     std::uint64_t vectorEmbedded_ = 0;  // 세션 누적(진단)
+
+    // [2026-12-18 2순위] 질의측 텍스트 임베딩 — 검색어(semantic)를 텍스트 전용
+    // llama-server(mmproj 없음, 127.0.0.1:18092)로 임베딩해 MediaQuery.vec를
+    // 채운다(0.3s, 결과 캐시). MediaService 시작 시 백그라운드 로드, 부재 =
+    // semantic 무시(텍스트 채널 폴백).
+    void StartQueryEmbed();
+    void StopQueryEmbed();
+    bool QueryEmbed(const std::string& text, std::vector<float>* vec);
+    std::mutex qembedMutex_;
+    void* qembedProc_ = nullptr;
+    void* qembedJob_ = nullptr;
+    bool qembedWarned_ = false;
+    std::unordered_map<std::string, std::vector<float>> qembedCache_;
 };
 
 }  // namespace jk::server

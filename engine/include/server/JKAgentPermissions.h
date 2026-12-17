@@ -88,6 +88,10 @@ static const AgentPermRow kPermMatrix[] = {
     // act는 행 없음 — 앱 도구 허브 3단 키(app_tool.*)와 동일 분류. move/read는
     // 플랫폼 구현 무승인(window_move 분류), act는 앱 릴레이(커서 선언 앱 한정
     // 기본 ask — permissions.json의 app_tool.* 키가 이긴다).
+    // [2026-12-18 docs/124 3순위] 하루 정리 이력 읽기(설정 앱 표시) — 읽기 전용.
+    {"day_summary_history", "none", "allow"},
+    // [2026-12-18] 오케스트레이션 원장 조회(읽기 전용). 실행(orch_run)은 이월.
+    {"orch_status", "none", "allow"},
 };
 
 }  // namespace server

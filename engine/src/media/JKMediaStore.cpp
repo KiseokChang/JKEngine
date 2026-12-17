@@ -272,6 +272,8 @@ MediaQueryResult MediaStore::Query(const MediaQuery& q) const {
     // ids 직접 조회 모드(설계 §4.4: "kinds/sort 무시"). kinds와 정렬을
     // 우회하고 id 오름차순으로 돌려준다 — include_trashed는 계속 적용한다.
     const bool by_ids = !q.ids.empty();
+    // P3 벡터 채널 유무 — 벡터 융합 모드에선 text가 필터가 아니라 순위 채널.
+    const bool useVec = !q.vec.empty();
 
     std::vector<const MediaItem*> picked;
     std::vector<int> scores;  // picked와 병렬 — Relevance 정렬 전용
@@ -289,14 +291,15 @@ MediaQueryResult MediaStore::Query(const MediaQuery& q) const {
         int score = 0;
         if (!by_ids && !q.text.empty()) {
             score = TextScoreItem(m, q.text);
-            if (score < 0) continue;  // 토큰 AND 불충족
+            // 순수 텍스트 모드 = AND 필터. 벡터 융합 모드 = 순위 채널만
+            // (태그 불일치 항목도 벡터 채널에 실려 RRF 결과에 포함된다).
+            if (score < 0 && !useVec) continue;
         }
         picked.push_back(&m);
         scores.push_back(score);
     }
 
     // P3 벡터 채널: 질의 벡터가 있으면 텍스트 순위와 벡터 순위를 RRF로 융합.
-    const bool useVec = !q.vec.empty();
     std::vector<double> sims;
     if (useVec) {
         if (q.text.empty()) {
@@ -322,22 +325,11 @@ MediaQueryResult MediaStore::Query(const MediaQuery& q) const {
         }
     }
 
-    // total은 벡터 필터(순수 벡터 모드는 벡터 없는 항목을 제외) 이후에
-    // 확정한다 — 필터 전 크기로 자르면 picked 범위를 넘어 UB가 된다
-    // (media-2o가 이 함정을 잡았다, 2026-12-10).
-    const std::uint64_t total = static_cast<std::uint64_t>(picked.size());
-    out.total_estimate =
-        picked.size() > std::numeric_limits<std::uint32_t>::max()
-            ? std::numeric_limits<std::uint32_t>::max()
-            : static_cast<std::uint32_t>(picked.size());
-
     if (by_ids) {
         std::sort(picked.begin(), picked.end(),
                   [](const MediaItem* a, const MediaItem* b) { return a->id < b->id; });
     } else if (useVec) {
         // 순위 목록 2개(텍스트·벡터) → RRF(k=60). 텍스트가 없으면 벡터 단독.
-        std::vector<std::size_t> order(picked.size());
-        for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
         auto byText = [&](std::size_t a, std::size_t b) {
             if (scores[a] != scores[b]) return scores[a] > scores[b];
             return ItemLess(*picked[a], *picked[b],
@@ -350,7 +342,12 @@ MediaQueryResult MediaStore::Query(const MediaQuery& q) const {
         };
         std::vector<RankedList> lists;
         if (!q.text.empty()) {
-            std::vector<std::size_t> torder = order;
+            // 텍스트 채널 = 태그/경로 관련도 점수 ≥ 0 항목만(융합 모드에선
+            // 필터가 아니라 채널 — 불일치 항목은 벡터 채널에만 실린다).
+            std::vector<std::size_t> torder;
+            torder.reserve(picked.size());
+            for (std::size_t i = 0; i < picked.size(); ++i)
+                if (scores[i] >= 0) torder.push_back(i);
             std::stable_sort(torder.begin(), torder.end(), byText);
             RankedList tl;
             tl.weight = 1.0;
@@ -366,25 +363,16 @@ MediaQueryResult MediaStore::Query(const MediaQuery& q) const {
         for (std::size_t i : vorder) vl.ids.push_back(picked[i]->id);
         lists.push_back(std::move(vl));
         const std::vector<RrfHit> fused = RrfFuse(lists, 60);
-        std::unordered_map<std::uint64_t, std::size_t> pos;
-        for (std::size_t i = 0; i < fused.size(); ++i) pos[fused[i].id] = i;
-        std::vector<std::size_t> finalOrder = order;
-        std::stable_sort(
-            finalOrder.begin(), finalOrder.end(),
-            [&](std::size_t a, std::size_t b) {
-                auto pa = pos.find(picked[a]->id);
-                auto pb = pos.find(picked[b]->id);
-                const std::size_t ra =
-                    pa == pos.end() ? fused.size() : pa->second;
-                const std::size_t rb =
-                    pb == pos.end() ? fused.size() : pb->second;
-                if (ra != rb) return ra < rb;
-                return ItemLess(*picked[a], *picked[b],
-                                MediaQuery::Sort::CapturedDesc);
-            });
+        // 결과 = 융합에 실린 항목의 합집합(텍스트 채널 ∪ 벡터 채널).
+        std::unordered_map<std::uint64_t, const MediaItem*> byId;
+        byId.reserve(picked.size());
+        for (const MediaItem* m : picked) byId[m->id] = m;
         std::vector<const MediaItem*> ordered;
-        ordered.reserve(picked.size());
-        for (std::size_t i : finalOrder) ordered.push_back(picked[i]);
+        ordered.reserve(fused.size());
+        for (const RrfHit& hit : fused) {
+            auto it = byId.find(hit.id);
+            if (it != byId.end()) ordered.push_back(it->second);
+        }
         picked.swap(ordered);
     } else if (q.sort == MediaQuery::Sort::Relevance && !q.text.empty()) {
         // 관련도 정렬(P3-lite): 점수 desc, 동점 = captured desc·id asc.
@@ -407,6 +395,14 @@ MediaQueryResult MediaStore::Query(const MediaQuery& q) const {
             return ItemLess(*a, *b, q.sort);
         });
     }
+
+    // total은 모든 필터/융합(순수 벡터·하이브리드 합집합) 이후에 확정한다 —
+    // 이전 크기로 자르면 picked 범위를 넘는 UB(media-2o가 잡음, 2026-12-10).
+    const std::uint64_t total = static_cast<std::uint64_t>(picked.size());
+    out.total_estimate =
+        picked.size() > std::numeric_limits<std::uint32_t>::max()
+            ? std::numeric_limits<std::uint32_t>::max()
+            : static_cast<std::uint32_t>(picked.size());
 
     // 스펙 §4.4: 기본 200, 최대 500. 0은 기본값(200)으로 본다.
     std::uint32_t limit = q.limit;

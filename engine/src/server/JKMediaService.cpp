@@ -450,6 +450,7 @@ void MediaService::Start(const std::string& stateDir) {
     StartTagWorker();
     EnqueueUntaggedImages();  // 복원 스냅샷의 태그 없는 이미지(첫 업데이트)
     StartVectorWorker();      // docs/128 — 야간/충전 벡터 배치(Android)
+    StartQueryEmbed();        // 2026-12-18 — 질의측 텍스트 임베딩(Android)
 }
 
 void MediaService::Stop() {
@@ -464,6 +465,7 @@ void MediaService::Stop() {
     if (scanThread_.joinable()) scanThread_.join();
     StopTagWorker();
     StopVectorWorker();
+    StopQueryEmbed();
     thumbs_.Stop();
 
     std::string dir;
@@ -1026,6 +1028,15 @@ void MediaService::HandleQuery(const std::string& json, std::string* reply) {
     reply->clear();
     media::MediaQuery q;
     if (!media::MediaQueryFromJson(json, &q)) return;
+
+    // [2026-12-18] 검색어(semantic) → 텍스트 임베딩으로 vec 채움(서버 락 밖).
+    // 임베딩 불가(모델 부재·타임아웃) = vec 없음 → 기존 텍스트 필터 경로.
+    if (!q.semantic.empty() && q.vec.empty()) {
+        std::vector<float> qv;
+        if (QueryEmbed(q.semantic, &qv) && !qv.empty()) {
+            q.vec = std::move(qv);
+        }
+    }
 
     media::MediaQueryResult result;
     {
@@ -1599,15 +1610,22 @@ void MediaService::RunVectorBatchOnce() {
     if (stateDir.empty()) return;
     const VectorBatchCfg cfg = LoadVectorBatchCfg(stateDir);
 
-    // 1) 정책 게이트 — 충전/배터리/시간창(force면 생략).
-    if (!cfg.force) {
+    // 1) 정책 게이트 — 충전/배터리/시간창(force면 생략). 배치 시작과 진행
+    // 중(이미지마다) 모두 재확인한다 — 임베딩 도중 충전이 빠지거나 배터리가
+    // 하한 아래로 떨어지면 중단(야간 배치 1회가 수 시간이라 필수).
+    const auto GateOpen = [&cfg](int* hourOut, int* chargeOut, int* pctOut) {
+        if (cfg.force) {
+            if (hourOut) *hourOut = -1;
+            if (chargeOut) *chargeOut = -1;
+            if (pctOut) *pctOut = -1;
+            return true;
+        }
         const std::time_t now = std::time(nullptr);
         std::tm lt{};
         localtime_r(&now, &lt);
         bool charging = false;
         int pct = 0;
-        const bool powerOk = ReadPhonePower(&charging, &pct);
-        if (!powerOk) {
+        if (!ReadPhonePower(&charging, &pct)) {
             charging = false;  // 조회 실패 = 보수적(충전 아님)
             pct = 0;
         }
@@ -1617,7 +1635,16 @@ void MediaService::RunVectorBatchOnce() {
         pol.start_hour = cfg.start_hour;
         pol.end_hour = cfg.end_hour;
         pol.max_images_per_run = cfg.max_images;
-        if (!media::BatchWindowOpen(lt.tm_hour, charging, pct, pol)) return;
+        if (hourOut) *hourOut = lt.tm_hour;
+        if (chargeOut) *chargeOut = charging ? 1 : 0;
+        if (pctOut) *pctOut = pct;
+        return media::BatchWindowOpen(lt.tm_hour, charging, pct, pol);
+    };
+    {
+        int hour = -1, chg = -1, pct = -1;
+        if (!GateOpen(&hour, &chg, &pct)) return;
+        std::fprintf(stderr, "[vectors] gate open hour=%d charging=%d pct=%d force=%d\n",
+                     hour, chg, pct, (int)cfg.force);
     }
 
     // 2) 모델/서버 존재 — 부재는 조용히 스킵하지 않고 1회 로그 후 대기.
@@ -1714,6 +1741,16 @@ void MediaService::RunVectorBatchOnce() {
     int done = 0, failed = 0;
     for (std::size_t n = 0; ready && n < ids.size() && !vectorStop_.load();
          ++n) {
+        // [2026-12-18] 배치 중 정책 재확인 — 충전 해제/배터리 하한/창 이탈 시 중단.
+        if (n > 0 && !cfg.force) {
+            int hour = -1, chg = -1, pct = -1;
+            if (!GateOpen(&hour, &chg, &pct)) {
+                std::fprintf(stderr,
+                             "[vectors] gate closed mid-batch hour=%d charging=%d "
+                             "pct=%d — stop\n", hour, chg, pct);
+                break;
+            }
+        }
         std::string path;
         {
             std::lock_guard<std::mutex> lock(mu_);
@@ -1798,9 +1835,129 @@ void MediaService::RunVectorBatchOnce() {
     std::fprintf(stderr, "[vectors] batch done embedded=%d failed=%d\n", done,
                  failed);
 }
+
+// [2026-12-18 2순위] 질의측 텍스트 임베딩 — 텍스트 전용 llama-server(18092).
+namespace {
+constexpr std::uint16_t kQueryEmbedPort = 18092;
+}  // namespace
+
+void MediaService::StartQueryEmbed() {
+    std::string modelDir;
+    const char* dirs[] = {"models/", "/storage/emulated/0/Download/jkmodel/"};
+    for (const char* d : dirs) {
+        if (FileReadable(std::string(d) + "embeddinggemma-2-Q8_0.gguf")) {
+            modelDir = d;
+            break;
+        }
+    }
+    const std::string serverPath = ExeDirWithSlash() + "libllamaserver.so";
+    if (modelDir.empty() || !FileExecutable(serverPath)) {
+        if (!qembedWarned_) {
+            qembedWarned_ = true;
+            std::fprintf(stderr,
+                         "[qembed] unavailable (model=%d server=%d) — semantic "
+                         "falls back to text\n",
+                         (int)modelDir.empty(), (int)!FileExecutable(serverPath));
+        }
+        return;
+    }
+    jk::process::SpawnOptions opt;
+    opt.commandLineUtf8 = "'" + serverPath + "' -m '" + modelDir +
+                          "embeddinggemma-2-Q8_0.gguf' --embeddings --host "
+                          "127.0.0.1 --port " +
+                          std::to_string(kQueryEmbedPort) +
+                          " --ctx-size 512 --batch-size 512 -t 2";
+    opt.hideWindow = true;
+    const jk::process::SpawnResult sp = jk::process::Spawn(opt);
+    if (!sp.ok) {
+        std::fprintf(stderr, "[qembed] spawn failed (%s)\n", sp.error.c_str());
+        return;
+    }
+    void* job = jk::process::CreateKillOnCloseJob();
+    if (job != nullptr && !jk::process::AssignToJob(job, sp)) {
+        jk::process::CloseHandleLike(job);
+        job = nullptr;
+    }
+    {
+        std::lock_guard<std::mutex> lock(qembedMutex_);
+        qembedProc_ = sp.process;
+        qembedJob_ = job;
+        qembedCache_.clear();
+    }
+    std::fprintf(stderr, "[qembed] text llama-server pid=%u port=%u model_dir=%s\n",
+                 sp.pid, (unsigned)kQueryEmbedPort, modelDir.c_str());
+}
+
+void MediaService::StopQueryEmbed() {
+    void* job = nullptr;
+    void* proc = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(qembedMutex_);
+        job = qembedJob_;
+        proc = qembedProc_;
+        qembedJob_ = nullptr;
+        qembedProc_ = nullptr;
+        qembedCache_.clear();
+    }
+    if (job != nullptr) {
+        jk::process::TerminateJobTree(job, 0);
+    } else if (proc != nullptr) {
+        jk::process::KillProcess(proc, 0);
+    }
+    if (proc != nullptr) {
+        jk::process::WaitForExit(proc, 3000);
+        jk::process::CloseHandleLike(proc);
+    }
+    if (job != nullptr) jk::process::CloseHandleLike(job);
+}
+
+bool MediaService::QueryEmbed(const std::string& text, std::vector<float>* vec) {
+    if (text.empty() || vec == nullptr) return false;
+    {
+        std::lock_guard<std::mutex> lock(qembedMutex_);
+        auto it = qembedCache_.find(text);
+        if (it != qembedCache_.end()) {
+            *vec = it->second;
+            return true;
+        }
+        if (qembedProc_ == nullptr) return false;  // 미기동(모델/서버 부재)
+    }
+    // 부팅 직후 첫 검색이면 모델 로드 중일 수 있다 — 최대 4초 대기.
+    bool ready = false;
+    for (int i = 0; i < 40 && !stop_.load(); ++i) {
+        if (media::EmbedServerReady(kQueryEmbedPort)) {
+            ready = true;
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    if (!ready) {
+        std::fprintf(stderr, "[qembed] not ready — semantic falls back\n");
+        return false;
+    }
+    const std::string body = media::BuildEmbedTextQueryJson(text);
+    std::vector<float> outVec;
+    std::string err;
+    if (!media::EmbedRequest(kQueryEmbedPort, body, 10000, &outVec, &err)) {
+        std::fprintf(stderr, "[qembed] embed fail (%s)\n", err.c_str());
+        return false;
+    }
+    {
+        std::lock_guard<std::mutex> lock(qembedMutex_);
+        if (qembedCache_.size() >= 32) qembedCache_.clear();
+        qembedCache_[text] = outVec;
+    }
+    *vec = std::move(outVec);
+    return true;
+}
 #else
 void MediaService::VectorLoop() {}
 void MediaService::RunVectorBatchOnce() {}
+void MediaService::StartQueryEmbed() {}
+void MediaService::StopQueryEmbed() {}
+bool MediaService::QueryEmbed(const std::string&, std::vector<float>*) {
+    return false;
+}
 #endif  // __ANDROID__
 
 }  // namespace jk::server

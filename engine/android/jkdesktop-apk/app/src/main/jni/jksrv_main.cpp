@@ -16,6 +16,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <system_error>
 extern "C" int JKVoiceAutoturnStart();
 #include <string>
 
@@ -36,6 +38,84 @@ static void TakeoverStdio() {
 
 extern "C" int main(int argc, char* argv[]);
 extern "C" int JKAndroidVoiceBegin();  // jkvoice_bridge.cpp — 구두 개시(정리 leg)
+
+// [2026-12-18 docs/127 §7] 릴리스 서명 전환용 외부 백업 복원.
+// 서명이 다른 release APK를 덮어 설치할 수 없고, 완전 삭제는 state(chat.json
+// API 키·이력·벡터·설정)와 models(865MB)를 지운다. 전환 절차가 준비한
+// /sdcard/Download/jkdesktop-backup/{state,theme.json,models} + restore.flag를
+// **새 설치(내부 state 부재)에서 1회만** 복원하고 flag를 소비(restore.done)한다.
+// flag가 없으면 아무것도 하지 않는다(사용자가 데이터를 지운 뒤 옛 백업이
+// 조용히 되살아나는 사고 방지). MANAGE_EXTERNAL_STORAGE 허용 또는
+// JK_RESTORE_DIR env로 백업 경로 지정.
+static void RestoreBackupIfNeeded(const std::string& internal) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const char* envDir = ::getenv("JK_RESTORE_DIR");
+    const std::string backup = (envDir && *envDir)
+        ? std::string(envDir)
+        : std::string("/storage/emulated/0/Download/jkdesktop-backup");
+    const fs::path bRoot(backup);
+    const fs::path bState = bRoot / "state";
+    const fs::path flag = bRoot / "restore.flag";
+    if (!fs::exists(flag, ec) || !fs::exists(bState, ec)) {
+        return;
+    }
+    const fs::path stateDir = fs::path(internal) / "state";
+    const bool fresh = !fs::exists(stateDir / "chat.json", ec) &&
+                       !fs::exists(stateDir / "settings.json", ec);
+    if (!fresh) {
+        std::fprintf(stderr, "[restore] flag present but state exists — skip\n");
+        return;
+    }
+    std::fprintf(stderr, "[restore] fresh install — restoring from %s\n",
+                 backup.c_str());
+    int copied = 0;
+    fs::create_directories(stateDir, ec);
+    for (fs::recursive_directory_iterator it(bState, ec), end;
+         !ec && it != end; it.increment(ec)) {
+        const fs::path rel = fs::relative(it->path(), bState, ec);
+        if (ec) break;
+        const fs::path dst = stateDir / rel;
+        std::error_code cec;
+        if (it->is_directory()) {
+            fs::create_directories(dst, cec);
+        } else if (it->is_regular_file()) {
+            fs::create_directories(dst.parent_path(), cec);
+            fs::copy_file(it->path(), dst,
+                          fs::copy_options::overwrite_existing, cec);
+            if (!cec) ++copied;
+        }
+    }
+    // theme.json
+    const fs::path bTheme = bRoot / "theme.json";
+    if (fs::exists(bTheme, ec)) {
+        fs::copy_file(bTheme, fs::path(internal) / "theme.json",
+                      fs::copy_options::overwrite_existing, ec);
+    }
+    // models — backup에 있을 때만, 내부에 없을 때만(865MB 1회 복사).
+    const fs::path bModels = bRoot / "models";
+    const fs::path iModels = fs::path(internal) / "models";
+    if (fs::exists(bModels, ec)) {
+        fs::create_directories(iModels, ec);
+        for (const char* nm :
+             {"embeddinggemma-2-Q8_0.gguf",
+              "mmproj-embeddinggemma-2-Q8_0.gguf"}) {
+            const fs::path src = bModels / nm;
+            const fs::path dst = iModels / nm;
+            std::error_code mec;
+            if (!fs::exists(src, mec)) continue;
+            if (fs::exists(dst, mec)) continue;
+            fs::copy_file(src, dst, fs::copy_options::overwrite_existing, mec);
+            std::fprintf(stderr, "[restore] model %s ec=%d\n", nm,
+                         (int)mec.value());
+        }
+    }
+    std::fprintf(stderr, "[restore] done files=%d\n", copied);
+    // 1회 소비 — flag → restore.done (이후 지워도 옛 백업이 되살아나지 않음).
+    const fs::path done = bRoot / "restore.done";
+    fs::rename(flag, done, ec);
+    if (ec) fs::remove(flag, ec);
+}
 
 __attribute__((visibility("default")))
 extern "C" int SDL_main(int argc, char* argv[]) {
@@ -102,8 +182,11 @@ extern "C" int SDL_main(int argc, char* argv[]) {
         if (internal) {
             std::string assetsDir = std::string(internal) + "/assets";
             ::mkdir(assetsDir.c_str(), 0700);
-            if (::chdir(internal) == 0)
+            if (::chdir(internal) == 0) {
                 std::fprintf(stderr, "[jkdesk] CWD=%s (relative assets/ 해석점)\n", internal);
+                // [2026-12-18] 새 설치(서명 전환) 시 외부 백업 1회 복원.
+                RestoreBackupIfNeeded(internal);
+            }
             // lf/helix 폰 조달 leg — assets/bin(execl sh 자식이 이 env를 상속).
             // HELIX_RUNTIME = opt/helix 래퍼 규약 이식(원존: hx는 env로 런타임을
             // 찾는다 — grammars 193MB는 무장애 제외, 기본 편집 leg).

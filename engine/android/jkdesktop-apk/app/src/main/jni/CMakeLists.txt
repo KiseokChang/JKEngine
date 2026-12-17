@@ -545,7 +545,7 @@ set_target_properties(jkapp_filedlg PROPERTIES PREFIX "lib")
 
 # [2026-12-16 저메모리] JKSelfTest.cpp는 1만 줄 TU — clang 메모리 피크의 주범.
 # -O1/-g0으로 낮춰 빌드 메모리를 줄인다(테스트 코드라 성능 무관).
-if(ANDROID)
+if(ANDROID AND NOT JK_LEAN_BUILD STREQUAL "OFF")
   set_source_files_properties(
       ${ENG}/src/tests/JKSelfTest.cpp
       PROPERTIES COMPILE_OPTIONS "-O1;-g0")

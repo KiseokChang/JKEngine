@@ -241,6 +241,9 @@ void ClientGalleryApp::SendListPage(bool includeSources, std::uint64_t cursor,
     else if (filter_ == Filter::Videos)
         q.kinds = {media::MediaKind::Video};
     q.text = queryText_;  // 빈 문자열 = 검색 없음(JSON에서도 부재)
+    // [2026-12-18] 질의측 임베딩 요청 — 서버가 검색어를 벡터로 바꿔 태그/텍스트
+    // 순위와 RRF 융합한다(임베딩 불가 기기는 자동으로 기존 텍스트 경로).
+    q.semantic = queryText_;
 
     const std::uint32_t id = nextQueryId_++;
     queryMeta_[id] = QueryMeta{epoch, includeSources};
