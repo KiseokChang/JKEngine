@@ -147,3 +147,25 @@
   `{"model":"embeddinggemma-2","input":"task: search result | query: 고양이"}`
   → HTTP 200, 11 tokens, **0.117s**, 768d. (APK 내부 QueryEmbed E2E는 폰 잠금
   해제 후.)
+
+### 5.4 폰 릴리스 실측 — 벡터 로드·질의 임베딩 서버 (2026-12-19)
+
+- 릴리스 0.21(빌드 32912be1, restore.flag로 state/models 복원) 부팅 후
+  `adb forward tcp:18091 tcp:8091`으로 in-process HTTP 확인.
+- 서버 로그(`/sdcard/Download/jk_srv.err.log` 원문):
+  `media: vectors loaded 51` — 복원된 sidecar의 벡터 51건이 스토어에 로드됨.
+  `[qembed] text llama-server pid=23550 port=18092 model_dir=models/` →
+  모델 로드 `server_run_i: model loaded`·`listening on http://127.0.0.1:18092`.
+- APK 내부 질의 임베딩 서버 직접 검증: `adb forward tcp:18092 tcp:18092` →
+  `POST /v1/embeddings`(`task: search result | query: mountain`) →
+  **HTTP 200·0.246s·dim=768·norm=1.0**(11 토큰). Termux 실측 0.117s 대비
+  APK 내 서버 실측 0.246s.
+- 갤러리 `/talk` "갤러리 열어줘" → `Launch gallery` ok → `/shot` 캡처에서
+  검색창·썸네일 목록 정상 표시.
+- **남은 수동 게이트 1건(정직)**: 검색창 입력으로 `MediaQuery.semantic` →
+  `QueryEmbed` → 하이브리드 RRF까지의 UI E2E는 자동 주입 불가 —
+  `adb shell input -d 2 tap`으로 검색창/필터 칩을 탭해도 엔진 화면에 무반응
+  (DeX 표면에 주입 미도달 — 기존 원존 재확인). 사용자가 DeX/TV에서 갤러리
+  검색창에 질의어를 입력해 결과(의미 검색 + 배지)를 눈으로 확인하는 1회
+  실측이 남는다. 코드 경로 자체는 셀프테스트 media-2o/2p + Termux curl로
+  검증된 상태.
