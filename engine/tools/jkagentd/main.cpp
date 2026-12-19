@@ -88,7 +88,13 @@ const char* kCoreToolsListJson =
 "{\"name\":\"list_app_tools\",\"description\":\"List registered app tools (app/name/inputSchema/windowId rows) — the app tool hub catalog (spec 2026-09-19-app-tool-hub)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
 "{\"name\":\"app_tool\",\"description\":\"Call a registered app tool directly (app, tool, args; windowId disambiguates instances). The per-app-tool 3-tier gate still applies\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"app\":{\"type\":\"string\"},\"tool\":{\"type\":\"string\"},\"args\":{},\"windowId\":{\"type\":\"integer\"}}}},"
 "{\"name\":\"send_input\",\"description\":\"Send synthetic input to a window: click/key/type/wheel. Coordinates are logical desktop points; the server converts to the target surface. Default gate is ask (approval strip)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"op\":{\"type\":\"string\",\"enum\":[\"click\",\"key\",\"type\",\"wheel\"]},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"key\":{\"type\":\"integer\"},\"mods\":{\"type\":\"integer\"},\"button\":{\"type\":\"integer\"},\"clicks\":{\"type\":\"integer\"},\"dx\":{\"type\":\"integer\"},\"dy\":{\"type\":\"integer\"},\"text\":{\"type\":\"string\"},\"action\":{\"type\":\"string\",\"enum\":[\"tap\",\"down\",\"up\"]}},\"required\":[\"id\",\"op\"]}},"
-"{\"name\":\"window_frame\",\"description\":\"Capture a window surface as a JPEG (base64, no disk write) for the phone mirror. Pixels are surface px; maxw (optional) downscales for display. Pairs with list_windows dw/dh: desktop point = x + fx*dw\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"maxw\":{\"type\":\"integer\"}},\"required\":[\"id\"]}}"
+"{\"name\":\"window_frame\",\"description\":\"Capture a window surface as a JPEG (base64, no disk write) for the phone mirror. Pixels are surface px; maxw (optional) downscales for display. Pairs with list_windows dw/dh: desktop point = x + fx*dw\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"maxw\":{\"type\":\"integer\"}},\"required\":[\"id\"]}},"
+// [2026-12-19 docs/125 §8] 오케스트레이션 — 원장 조회(읽기)와 파이프라인 실행.
+// orch_run은 서버 ask 기본 게이트(승인 스트립) + 워커 스레드 지연 응답 —
+// 응답은 파이프라인 완료(또는 승인 해소) 때 도착한다. parallel=1은 같은
+// 깊이의 독립 스텝을 동시 실행.
+"{\"name\":\"orch_status\",\"description\":\"Read an orchestration ledger summary for runId (read-only): state/orch/<runId>.jsonl\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"runId\":{\"type\":\"string\"}},\"required\":[\"runId\"]}},"
+"{\"name\":\"orch_run\",\"description\":\"Run a deterministic shell pipeline spec {name?, steps:[{id, run, needs?, required?, expect?, attempts?}]}. Each step's run executes via the platform shell (stdout = output, exit 0 = success) and is verified against required/expect. Ledger state/orch/<runId>.jsonl resumes completed steps when the spec fingerprint matches. Gate is ask by default (approval strip) and execution is asynchronous on a worker thread - the reply arrives when the pipeline completes. parallel=1 runs independent steps of the same depth concurrently\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"runId\":{\"type\":\"string\"},\"spec\":{\"type\":\"object\"},\"parallel\":{\"type\":\"integer\",\"enum\":[0,1]}},\"required\":[\"runId\",\"spec\"]}}"
 "]}";
 
 // Known tool names.
@@ -118,7 +124,11 @@ bool IsKnownTool(const std::string& name) {
         "file_open",
         // 폰 미러 (스펙 2026-09-27-phone-mirror): 서버 window_frame — args
         // 원문 패스스루(window_move 선례), 게이트는 서버 server(flip).
-        "window_frame"
+        "window_frame",
+        // [2026-12-19 docs/125 §8] 오케스트레이션 도구 2종 — orch_status는
+        // 읽기 전용, orch_run은 서버 ask 게이트+지연 응답(분기 없이 일반
+        // 서버 전송 경로로 통과).
+        "orch_status", "orch_run"
     };
     for (const char* n : kNames) {
         if (name == n) return true;
@@ -170,7 +180,10 @@ std::map<std::string, bool> LoadPermissions() {
         "file_open",
         // 폰 미러 (스펙 2026-09-27-phone-mirror) — 서버 게이트도
         // server(flip)/allow(capture_window 분류)라 브로커 기본 allow 정합.
-        "window_frame"
+        "window_frame",
+        // [2026-12-19 docs/125 §8] 오케스트레이션 — orch_status는 allow,
+        // orch_run은 서버 ask 파이프라인 통과(위 주석 계약).
+        "orch_status", "orch_run"
     };
     std::map<std::string, bool> perms;
     for (const char* n : kNames) perms[n] = true;
@@ -896,6 +909,15 @@ std::string HandleLine(const std::string& line, bool& isResponse) {
                 raw != "{}") {
                 argsJson = raw;
             }
+        } else if (tool == "orch_status" || tool == "orch_run") {
+            // [2026-12-19 docs/125 §8] 오케스트레이션 — args 원문 패스스루
+            // (window_frame 선례): runId/spec(객체)/parallel. 서버 게이트는
+            // orch_run = server/ask(승인 스트립), orch_status = none/allow.
+            std::string raw;
+            if (req.GetObjRaw("params", "arguments", raw) && !raw.empty() &&
+                raw != "{}") {
+                argsJson = raw;
+            }
         }
 
         // 동적 앱 도구 중계 (스펙 §6): 성공/앱 보고 실패 모두 원문 통과 —
@@ -1001,6 +1023,14 @@ int RunSelfTest() {
     // unknown_tool이 된다(file_open 주석 선례).
     if (!IsKnownTool("window_move") || !IsKnownTool("window_resize") ||
         IsKnownTool("window_moveX")) ++failures;
+    // [2026-12-19 docs/125 §8] 오케스트레이션 도구 2종 — tools/list 노출 +
+    // 알려진 도구 등록(미등록 시 unknown_tool로 새는 함정 봉쇄).
+    if (!IsKnownTool("orch_status") || !IsKnownTool("orch_run") ||
+        IsKnownTool("orch_runX")) ++failures;
+    r = HandleLine("{\"jsonrpc\":\"2.0\",\"id\":15,\"method\":\"tools/list\"}",
+                   isResp);
+    if (!isResp || r.find("orch_status") == std::string::npos ||
+        r.find("orch_run") == std::string::npos) ++failures;
     r = HandleLine("{\"jsonrpc\":\"2.0\",\"id\":14,\"method\":\"tools/list\"}",
                    isResp);
     if (!isResp || r.find("window_move") == std::string::npos ||
@@ -1024,8 +1054,8 @@ int RunSelfTest() {
     // 동적부 합성 (스펙 §6, 2026-09-20 실측 결함 회귀): 카탈로그 3행을
     // 스크립트로 주입 — 조립 결과가 온전한 JSON인지(행 경계 쉼표 포함)
     // AgentJson으로 직접 검증한다. 라이브 서버 부재 환경에서도 조립 전
-    // 경로가 커버된다. 코어 32(send_input+창 기하 2종+window_frame 포함) +
-    // 유효 동적 3 = 35행.
+    // 경로가 커버된다. 코어 35(send_input+창 기하 2종+window_frame+orch 2종
+    // 포함) + 유효 동적 3 = 38행.
     {
         const char* cat =
             "{\"tools\":["
@@ -1038,7 +1068,7 @@ int RunSelfTest() {
         const std::string composed = ComposeToolsListJsonFromReply(cat);
         jk::agent::AgentJson c(composed);
         int tc = 0;
-        if (!c.ok() || !c.GetArraySize("tools", tc) || tc != 35) ++failures;
+        if (!c.ok() || !c.GetArraySize("tools", tc) || tc != 38) ++failures;
         if (composed.find("appx_t2") == std::string::npos ||
             composed.find("appy_t3") == std::string::npos) ++failures;
         // 스키마 정규화: t2의 빈 {}는 MCP SDK zod 필수 조건(type=="object")

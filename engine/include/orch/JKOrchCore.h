@@ -85,13 +85,23 @@ using OrchExecutor =
     std::function<bool(const OrchStep& step, std::string* output,
                        std::string* error)>;
 
+// [2026-12-19 docs/125 §8] 실행 옵션 — 기본(nullptr)은 기존 결정론 순차
+// 동결(하위 호환). parallel = Levels()의 같은 레벨 독립 스텝을 동시 실행
+// (원장 행은 레벨 순·스펙 인덱스 오름차순으로 결정론 기록 — 실행기 출력은
+// 실행 순서와 무관하게 각 스텝의 시도마다 그대로 한 행).
+struct OrchRunOptions {
+    bool parallel = false;
+    int maxConcurrency = 0;  // 0 = 레벨 크기 전체, 상한 8(호출부 폭주 방지)
+};
+
 // run_id 규약: [A-Za-z0-9._-]{1,64}, "."/".." 금지. state_dir 아래 orch/
 // 에 원장을 둔다(부모 폴더는 호출부가 보장). 기존 원장이 있고 명세 지문이
 // 다르면 실행 거부(ok=false, error에 "spec"). 원장 쓰기 실패도 거부 —
 // 감사 없는 실행은 하지 않는다.
 OrchRunResult RunOrch(const OrchSpec& spec, const std::string& run_id,
                       const std::string& state_dir,
-                      const OrchExecutor& exec);
+                      const OrchExecutor& exec,
+                      const OrchRunOptions* options = nullptr);
 
 // 원장 요약(감사 표면) — 마지막 실행의 스텝 상태 표를 사람이 읽는 한 덩어리로.
 // 원장 부재/파손 = 빈 문자열(호출부 정직 안내).

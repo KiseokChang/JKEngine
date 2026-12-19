@@ -110,3 +110,28 @@
 - **검증**: 셀프테스트 1,195 PASS(108-3a 45행). 격리 서버 실동작 3경로 —
   allow(지연 응답 ok·ran=2·원장), ask(approval_request 수신 → approve →
   원 요청자에 지연 응답), deny(permission_denied).
+
+## 8. 병렬 스텝 + MCP 도구 노출 (2026-12-19)
+
+- **병렬 실행**: `OrchRunOptions{parallel, maxConcurrency}` (기본 nullptr = 기존
+  결정론 순차 동결). `parallel=true`이면 `Levels()`의 같은 깊이 독립 스텝을
+  워커 스레드 풀(기본 최대 8)로 동시 실행. 실패 의존 스텝은 순차와 동일하게
+  skip, 독립 스텝은 계속. 원장 행은 **레벨 순·스펙 인덱스 오름차순** 결정론
+  기록(실행기 출력은 스텝별 시도마다 한 행). 재개·지문·출력 계약 불변.
+- **`orch_run` args 확장**: `parallel: 1`(0/1 정수) → 병렬 실행. 승인 파킹
+  (`PendingApproval.orchParallel`)도 승인 시점 실행까지 승계.
+- **MCP 노출(jkagentd)**: `tools/list` 정적부에 `orch_status`·`orch_run`
+  스키마 추가(코어 35종), `IsKnownTool`·`LoadPermissions` 등록, tools/call은
+  args 원문 패스스루(orch_run은 서버 ask 게이트+지연 응답 — MCP 호출은 승인
+  해소·파이프라인 완료까지 블록). 셀프테스트 동적 합성 기대 행 38로 갱신
+  (종전 35는 window_frame 추가 후 미갱신이던 수치 — 실측 38).
+- **셀프테스트**: 1,202 PASS 0 failure — orch-11a/b/c(병렬 동시 활성 maxActive=2·
+  outcome 순서·원장 순서), orch-12a/b(병렬 실패 의존 skip·독립 계속),
+  orch-13(병렬 재개 ran=0). jkagentd `--selftest` 0 failures.
+- **실측(격리 서버)**:
+  - 병렬: 레벨0 두 스텝이 각각 ~2초(`ping -n 3`) 명령 → 전체 **2,360ms**
+    (순차라면 ~4.3초), 원장 a·b 동일 타임스탬프 + c 의존 실행, `ran=3`.
+  - MCP 경유: `orch_status` → 원장 요약, `orch_run`(spec 객체 패스스루) →
+    지연 응답 `ok:true, ran:1`, 원장 생성 확인.
+- 사용 예(도구 args):
+  `{"runId":"nightly","parallel":1,"spec":{"name":"demo","steps":[{"id":"a","run":"echo {\"v\":1}","required":["v"]},{"id":"b","run":"echo {\"v\":2}","required":["v"]},{"id":"c","run":"echo done","needs":["a","b"],"expect":"done"}]}}`

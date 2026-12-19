@@ -521,7 +521,8 @@ void JKWindowServer::FlushDeferredRepliesUnsafe() {
 }
 
 void JKWindowServer::StartOrchRun(uint32_t requesterId, uint32_t queryId,
-                                  std::string runId, std::string specJson) {
+                                  std::string runId, std::string specJson,
+                                  bool parallel) {
     const std::string stateDir = StateDir();
     auto cancel = orchCancel_;
     // 완료된 워커 회수 — 벡터가 무한히 자라지 않게(서버 루프 경로, 락 보유).
@@ -538,7 +539,7 @@ void JKWindowServer::StartOrchRun(uint32_t requesterId, uint32_t queryId,
     }
     auto done = std::make_shared<std::atomic<bool>>(false);
     std::thread worker([this, requesterId, queryId, runId, specJson, stateDir,
-                        cancel, done]() {
+                        cancel, done, parallel]() {
         std::string out;
         jk::orch::OrchSpec spec;
         std::string perr;
@@ -549,8 +550,11 @@ void JKWindowServer::StartOrchRun(uint32_t requesterId, uint32_t queryId,
             return;
         }
         jk::orch::ShellExecOptions opt;
+        jk::orch::OrchRunOptions runOpt;
+        runOpt.parallel = parallel;
         const jk::orch::OrchRunResult r = jk::orch::RunOrch(
-            spec, runId, stateDir, jk::orch::MakeShellExecutor(opt, cancel));
+            spec, runId, stateDir, jk::orch::MakeShellExecutor(opt, cancel),
+            &runOpt);
         const std::string summary = jk::orch::LedgerSummary(stateDir, runId);
         out = std::string("{\"ok\":") + (r.ok ? "true" : "false") +
               ",\"runId\":\"" + JsonEsc(runId) + "\",\"resumed\":" +
@@ -3098,6 +3102,10 @@ void JKWindowServer::HandleAgentQuery(JKClientConnection& client,
         std::string runId, specRaw;
         req.GetObjStr("args", "runId", runId);
         req.GetObjRaw("args", "spec", specRaw);
+        // [2026-12-19 docs/125 §8] parallel=1 → Levels 동시 실행(옵션).
+        int parallelArg = 0;
+        req.GetObjInt("args", "parallel", parallelArg);
+        const bool parallel = parallelArg != 0;
         jk::orch::OrchSpec spec;
         std::string perr;
         if (!jk::orch::ValidRunId(runId)) {
@@ -3108,7 +3116,7 @@ void JKWindowServer::HandleAgentQuery(JKClientConnection& client,
         } else {
             switch (AgentToolAllowed("orch_run")) {
                 case AgentDecision::Allow:
-                    StartOrchRun(client.Id(), queryId, runId, specRaw);
+                    StartOrchRun(client.Id(), queryId, runId, specRaw, parallel);
                     replied = false;  // 워커 완료 후 지연 응답
                     break;
                 case AgentDecision::Ask: {
@@ -3134,6 +3142,7 @@ void JKWindowServer::HandleAgentQuery(JKClientConnection& client,
                         p.expiresAt = std::time(nullptr) + 60;
                         p.orchRunId = runId;
                         p.orchSpec = specRaw;
+                        p.orchParallel = parallel;
                         // 승인 페이로드: runId + 스텝 요약(무엇이 돌지 보이게).
                         // 상한 안에서만 발행(잘린 승인 이벤트 금지 — files_access
                         // 선례). title = "runId — cmd1 ; cmd2 ..."
@@ -3759,7 +3768,8 @@ void JKWindowServer::HandleAgentQuery(JKClientConnection& client,
                                 "{\"ok\":false,\"error\":\"permission_denied\"}";
                         } else {
                             StartOrchRun(it->requesterId, it->queryId,
-                                         it->orchRunId, it->orchSpec);
+                                         it->orchRunId, it->orchSpec,
+                                         it->orchParallel);
                             deferred = true;
                         }
                     } else {

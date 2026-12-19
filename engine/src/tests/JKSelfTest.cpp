@@ -175,6 +175,8 @@ using jk::Utf8ToKssm;
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -10401,6 +10403,91 @@ int RunAppSelfTest() {
         check(!orch::RunOrch(spec, "../evil", state, okAll).ok &&
                   !orch::RunOrch(spec, "x", state, nullptr).ok,
               "orch-10 run_id 규약·실행기 부재 = 거부");
+
+        // [2026-12-19 docs/125 §8] 병렬 실행(Levels 동시 실행) — 독립 스텝
+        // 2개가 실제 동시 활성(maxActive==2)이고 의존 스텝은 그 뒤, 원장은
+        // 레벨 순·스펙 인덱스 오름차순 결정론.
+        const std::string parJson =
+            "{\"name\":\"par\",\"steps\":["
+            "{\"id\":\"b\",\"run\":\"x\",\"required\":[\"v\"]},"
+            "{\"id\":\"a\",\"run\":\"y\",\"required\":[\"v\"]},"
+            "{\"id\":\"c\",\"run\":\"z\",\"needs\":[\"a\",\"b\"],"
+            "\"required\":[\"v\"]}]}";
+        orch::OrchSpec parSpec;
+        check(orch::ParseOrchSpec(parJson, &parSpec, &err),
+              "orch-11a 병렬 스펙 파스");
+        std::atomic<int> active{0}, maxActive{0};
+        auto parExec = [&](const orch::OrchStep&, std::string* out,
+                           std::string*) {
+            const int cur = active.fetch_add(1) + 1;
+            int mx = maxActive.load();
+            while (cur > mx && !maxActive.compare_exchange_weak(mx, cur)) {}
+            // 두 스텝이 동시에 활성이 될 때까지 대기(병렬이면 즉시,
+            // 순차면 타임아웃 후 진행 — 테스트가 거짓 통과하지 않게 maxActive
+            // 와 함께 단정).
+            for (int i = 0; i < 250 && active.load() < 2; ++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            active.fetch_sub(1);
+            *out = "{\"v\":1}";
+            return true;
+        };
+        orch::OrchRunOptions parOpt;
+        parOpt.parallel = true;
+        const orch::OrchRunResult p1 =
+            orch::RunOrch(parSpec, "p1", state, parExec, &parOpt);
+        check(p1.ok && p1.ran == 3 && p1.failed_index == -1 &&
+                  maxActive.load() == 2 && p1.outcomes.size() == 3 &&
+                  p1.outcomes[0].index == 0 && p1.outcomes[1].index == 1 &&
+                  p1.outcomes[2].index == 2,
+              "orch-11b 병렬 레벨 동시 실행(maxActive=2)·outcome 순서·ok");
+        const std::string p1sum = orch::LedgerSummary(state, "p1");
+        check(p1sum.find("  b  ok") < p1sum.find("  a  ok") &&
+                  p1sum.find("  a  ok") < p1sum.find("  c  ok"),
+              "orch-11c 병렬 원장 행 순서 = 레벨·인덱스 결정론(b→a→c)");
+
+        // 병렬 실패/스킵 — 레벨0(a 실패, b 성공) → 레벨1(c는 a 의존 skip,
+        // d는 b 의존 실행). 독립 스텝은 계속 실행된다.
+        const std::string parFailJson =
+            "{\"name\":\"parf\",\"steps\":["
+            "{\"id\":\"a\",\"run\":\"x\"},"
+            "{\"id\":\"b\",\"run\":\"y\",\"required\":[\"v\"]},"
+            "{\"id\":\"c\",\"run\":\"z\",\"needs\":[\"a\"]},"
+            "{\"id\":\"d\",\"run\":\"w\",\"needs\":[\"b\"],"
+            "\"required\":[\"v\"]}]}";
+        orch::OrchSpec pfSpec;
+        check(orch::ParseOrchSpec(parFailJson, &pfSpec, &err),
+              "orch-12a 병렬 실패 스펙 파스");
+        std::atomic<int> dRan{0};
+        auto pfExec = [&](const orch::OrchStep& step, std::string* out,
+                          std::string*) {
+            if (step.id == "d") dRan.fetch_add(1);
+            if (step.id == "a") return false;
+            *out = "{\"v\":1}";
+            return true;
+        };
+        const orch::OrchRunResult p2 =
+            orch::RunOrch(pfSpec, "p2", state, pfExec, &parOpt);
+        bool cSkipped = false;
+        for (const auto& oc : p2.outcomes)
+            if (oc.index == 2 && oc.skipped && oc.error == "dependency")
+                cSkipped = true;
+        check(!p2.ok && p2.failed_index == 0 && p2.ran == 3 &&
+                  cSkipped && dRan.load() == 1 && p2.reused == 0,
+              "orch-12b 병렬 실패 의존 skip·독립 스텝 계속 실행");
+
+        // 병렬 재개 — 성공 스텝은 이력에서 재사용(ran=0, reused=3).
+        std::atomic<int> rerunCount{0};
+        auto reuseExec = [&](const orch::OrchStep&, std::string* out,
+                             std::string*) {
+            rerunCount.fetch_add(1);
+            *out = "{\"v\":1}";
+            return true;
+        };
+        const orch::OrchRunResult p3 =
+            orch::RunOrch(parSpec, "p1", state, reuseExec, &parOpt);
+        check(p3.ok && p3.resumed && p3.ran == 0 && p3.reused == 3 &&
+                  rerunCount.load() == 0,
+              "orch-13 병렬 재개 — 성공 스텝 전량 재사용(ran=0)");
         fsx::remove_all(base, ec);
     }
 

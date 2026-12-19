@@ -6,6 +6,7 @@
 #include <json/JKJson.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
@@ -13,6 +14,7 @@
 #include <set>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 namespace jk {
@@ -388,7 +390,8 @@ bool Levels(const OrchSpec& spec,
 
 OrchRunResult RunOrch(const OrchSpec& spec, const std::string& run_id,
                       const std::string& state_dir,
-                      const OrchExecutor& exec) {
+                      const OrchExecutor& exec,
+                      const OrchRunOptions* options) {
     OrchRunResult r;
     std::string err;
     if (!ValidRunId(run_id)) {
@@ -433,6 +436,141 @@ OrchRunResult RunOrch(const OrchSpec& spec, const std::string& run_id,
         }
     }
     r.resumed = view.headerOk;
+
+    // [2026-12-19 docs/125 §8] 병렬 실행 — Levels()의 같은 깊이 독립 스텝을
+    // 동시에 돌리고, 원장 행은 레벨 순·인덱스 오름차순으로 결정론 기록한다.
+    // 실패 의존자는 skip(순차와 같은 의미), 독립 스텝은 계속 실행.
+    if (options != nullptr && options->parallel) {
+        std::vector<std::vector<std::size_t>> levels;
+        if (!Levels(spec, &levels, &err)) {
+            r.error = err;
+            return r;
+        }
+        std::set<std::string> failed;
+        int cap = options->maxConcurrency > 0 ? options->maxConcurrency : 8;
+        if (cap > 8) cap = 8;
+        for (const std::vector<std::size_t>& level : levels) {
+            const std::size_t n = level.size();
+            std::vector<bool> blocked(n, false);
+            std::vector<bool> runnable(n, false);
+            for (std::size_t k = 0; k < n; ++k) {
+                const OrchStep& step = spec.steps[level[k]];
+                bool blk = false;
+                for (const std::string& need : step.needs) {
+                    if (failed.count(need) != 0) {
+                        blk = true;
+                        break;
+                    }
+                }
+                if (blk) {
+                    blocked[k] = true;
+                } else if (view.done.count(step.id) == 0) {
+                    runnable[k] = true;
+                }
+            }
+            // 워커 풀 — 레벨 내 실행 가능 스텝을 cap개 스레드로 분배.
+            std::vector<std::vector<std::string>> lines(n);
+            std::vector<OrchStepOutcome> ocs(n);
+            std::vector<std::size_t> todo;
+            for (std::size_t k = 0; k < n; ++k)
+                if (runnable[k]) todo.push_back(k);
+            if (!todo.empty()) {
+                std::atomic<std::size_t> next{0};
+                const std::size_t workers =
+                    std::min<std::size_t>(todo.size(),
+                                          static_cast<std::size_t>(cap));
+                auto work = [&]() {
+                    for (;;) {
+                        const std::size_t j = next.fetch_add(1);
+                        if (j >= todo.size()) break;
+                        const std::size_t k = todo[j];
+                        const std::size_t idx = level[k];
+                        const OrchStep& step = spec.steps[idx];
+                        OrchStepOutcome oc;
+                        oc.index = idx;
+                        bool ok = false;
+                        std::string category;
+                        for (int attempt = 1;
+                             attempt <= step.max_attempts && !ok;
+                             ++attempt) {
+                            oc.attempts = attempt;
+                            std::string output;
+                            std::string execErr;
+                            const bool ran = exec(step, &output, &execErr);
+                            category.clear();
+                            if (!ran) {
+                                category = "exec_failed";
+                            } else if (!VerifyOutput(step, output,
+                                                     &category)) {
+                                // category 이미 사유 표기
+                            } else {
+                                ok = true;
+                            }
+                            lines[k].push_back(
+                                StepLine(step, attempt, ok, output, category));
+                        }
+                        oc.ok = ok;
+                        if (!ok) oc.error = category;
+                        ocs[k] = std::move(oc);
+                    }
+                };
+                std::vector<std::thread> threads;
+                threads.reserve(workers);
+                for (std::size_t w = 0; w < workers; ++w)
+                    threads.emplace_back(work);
+                for (auto& t : threads) t.join();
+            }
+            // 결정론 기록 — 레벨 안 스펙 인덱스 오름차순(level은 인덱스 정렬).
+            for (std::size_t k = 0; k < n; ++k) {
+                const std::size_t idx = level[k];
+                const OrchStep& step = spec.steps[idx];
+                OrchStepOutcome oc;
+                oc.index = idx;
+                if (blocked[k]) {
+                    oc.skipped = true;
+                    oc.error = "dependency";
+                    failed.insert(step.id);
+                    if (r.failed_index < 0)
+                        r.failed_index = static_cast<int>(idx);
+                    r.outcomes.push_back(std::move(oc));
+                    continue;
+                }
+                if (view.done.count(step.id) != 0) {
+                    oc.ok = true;
+                    oc.reused = true;
+                    ++r.reused;
+                    r.outcomes.push_back(std::move(oc));
+                    continue;
+                }
+                ++r.ran;
+                for (const std::string& ln : lines[k]) {
+                    if (!LedgerAppend(path, ln, &err)) {
+                        r.error = err;
+                        r.ok = false;
+                        return r;
+                    }
+                }
+                if (!ocs[k].ok) {
+                    failed.insert(step.id);
+                    if (r.failed_index < 0)
+                        r.failed_index = static_cast<int>(idx);
+                }
+                r.outcomes.push_back(std::move(ocs[k]));
+            }
+        }
+        r.ok = (r.failed_index < 0);
+        const std::string endLine =
+            "{\"kind\":\"end\",\"ok\":" + std::string(r.ok ? "1" : "0") +
+            ",\"ran\":" + std::to_string(r.ran) + ",\"reused\":" +
+            std::to_string(r.reused) + ",\"ts\":" + std::to_string(NowMs()) +
+            "}\n";
+        if (!LedgerAppend(path, endLine, &err)) {
+            r.error = err;
+            r.ok = false;
+            return r;
+        }
+        return r;
+    }
 
     std::set<std::string> failed;
     for (std::size_t idx : order) {

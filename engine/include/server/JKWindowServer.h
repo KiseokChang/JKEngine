@@ -518,6 +518,7 @@ private:
         // 워커 스레드로 파이프라인을 실행한다(서버 루프 밖 — 지연 응답 큐).
         std::string orchRunId;
         std::string orchSpec;      // spec 원문 JSON (승인 시점 재파스·지문 판정)
+        bool orchParallel = false; // Levels 동시 실행 옵션 (docs/125 §8)
     };
     std::vector<PendingApproval> pendingApprovals_;
     uint32_t nextApprovalId_ = 1;
@@ -537,7 +538,8 @@ private:
     // orch_run 워커 — 승인(또는 allow) 시점에 스레드 시작, 완료 후 지연 응답.
     // Stop()이 orchCancel_을 켜고 join한다(명령 트리 킬 → 워커 종료).
     void StartOrchRun(uint32_t requesterId, uint32_t queryId,
-                      std::string runId, std::string specJson);
+                      std::string runId, std::string specJson,
+                      bool parallel = false);
     struct OrchWorker {
         std::thread thread;
         std::shared_ptr<std::atomic<bool>> done;
