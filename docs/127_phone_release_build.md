@@ -144,3 +144,24 @@ CMAKE_BUILD_PARALLEL_LEVEL=1 \
   산출물 `app-release.apk` 없음(산출 디렉터리 정리됨). 시스템 규칙상 자동
   재시도하지 않았고, 메모리 회복 후 사용자 지시로 `assembleRelease` 1회 재실행
   (명령은 §3). 변경된 네이티브 오브젝트는 남아 있어 증분 빌드로 짧게 끝난다.
+
+## 9. 2026-12-19 — release_10 빌드·설치·실기기 확인 (잔여 닫힘)
+
+- **빌드**: PC 여유 메모리 4.5GB에서 §3 명령 재실행 → 증분 **2m53s SUCCESS**.
+  `app-release.apk` 61,767,723B, 서명 `CN=JKEngine Desktop` SHA-256
+  `7897ae23…83bca`(릴리스 키), versionCode 2 / versionName 0.21.
+  `classes.dex`의 `BUILD_SHA=32912be1`, `libjkdesk.so`/`libjkc.so`에
+  `orch_status`·`day_summary_history` 문자열 확인.
+- **설치 함정**: `/sdcard/Download`에서 `pm install -r`이 실패(FUSE context
+  `u:object_r:fuse:s0`를 system_server가 못 읽음) → `/data/local/tmp`로 push
+  후 `pm install -r` **Success**(`lastUpdateTime 2026-12-19 13:25:20`, 데이터
+  보존, 서명 동일 릴리스).
+- **실기기**: mDNS 재발견(192.168.11.107) → `adb forward tcp:18091 tcp:8091`
+  → `am start --display 2` → pid 23506, logcat `BUILD_SHA=32912be1`.
+  `/shot` 캡처 = 런처 20셀+태스크바+시계 정상, `/talk` `"정리 이력"` →
+  `kind=DaySummaryHistory`(기존 이력 1건 반환), FATAL 0.
+- **함정**: Git Bash curl에서 `MSYS_NO_PATHCONV=1`과 POSIX 경로 `/i/...`를
+  함께 쓰면 `--data-binary @`가 빈 몸통이 된다("빈 발화입니다." 400) →
+  `I:/progwork/...` Windows 경로를 쓴다.
+- 잔여: cloud LLM 턴(오늘/지난 7일 정리)은 이번 세션에서 미실측. 930MB 백업은
+  `/sdcard/Download/jkdesktop-backup`에 유지(삭제 가능).
