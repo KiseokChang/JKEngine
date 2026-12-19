@@ -514,9 +514,40 @@ private:
         int semRow = 0, semCol = 0;
         int semRectX = 0, semRectY = 0;  // 셀 rect (client 좌표 — 스펙 §2 좌표계)
         int semRectW = 0, semRectH = 0;  // cellW/cellH (rect 크기 진실원)
+        // [2026-12-19] orch_run 파킹 원본 (docs/125 §6 이월 소각) — 승인 시점에
+        // 워커 스레드로 파이프라인을 실행한다(서버 루프 밖 — 지연 응답 큐).
+        std::string orchRunId;
+        std::string orchSpec;      // spec 원문 JSON (승인 시점 재파스·지문 판정)
     };
     std::vector<PendingApproval> pendingApprovals_;
     uint32_t nextApprovalId_ = 1;
+
+    // [2026-12-19] 지연 응답 큐 — 워커 스레드(orch_run)가 서버 루프 밖에서
+    // 만든 AgentReply. 서버 루프(ProcessPendingMessages, clientsMutex_ 보유)가
+    // 비워 요청자 연결로 회송한다. 연결은 id로 저장(포인터 금지 — 레슨 33).
+    struct DeferredReply {
+        uint32_t requesterId = 0;
+        uint32_t queryId = 0;
+        int ok = 0;
+        std::string json;
+    };
+    void QueueDeferredReply(uint32_t requesterId, uint32_t queryId, int ok,
+                            std::string json);   // 스레드 안전
+    void FlushDeferredRepliesUnsafe();           // clientsMutex_ 보유 경로
+    // orch_run 워커 — 승인(또는 allow) 시점에 스레드 시작, 완료 후 지연 응답.
+    // Stop()이 orchCancel_을 켜고 join한다(명령 트리 킬 → 워커 종료).
+    void StartOrchRun(uint32_t requesterId, uint32_t queryId,
+                      std::string runId, std::string specJson);
+    struct OrchWorker {
+        std::thread thread;
+        std::shared_ptr<std::atomic<bool>> done;
+    };
+    std::mutex deferredMutex_;
+    std::vector<DeferredReply> deferredReplies_;
+    std::mutex orchWorkersMutex_;
+    std::vector<OrchWorker> orchWorkers_;
+    std::shared_ptr<std::atomic<bool>> orchCancel_ =
+        std::make_shared<std::atomic<bool>>(false);
 
     // 앱 정복 사다리 (스펙 2026-09-21-conquest-ladder §3.1): send_input의
     // 실행 원본 — 도구 경로와 승인 재실행 경로(approve)가 같은 구조를

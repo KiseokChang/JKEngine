@@ -11,6 +11,7 @@
 #include <apps/MusicDirStore.h>
 #include <apps/DaySummaryPrompt.h>  // day_summary_history — 정리 이력 읽기
 #include <orch/JKOrchCore.h>     // orch_status — 오케스트레이션 원장 요약(읽기 전용)
+#include <orch/JKOrchShell.h>    // orch_run — 셸 스텝 실행기(워커 스레드 전용)
 #include <fs/JKFs.h>
 #include <theme/JKTheme.h>
 
@@ -482,6 +483,91 @@ static bool PruneReceipts(int retentionDays) {
     }
     // 성공 — .bak은 한 세대 전 원본 보존(1세대 규약).
     return true;
+}
+
+// [2026-12-19] orch_run 지연 응답 배관 (docs/125 §6 이월 소각).
+// 파이프라인은 임의 길이 명령이라 서버 루프에서 동기 실행하지 않는다:
+// 워커 스레드가 RunOrch를 돌리고 완료 결과를 deferredReplies_에 넣으면
+// 서버 루프(ProcessPendingMessages, clientsMutex_ 보유)가 회송한다.
+void JKWindowServer::QueueDeferredReply(uint32_t requesterId, uint32_t queryId,
+                                        int ok, std::string json) {
+    std::lock_guard<std::mutex> lock(deferredMutex_);
+    DeferredReply r;
+    r.requesterId = requesterId;
+    r.queryId = queryId;
+    r.ok = ok;
+    r.json = std::move(json);
+    deferredReplies_.push_back(std::move(r));
+}
+
+// clientsMutex_ 보유 경로 전용(ProcessPendingMessages) — 큐를 비우고 요청자
+// 연결로 회송. 요청자가 그새 끊겼으면 회송만 버린다(결과 원문은 원장에 남음).
+void JKWindowServer::FlushDeferredRepliesUnsafe() {
+    std::vector<DeferredReply> pending;
+    {
+        std::lock_guard<std::mutex> lock(deferredMutex_);
+        pending.swap(deferredReplies_);
+    }
+    for (const DeferredReply& r : pending) {
+        for (auto& c : clients_) {
+            if (c && c->Id() == r.requesterId && !c->IsDisconnected()) {
+                ipc::WriteAgentJson(c->Transport(), ipc::MsgType::AgentReply,
+                                    r.queryId, static_cast<uint32_t>(r.ok),
+                                    r.json);
+                break;
+            }
+        }
+    }
+}
+
+void JKWindowServer::StartOrchRun(uint32_t requesterId, uint32_t queryId,
+                                  std::string runId, std::string specJson) {
+    const std::string stateDir = StateDir();
+    auto cancel = orchCancel_;
+    // 완료된 워커 회수 — 벡터가 무한히 자라지 않게(서버 루프 경로, 락 보유).
+    {
+        std::lock_guard<std::mutex> lock(orchWorkersMutex_);
+        for (auto it = orchWorkers_.begin(); it != orchWorkers_.end();) {
+            if (it->done && it->done->load()) {
+                if (it->thread.joinable()) it->thread.join();
+                it = orchWorkers_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    auto done = std::make_shared<std::atomic<bool>>(false);
+    std::thread worker([this, requesterId, queryId, runId, specJson, stateDir,
+                        cancel, done]() {
+        std::string out;
+        jk::orch::OrchSpec spec;
+        std::string perr;
+        if (!jk::orch::ParseOrchSpec(specJson, &spec, &perr)) {
+            QueueDeferredReply(requesterId, queryId, 0,
+                               "{\"ok\":false,\"error\":\"bad_spec\"}");
+            done->store(true);
+            return;
+        }
+        jk::orch::ShellExecOptions opt;
+        const jk::orch::OrchRunResult r = jk::orch::RunOrch(
+            spec, runId, stateDir, jk::orch::MakeShellExecutor(opt, cancel));
+        const std::string summary = jk::orch::LedgerSummary(stateDir, runId);
+        out = std::string("{\"ok\":") + (r.ok ? "true" : "false") +
+              ",\"runId\":\"" + JsonEsc(runId) + "\",\"resumed\":" +
+              (r.resumed ? "true" : "false") +
+              ",\"ran\":" + std::to_string(r.ran) +
+              ",\"reused\":" + std::to_string(r.reused) +
+              ",\"failed_index\":" + std::to_string(r.failed_index);
+        if (!r.error.empty())
+            out += ",\"error\":\"" + JsonEsc(r.error) + "\"";
+        if (!summary.empty())
+            out += ",\"summary\":\"" + JsonEsc(summary) + "\"";
+        out += "}";
+        QueueDeferredReply(requesterId, queryId, r.ok ? 1 : 0, std::move(out));
+        done->store(true);
+    });
+    std::lock_guard<std::mutex> lock(orchWorkersMutex_);
+    orchWorkers_.push_back(OrchWorker{std::move(worker), std::move(done)});
 }
 
 void JKWindowServer::HandleAgentQuery(JKClientConnection& client,
@@ -2988,8 +3074,7 @@ void JKWindowServer::HandleAgentQuery(JKClientConnection& client,
         reply = std::string("{\"ok\":true,\"text\":\"") + JsonEsc(hist) + "\"}";
     } else if (tool == "orch_status") {
         // [2026-12-18 3순위] 오케스트레이션 원장 조회(읽기 전용) — docs/125.
-        // orch_run(쓰기)은 승인 대기 응답의 지연 회송 배관이 필요해 이월
-        // (docs/125 §5 — 승인 페이로드·비동기 응답).
+        // 실행(orch_run)은 아래 분기(2026-12-19 구현 — 워커 스레드 지연 응답).
         std::string runId;
         req.GetObjStr("args", "runId", runId);
         if (!jk::orch::ValidRunId(runId)) {
@@ -3002,6 +3087,93 @@ void JKWindowServer::HandleAgentQuery(JKClientConnection& client,
             } else {
                 reply = std::string("{\"ok\":true,\"summary\":\"") +
                         JsonEsc(summary) + "\"}";
+            }
+        }
+    } else if (tool == "orch_run") {
+        // [2026-12-19] 오케스트레이션 실행 (docs/125 §6 이월 소각).
+        // args: runId(규약), spec(ParseOrchSpec JSON 객체). 게이트 = server/ask
+        // 기본(권한 파일 allow면 무승인, deny면 거부) — 승인 시점 재검사
+        // (files_access 선례). 실행은 어느 경로든 워커 스레드(지연 응답):
+        // replied=false, QueueDeferredReply → ProcessPendingMessages 회송.
+        std::string runId, specRaw;
+        req.GetObjStr("args", "runId", runId);
+        req.GetObjRaw("args", "spec", specRaw);
+        jk::orch::OrchSpec spec;
+        std::string perr;
+        if (!jk::orch::ValidRunId(runId)) {
+            reply = "{\"ok\":false,\"error\":\"bad_run_id\"}";
+        } else if (specRaw.empty() ||
+                   !jk::orch::ParseOrchSpec(specRaw, &spec, &perr)) {
+            reply = "{\"ok\":false,\"error\":\"bad_spec\"}";
+        } else {
+            switch (AgentToolAllowed("orch_run")) {
+                case AgentDecision::Allow:
+                    StartOrchRun(client.Id(), queryId, runId, specRaw);
+                    replied = false;  // 워커 완료 후 지연 응답
+                    break;
+                case AgentDecision::Ask: {
+                    bool subscriber = false;
+                    for (auto& c : clients_) {
+                        if (c && c->AgentEventSubscriber() &&
+                            !c->IsDisconnected()) {
+                            subscriber = true;
+                            break;
+                        }
+                    }
+                    if (!subscriber) {
+                        reply = "{\"ok\":false,\"error\":\"approval_unavailable\"}";
+                    } else if (ApprovalParkingFull(client.Id())) {
+                        reply = "{\"ok\":false,\"error\":\"approval_overflow\"}";
+                    } else {
+                        PendingApproval p;
+                        p.kind = "orch_run";
+                        p.requestId = nextApprovalId_++;
+                        p.queryId = queryId;
+                        p.requesterId = client.Id();
+                        p.targetId = 0;  // 대상 창 없음 — 승인 스트립(jkchat)
+                        p.expiresAt = std::time(nullptr) + 60;
+                        p.orchRunId = runId;
+                        p.orchSpec = specRaw;
+                        // 승인 페이로드: runId + 스텝 요약(무엇이 돌지 보이게).
+                        // 상한 안에서만 발행(잘린 승인 이벤트 금지 — files_access
+                        // 선례). title = "runId — cmd1 ; cmd2 ..."
+                        std::string title = runId + " — ";
+                        for (size_t i = 0; i < spec.steps.size(); ++i) {
+                            if (i) title += " ; ";
+                            std::string cmd = spec.steps[i].run;
+                            if (cmd.size() > 48)
+                                cmd = Utf8TrimTo(cmd, 48) + "…";
+                            title += cmd;
+                            if (title.size() > 200) {
+                                title = Utf8TrimTo(title, 200) + "…";
+                                break;
+                            }
+                        }
+                        const std::string esc = JsonEsc(title);
+                        std::string ev =
+                            "{\"topic\":\"agent.approval_request\","
+                            "\"request\":" + std::to_string(p.requestId) +
+                            ",\"tool\":\"orch_run\",\"kind\":\"orch_run\","
+                            "\"runId\":\"" + JsonEsc(runId) +
+                            "\",\"steps\":" + std::to_string(spec.steps.size()) +
+                            ",\"title\":\"" + esc + "\",\"ts\":" +
+                            std::to_string(
+                                static_cast<long long>(std::time(nullptr)) *
+                                1000) + "}";
+                        if (ev.size() > 4096) {
+                            reply = "{\"ok\":false,\"error\":\"approval_unavailable\"}";
+                        } else {
+                            pendingApprovals_.push_back(p);
+                            PushAgentEventJson(ev);
+                            replied = false;  // 승인 resolve가 응답
+                        }
+                    }
+                    break;
+                }
+                case AgentDecision::Deny:
+                default:
+                    reply = "{\"ok\":false,\"error\":\"permission_denied\"}";
+                    break;
             }
         }
     } else if (tool == "installed_list") {
@@ -3575,6 +3747,20 @@ void JKWindowServer::HandleAgentQuery(JKClientConnection& client,
                                                              : it->appToolArgs) +
                                     "}");
                             deferred = true;  // HandleToolResult가 응답한다
+                        }
+                    } else if (it->kind == "orch_run") {
+                        // [2026-12-19] orch_run 승인 해소 — 승인 시점 게이트
+                        // 재검사(files_access 선례) 후 워커 스레드로 파이프라인
+                        // 실행. 원 요청자 reply는 워커 완료 후 지연 회송
+                        // (deferred = 이번 루프에서 즉답하지 않는다).
+                        if (AgentToolAllowed("orch_run") ==
+                            AgentDecision::Deny) {
+                            result =
+                                "{\"ok\":false,\"error\":\"permission_denied\"}";
+                        } else {
+                            StartOrchRun(it->requesterId, it->queryId,
+                                         it->orchRunId, it->orchSpec);
+                            deferred = true;
                         }
                     } else {
                         result = "{\"ok\":true}";

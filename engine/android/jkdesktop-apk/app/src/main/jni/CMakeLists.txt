@@ -154,6 +154,7 @@ add_library(jkcore SHARED
     # docs/125 오케스트레이션 최소 코어 — JKSelfTest가 참조(APK 링크 누락 수형
     # 2026-12-16 릴리스 빌드 실측: undefined symbol jk::orch::ParseOrchSpec).
     ${ENG}/src/orch/JKOrchCore.cpp
+    ${ENG}/src/orch/JKOrchShell.cpp
     ${ENG}/src/JKVectorFont.cpp
     ${ENG}/src/script/JKScriptHost.cpp
     ${ENG}/src/script/JKScriptCanvas.cpp

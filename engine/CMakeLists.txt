@@ -286,6 +286,7 @@ add_library(jkcore STATIC
     src/apps/DaySummaryPrompt.cpp
     # 결정적 오케스트레이션 최소 코어(docs/107 §6 MVP, docs/125) — 순수 TU.
     src/orch/JKOrchCore.cpp
+    src/orch/JKOrchShell.cpp
     src/JKVectorFont.cpp
     src/script/JKScriptHost.cpp
     src/script/JKScriptCanvas.cpp

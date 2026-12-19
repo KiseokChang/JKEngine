@@ -395,6 +395,16 @@ static void HandleEvent(const jk::agent::AgentEvent& ev) {
             e.GetStr("title", title);
             ShowFilesApproval(tool, title, static_cast<uint32_t>(request));
             Log("[파일 요청] " + tool + " → " + title);
+        } else if (kind == "orch_run") {
+            // [2026-12-19] orch_run 승인 파킹 — title = "runId — cmd1 ; cmd2".
+            // 승인 시 서버가 워커 스레드로 파이프라인을 실행한다(지연 응답).
+            std::string title;
+            e.GetStr("title", title);
+            wchar_t buf[512];
+            _snwprintf_s(buf, _TRUNCATE, L"[오케스트레이션] %s 실행할까요?",
+                         jk::text::Utf8ToUtf16(title).c_str());
+            EnqueueApproval(static_cast<uint32_t>(request), buf);
+            Log("[오케스트레이션] " + title);
         } else if (kind == "app_tool") {
             // 앱 도구 허브 (스펙 2026-09-19-app-tool-hub §5 2단): 대상 창을
             // 정직하게 표기 — close_window 재용은 기만적이다(docs/56 레슨).

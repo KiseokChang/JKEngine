@@ -10065,8 +10065,9 @@ int RunAppSelfTest() {
         // permission_set = 유일한 고정(런타임 RMW 제외) 행 — WritePermissionsEntry
         // 출력 행수 = rows-1 계약의 근거.
         // [2026-12-18] day_summary_history·orch_status 행 추가로 44행.
-        check(rows == 44 && tools.size() == rows,
-              "108-3a 권한 매트릭스 44행·도구명 유일(신설 2종 포함)");
+        // [2026-12-19] orch_run 행 추가로 45행.
+        check(rows == 45 && tools.size() == rows,
+              "108-3a 권한 매트릭스 45행·도구명 유일(신설 3종 포함)");
         check(gatesOk && defltOk,
               "108-3b 게이트·기본값 어휘 = 폐집합(오타 즉시 적발)");
         check(fixedRows == 1,

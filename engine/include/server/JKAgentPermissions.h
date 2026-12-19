@@ -90,8 +90,12 @@ static const AgentPermRow kPermMatrix[] = {
     // 기본 ask — permissions.json의 app_tool.* 키가 이긴다).
     // [2026-12-18 docs/124 3순위] 하루 정리 이력 읽기(설정 앱 표시) — 읽기 전용.
     {"day_summary_history", "none", "allow"},
-    // [2026-12-18] 오케스트레이션 원장 조회(읽기 전용). 실행(orch_run)은 이월.
+    // [2026-12-18] 오케스트레이션 원장 조회(읽기 전용).
     {"orch_status", "none", "allow"},
+    // [2026-12-19] 오케스트레이션 파이프라인 실행 — 임의 셸 명령이라 ask 기본
+    // (승인 파킹 kind orch_run, 워커 스레드 지연 응답). 권한 파일 allow=무승인,
+    // deny=거부. docs/125 §6 이월 소각.
+    {"orch_run", "server", "ask"},
 };
 
 }  // namespace server

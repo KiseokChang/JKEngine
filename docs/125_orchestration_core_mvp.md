@@ -84,3 +84,29 @@
   배관 — 파이프라인은 임의 길이 명령이라 서버 루프에서 동기 실행하면 전체
   데스크톱이 멈춘다. app_tool의 `deferred`(HandleToolResult가 회송) 같은 지연
   응답 큐가 선행 조건.
+
+## 7. orch_run 구현 (2026-12-19 — §6 이월 소각)
+
+- **도구**: `{"tool":"orch_run","args":{"runId":"...","spec":{...}}}` —
+  `spec`은 `ParseOrchSpec` JSON 객체 원문(`GetObjRaw`). `bad_run_id` /
+  `bad_spec`는 즉답, 게이트는 `server/ask` 기본(`permissions.json`의
+  `orch_run` 값: allow=무승인, deny=거부).
+- **승인 페이로드**: kind `orch_run`으로 파킹. `agent.approval_request` 이벤트에
+  `runId`·`steps`(스텝 수)·`title`(runId + 스텝 명령 요약, 200B 상한, UTF-8
+  경계 절단)을 싣는다. jkchat 승인 스트립은 `[오케스트레이션] <title>`로 표시.
+  승인 시점에 게이트 재검사(files_access 선례) 후 실행.
+- **지연 응답 배관**: `DeferredReply` 큐(`deferredMutex_`)에 워커 스레드가 넣고
+  서버 루프 `ProcessPendingMessages`가 `FlushDeferredRepliesUnsafe`로 요청자
+  연결에 회송한다(연결 id 저장 — 포인터 금지). allow 경로도 동일하게
+  `replied=false` + 워커(서버 루프 비블록).
+- **실행기**: `MakeShellExecutor`(`include/orch/JKOrchShell.h`) — 스텝 `run`을
+  플랫폼 셸로 실행(Win: `cmd.exe /C`, posix: `/bin/sh -c`). stdout 캡처
+  (`maxOutputBytes` 초과 = 실패, 잘린 출력을 성공으로 위장하지 않음),
+  stderr는 배수만, 스텝당 120s 타임아웃 + `KILL_ON_JOB_CLOSE` 잡으로 명령
+  트리 킬. 성공 = 종료 코드 0.
+- **응답**: `{"ok":bool,"runId","resumed","ran","reused","failed_index",
+  "error"?,"summary"?}`. 워커는 `StateDir()/orch/<runId>.jsonl` 원장에 기록.
+  `Stop()`은 취소 신호 후 워커 join(수명 보장).
+- **검증**: 셀프테스트 1,195 PASS(108-3a 45행). 격리 서버 실동작 3경로 —
+  allow(지연 응답 ok·ran=2·원장), ask(approval_request 수신 → approve →
+  원 요청자에 지연 응답), deny(permission_denied).

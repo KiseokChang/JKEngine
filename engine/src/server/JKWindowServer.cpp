@@ -1326,6 +1326,18 @@ void JKWindowServer::Stop() {
         media_.reset();
     }
 
+    // [2026-12-19] orch_run 워커 종료 — 취소 신호로 실행 중 명령 트리를
+    // 킬하고 join한다(워커가 QueueDeferredReply로 this를 만지므로 join 전에
+    // 파괴되면 UAF).
+    if (orchCancel_) orchCancel_->store(true);
+    {
+        std::lock_guard<std::mutex> lock(orchWorkersMutex_);
+        for (auto& w : orchWorkers_) {
+            if (w.thread.joinable()) w.thread.join();
+        }
+        orchWorkers_.clear();
+    }
+
     if (audioThread_) {
         AudioCommand quitCmd{};
         quitCmd.type = AudioCommand::Type::Quit;
@@ -2881,6 +2893,10 @@ void JKWindowServer::ProcessPendingMessages() {
             ++it;
         }
     }
+
+    // [2026-12-19] orch_run 워커 스레드의 지연 응답 회송 — clientsMutex_
+    // 보유 경로(핫 패스 규약 준수). 큐가 비면 no-op.
+    FlushDeferredRepliesUnsafe();
 }
 
 // 타이틀 바 패스스루 선언 clamp (docs/67 단 2): 리사이즈 링(6px)과 닫기/최대화
@@ -4757,7 +4773,10 @@ AgentDecision JKWindowServer::AgentToolAllowed(const std::string& tool) const {
                              // §3.1): send_input도 파일값 "ask"를 Allow로
                              // 열화하지 않는다 — 도구 분기가 승인 파킹으로
                              // 소비(kPermMatrix "ask" 기본 행과 쌍).
-                             tool == "send_input");
+                             tool == "send_input" ||
+                             // [2026-12-19] orch_run도 파일값 "ask"를 Allow로
+                             // 열화하지 않는다 — 도구 분기가 승인 파킹으로 소비.
+                             tool == "orch_run");
     auto defaultDecision = [&]() -> AgentDecision {
         if (tool == "close_window") return AgentDecision::Deny;
         if (tool == "trust_request") return AgentDecision::Ask;
@@ -4767,6 +4786,8 @@ AgentDecision JKWindowServer::AgentToolAllowed(const std::string& tool) const {
         // 키 부재 기본도 ask — kPermMatrix "ask" 행과 정합(2026-09-21
         // 사용자 승인: 합성 입력은 승인 행위).
         if (tool == "send_input") return AgentDecision::Ask;
+        // [2026-12-19] orch_run은 임의 셸 명령 실행 — 기본 ask.
+        if (tool == "orch_run") return AgentDecision::Ask;
         return AgentDecision::Allow;
     };
     std::FILE* f = std::fopen(path.c_str(), "rb");
