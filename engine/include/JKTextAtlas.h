@@ -127,6 +127,26 @@ float LiveImGuiScale();     // ImGui 축(명시 없으면 1.0)
 // settings.json mtime/값 변화 감지. 변화 시 내부 배율 상태 갱신 후 true.
 bool PollDisplayScaleFile();
 
+// [2026-12-19 docs/130 §7] 창 기본 크기·고정 컬럼/레이아웃 폭의 배율 연동.
+// 순수 산출(셀프테스트 단정용): basePx × scale(범위 클램프 [1,3], 반올림).
+// ScaleUiPx/ScaleUiPxF는 이 프로세스의 ImGui 축 배율(LiveImGuiScale — 명시
+// 설정 없으면 1.0이라 기본 무변)을 곱한다 — 창 크기는 생성 시점 1회 적용.
+inline int ScaleUiPx(int basePx, float scale) {
+    if (basePx <= 0) return basePx;
+    if (scale < 1.0f) scale = 1.0f;
+    if (scale > 3.0f) scale = 3.0f;
+    return std::max(1, static_cast<int>(std::lround(
+                           static_cast<double>(basePx) * scale)));
+}
+inline float ScaleUiPxF(float basePx, float scale) {
+    if (basePx <= 0.0f) return basePx;
+    if (scale < 1.0f) scale = 1.0f;
+    if (scale > 3.0f) scale = 3.0f;
+    return basePx * scale;
+}
+int ScaleUiPx(int basePx);      // basePx × LiveImGuiScale()
+float ScaleUiPxF(float basePx);  // basePx × LiveImGuiScale()
+
 // 설정 진실원: settings.json `text.font_scale`(문자열 float)을 **직독**해
 // 산출한다(ResolveDesktopFontPath의 settings 직독 선례). 함수 로컬 static —
 // C++11 스레드 안전 초기화로 프로세스당 1회 산출. MeasureText가 static이라

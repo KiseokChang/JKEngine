@@ -55,7 +55,8 @@ ClientNotesApp::~ClientNotesApp() = default;
 
 void ClientNotesApp::OnInit() {
     auto main = std::make_unique<SetRoot>("Notes");
-    main->SetWindowRect(JKRect{ 0, 0, 760, 520 });
+    main->SetWindowRect(JKRect{ 0, 0, jk::text::ScaleUiPx(760),
+                                   jk::text::ScaleUiPx(520) });
     main->SetAttrFlags(WA_CHROMELESS);
     SetMainWindow(std::move(main));
 
@@ -259,8 +260,9 @@ void ClientNotesApp::BuildUi(int w, int h) {
 
     // 하단 상태줄.
     if (!status_.empty()) {
-        ImGui::SetNextWindowPos(ImVec2(0, (float)h - 24));
-        ImGui::SetNextWindowSize(ImVec2((float)w, 24));
+        const float statusH = jk::text::ScaleUiPxF(24.0f);
+        ImGui::SetNextWindowPos(ImVec2(0, (float)h - statusH));
+        ImGui::SetNextWindowSize(ImVec2((float)w, statusH));
         if (ImGui::Begin("##notestatus", nullptr,
                          ImGuiWindowFlags_NoDecoration |
                              ImGuiWindowFlags_NoMove)) {

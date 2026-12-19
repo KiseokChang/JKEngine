@@ -306,7 +306,8 @@ void ClientChatApp::SaveTurns() {
 
 void ClientChatApp::OnInit() {
     auto main = std::make_unique<SetRoot>("Chat");
-    main->SetWindowRect(JKRect{ 0, 0, 720, 540 });
+    main->SetWindowRect(JKRect{ 0, 0, jk::text::ScaleUiPx(720),
+                                   jk::text::ScaleUiPx(540) });
     main->SetAttrFlags(WA_CHROMELESS);
     SetMainWindow(std::move(main));
 
@@ -869,7 +870,7 @@ void ClientChatApp::BuildUi(int w, int h) {
         const char* sendLabel = koreanFont_ ? "전송" : "Send";
         const float rightW = ImGui::CalcTextSize(sendLabel).x +
                              ImGui::CalcTextSize(voiceLabel).x +
-                             2.0f * 24.0f +
+                             2.0f * jk::text::ScaleUiPxF(24.0f) +
                              2.0f * ImGui::GetStyle().ItemSpacing.x;
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - rightW);
         const bool enter = ImGui::InputText(

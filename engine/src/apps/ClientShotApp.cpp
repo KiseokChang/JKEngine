@@ -50,7 +50,8 @@ std::string ClientShotApp::ExeDir() {
 
 void ClientShotApp::OnInit() {
     auto main = std::make_unique<ShotRoot>("Screenshots");
-    main->SetWindowRect(JKRect{ 0, 0, 480, 420 });
+    main->SetWindowRect(JKRect{ 0, 0, jk::text::ScaleUiPx(480),
+                                   jk::text::ScaleUiPx(420) });
     main->SetAttrFlags(WA_CHROMELESS);
     SetMainWindow(std::move(main));
 

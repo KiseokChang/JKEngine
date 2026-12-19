@@ -225,6 +225,14 @@ float jk::text::LiveImGuiScale() {
     return g_scaleState.hasExplicit ? g_scaleState.explicitValue : 1.0f;
 }
 
+int jk::text::ScaleUiPx(int basePx) {
+    return jk::text::ScaleUiPx(basePx, jk::text::LiveImGuiScale());
+}
+
+float jk::text::ScaleUiPxF(float basePx) {
+    return jk::text::ScaleUiPxF(basePx, jk::text::LiveImGuiScale());
+}
+
 bool jk::text::PollDisplayScaleFile() {
     EnsureScaleState();
     const long long m = SettingsMtime(SettingsFilePath());

@@ -115,7 +115,8 @@ ClientFileDialogApp::~ClientFileDialogApp() = default;
 
 void ClientFileDialogApp::OnInit() {
     auto main = std::make_unique<FileDlgRoot>("파일 열기");
-    main->SetWindowRect(JKRect{ 0, 0, 560, 400 });
+    main->SetWindowRect(JKRect{ 0, 0, jk::text::ScaleUiPx(560),
+                                   jk::text::ScaleUiPx(400) });
     main->SetAttrFlags(WA_TITLEMOVEABLE);  // normal chrome, non-resizable —
                                            // the server close X resolves us too
     SetMainWindow(std::move(main));
@@ -238,7 +239,7 @@ void ClientFileDialogApp::BuildUi(int w, int h) {
         NavigateUp();
     }
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 90.0f);
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - jk::text::ScaleUiPxF(90.0f));
     const bool dirEnter = ImGui::InputText("##dir", dirBuf_, sizeof(dirBuf_),
                                            ImGuiInputTextFlags_EnterReturnsTrue);
     if (dirEnter) {
@@ -315,7 +316,7 @@ void ClientFileDialogApp::BuildUi(int w, int h) {
     ImGui::EndChild();
 
     // (3) filter combo + file-name edit (Enter = OK).
-    ImGui::SetNextItemWidth(220.0f);
+    ImGui::SetNextItemWidth(jk::text::ScaleUiPxF(220.0f));
     if (ImGui::BeginCombo("##filter", filterBuf_)) {
         for (const FilterChoice& choice : filterChoices_) {
             if (ImGui::Selectable(choice.label.c_str(),

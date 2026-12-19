@@ -4366,6 +4366,17 @@ int RunAppSelfTest() {
                       !jk::text::ParseDisplayScaleText("", &sc) &&
                       !jk::text::ParseDisplayScaleText("abc", &sc),
                   "2t-h 배율 파서 — 접미/범위 밖/빈값 거부");
+            // [2026-12-19 docs/130 §7] 창 기본 크기·고정 컬럼 폭 배율 산출 —
+            // 1.0 항등, 배율 곱(반올림), 범위 클램프 [1,3], 비양수 무변.
+            check(jk::text::ScaleUiPx(100, 1.0f) == 100 &&
+                      jk::text::ScaleUiPx(100, 1.5f) == 150 &&
+                      jk::text::ScaleUiPx(97, 1.25f) == 121 &&
+                      jk::text::ScaleUiPx(100, 0.5f) == 100 &&
+                      jk::text::ScaleUiPx(100, 5.0f) == 300 &&
+                      jk::text::ScaleUiPx(0, 2.0f) == 0 &&
+                      jk::text::ScaleUiPxF(120.0f, 1.5f) == 180.0f &&
+                      jk::text::ScaleUiPxF(0.0f, 2.0f) == 0.0f,
+                  "2t-i 배율 픽셀 산출 — 곱·반올림·클램프·비양수 무변");
         }
         // 3b) 크롬 타이틀 밴드 높이 산식 (T3 — 스펙 2026-10-09-phone-text-scale
         // 결정 1): 현행 상수 24 = 비트맵 셀 16 + 여백 8(4+4)의 합이라는 원문

@@ -466,7 +466,8 @@ ClientBrowserApp::~ClientBrowserApp() = default;
 
 void ClientBrowserApp::OnInit() {
     auto main = std::make_unique<BrowserRoot>("Browser");
-    main->SetWindowRect(JKRect{ 0, 0, 960, 640 });
+    main->SetWindowRect(JKRect{ 0, 0, jk::text::ScaleUiPx(960),
+                                   jk::text::ScaleUiPx(640) });
     main->SetAttrFlags(WA_CHROMELESS); // server close button only (docs/23 §9)
     SetMainWindow(std::move(main));
 
@@ -927,7 +928,8 @@ void ClientBrowserApp::BuildUi(int w, int h) {
 
     // -170 reserves the Go + Home + ★ widgets to the right (task 2 added ★;
     // the old -100 left it clipped past the bar's right edge).
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 170);
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x -
+                            jk::text::ScaleUiPxF(170.0f));
     // Hint carries the live page URL while the user hasn't typed anything —
     // the buffer stays user-owned (a hint is never written into urlBuf_).
     // The hint arg is a plain value, not a printf format string.

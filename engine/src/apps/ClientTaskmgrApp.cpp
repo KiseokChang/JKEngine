@@ -1,6 +1,7 @@
 // Task manager client (ImGui Phase 2, docs/23 §11.2): shell-protocol window
 // list + self-sampled per-process stats. See ClientTaskmgrApp.h.
 #include <apps/ClientTaskmgrApp.h>
+#include <JKTextAtlas.h>  // ScaleUiPx/ScaleUiPxF — 화면 배율(docs/130 §7)
 
 #include <apps/ClientIdlePolicy.h>
 #include <imgui_impl_jkwindow.h>
@@ -169,7 +170,8 @@ ClientTaskmgrApp::~ClientTaskmgrApp() = default;
 
 void ClientTaskmgrApp::OnInit() {
     auto main = std::make_unique<TaskmgrRoot>("Task Manager");
-    main->SetWindowRect(JKRect{ 0, 0, 900, 620 });
+    main->SetWindowRect(JKRect{ 0, 0, jk::text::ScaleUiPx(900),
+                                   jk::text::ScaleUiPx(620) });
     main->SetAttrFlags(WA_CHROMELESS); // server close button only
     SetMainWindow(std::move(main));
 
@@ -488,13 +490,13 @@ void ClientTaskmgrApp::BuildUi(int w, int h) {
             ImGui::TableSetupColumn("PID",
                                     ImGuiTableColumnFlags_WidthFixed |
                                         ImGuiTableColumnFlags_DefaultSort,
-                                    70.0f, 1);
+                                    jk::text::ScaleUiPxF(70.0f), 1);
             ImGui::TableSetupColumn("CPU %", ImGuiTableColumnFlags_WidthFixed,
-                                    80.0f, 2);
+                                    jk::text::ScaleUiPxF(80.0f), 2);
             ImGui::TableSetupColumn("Memory", ImGuiTableColumnFlags_WidthFixed,
-                                    100.0f, 3);
+                                    jk::text::ScaleUiPxF(100.0f), 3);
             ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthFixed,
-                                    110.0f, 4);
+                                    jk::text::ScaleUiPxF(110.0f), 4);
             ImGui::TableHeadersRow();
 
             // Server-driven sort: re-order the local rows_ copy.

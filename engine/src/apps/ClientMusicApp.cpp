@@ -366,7 +366,8 @@ std::string ClientMusicApp::ExeDir() {
 
 void ClientMusicApp::OnInit() {
     auto main = std::make_unique<MusicRoot>("Music");
-    main->SetWindowRect(JKRect{ 0, 0, 560, 520 });
+    main->SetWindowRect(JKRect{ 0, 0, jk::text::ScaleUiPx(560),
+                                   jk::text::ScaleUiPx(520) });
     main->SetAttrFlags(WA_CHROMELESS);
     SetMainWindow(std::move(main));
 
@@ -883,7 +884,7 @@ void ClientMusicApp::BuildFolderBrowser() {
     // 하위 폴더 목록 — 클릭 = 진입(T1 JoinDir 원문 소비). 목록 child는
     // 버튼행의 나머지 공간을 소비한다(고정 128 — 원존 높이 계약 유지: 위의
     // 행·버튼이 관측 전달 지대에 상시 산다).
-    if (ImGui::BeginChild("browselist", ImVec2(0, 128.0f),
+    if (ImGui::BeginChild("browselist", ImVec2(0, jk::text::ScaleUiPxF(128.0f)),
                           ImGuiChildFlags_Borders)) {
         const music::browse::DirPage page =
             music::browse::ListSubdirs(browseCwd_);
@@ -1464,7 +1465,7 @@ void ClientMusicApp::BuildUi(int w, int h) {
         // 이미 낸다(타이핑 = 활동 — 자연 귀결, 조작 없음). MatchFilter는
         // 빈 필터 = 전부 참(2m-d 계약)이라 그대로 소비 — D5 확장으로
         // 파일명+곡명+아티스트를 매치(#99 T2)라 힌트가 스코프를 말한다.
-        ImGui::SetNextItemWidth(170.0f);
+        ImGui::SetNextItemWidth(jk::text::ScaleUiPxF(170.0f));
         ImGui::InputTextWithHint("##filter", "곡명·아티스트 검색", filterBuf_,
                                  sizeof(filterBuf_));
         ImGui::SameLine();
@@ -1519,7 +1520,7 @@ void ClientMusicApp::BuildUi(int w, int h) {
             // 문서의 기존 항목도 보인다(보존-가시); 행 표기는 바이트 그대로,
             // 폰트가 깨는 것은 표기 한계 원장)+경로 Edit(공문자·기본 폴더
             // 가드 — DirAddManaged의 2검)+[추가].
-            if (ImGui::BeginChild("dirmg", ImVec2(0, 128.0f),
+            if (ImGui::BeginChild("dirmg", ImVec2(0, jk::text::ScaleUiPxF(128.0f)),
                                   ImGuiChildFlags_Borders)) {
                 ImGui::TextUnformatted(
                     "사용자 폴더 (settings music.dirs — 기본 폴더 제외)");
@@ -1551,7 +1552,7 @@ void ClientMusicApp::BuildUi(int w, int h) {
             }
             ImGui::EndChild();
             ImGui::SetNextItemWidth(
-                ImGui::GetContentRegionAvail().x - 64.0f);
+                ImGui::GetContentRegionAvail().x - jk::text::ScaleUiPxF(64.0f));
             ImGui::InputTextWithHint("##addir", "폴더 경로 (예: D:/음악)",
                                      dirPathBuf_, sizeof(dirPathBuf_));
             ImGui::SameLine();
@@ -1745,7 +1746,7 @@ void ClientMusicApp::BuildSpatialPanel() {
     // 위치 3조(스펙 §2 — 재생 중 활성) — 값 변화 시 set_position 1회(드래그 =
     // 입력 이벤트 자연 귀결, 더티 조작 없음).
     ImGui::BeginDisabled(!legState_.active);
-    ImGui::PushItemWidth(200.0f);
+    ImGui::PushItemWidth(jk::text::ScaleUiPxF(200.0f));
     if (ImGui::SliderFloat("방위각", &legAzimuth_, -180.0f, 180.0f, "%.0f°"))
         SpatialPositionChanged();
     if (ImGui::SliderFloat("거리", &legDistance_, 0.5f, 20.0f, "%.1f m"))
@@ -2135,10 +2136,15 @@ void ClientMusicApp::BuildTagEditPanel() {
     // 상자 −여유; 좊은 창(상자+입력이 못 들어가는 폭)은 미리보기 열 폐기(
     // 상자 0 — 입력이 전폭을 소유; degenerate 창의 방어선 — 압착 원장행).
     const float availX = ImGui::GetContentRegionAvail().x;
-    const float box = kCoverPreviewBox + 12.0f < availX
-                          ? static_cast<float>(kCoverPreviewBox)
-                          : 0.0f;
-    const float inputsW = availX - (box > 0 ? box + 12.0f : 0.0f);
+    const float box = jk::text::ScaleUiPxF(
+                          static_cast<float>(kCoverPreviewBox)) +
+                              jk::text::ScaleUiPxF(12.0f) <
+                          availX
+                      ? jk::text::ScaleUiPxF(
+                            static_cast<float>(kCoverPreviewBox))
+                      : 0.0f;
+    const float inputsW =
+        availX - (box > 0 ? box + jk::text::ScaleUiPxF(12.0f) : 0.0f);
     if (box > 0) {
         // 미리보기 상자 예약 — draw list 직접(행 썸네일과 같은 수형 — ImGui
         // Image의 커서 진행 회피). 좌표는 지금 cursor의 우측(세로 정렬).
@@ -2262,7 +2268,7 @@ void ClientMusicApp::BuildCoverPicker() {
         editPickOpen_ = false;
         pickCwd_.clear();
     }
-    if (ImGui::BeginChild("coverpick", ImVec2(0, 128.0f),
+    if (ImGui::BeginChild("coverpick", ImVec2(0, jk::text::ScaleUiPxF(128.0f)),
                           ImGuiChildFlags_Borders)) {
         const music::browse::DirPage page = music::browse::ListSubdirs(pickCwd_);
         const std::vector<std::string> files = ListCoverFiles(pickCwd_);
@@ -2344,7 +2350,7 @@ void ClientMusicApp::BuildTrackTable() {
         // draw list 직접(Dummy로 진행) — 컬은 갤러리 fix r2 수형(clip rect
         // 교차 행만 요청 — 컬 없는 전수 요청은 LRU 촬영 잠금의 진원).
         ImGui::TableSetupColumn("커버", ImGuiTableColumnFlags_WidthFixed,
-                                40.0f);
+                                jk::text::ScaleUiPxF(40.0f));
         ImGui::TableSetupColumn("곡명", ImGuiTableColumnFlags_WidthStretch,
                                 2.0f);  // "곡명 (아티스트)" 합성 — 주 가독 열
         ImGui::TableSetupColumn("앨범", ImGuiTableColumnFlags_WidthStretch,
@@ -2354,17 +2360,17 @@ void ClientMusicApp::BuildTrackTable() {
         // — 앨범을 stretch로 풀어 곡명 2/3·앨범 1/3 배분. fixed 자리는 원존
         // 크기/수정/spatial 3열+(T3) 커버·편집 2열.)
         ImGui::TableSetupColumn("크기", ImGuiTableColumnFlags_WidthFixed,
-                                84.0f);
+                                jk::text::ScaleUiPxF(84.0f));
         ImGui::TableSetupColumn("수정", ImGuiTableColumnFlags_WidthFixed,
-                                140.0f);
+                                jk::text::ScaleUiPxF(140.0f));
         // 편집(T3 — 스펙 §3 행 [편집] 버튼 열): 태그 쓰기 지원 확장자 행만
         // 발사 가능(정직 표기 — TagWritableExt; m4a/aac/wma = "-").
         ImGui::TableSetupColumn("편집", ImGuiTableColumnFlags_WidthFixed,
-                                56.0f);
+                                jk::text::ScaleUiPxF(56.0f));
         // spatial(T2 — 행별 [spatial] 버튼 열, 원존 무변조): 지원 행만 발사
         // 가능. 버튼은 표기 계층(T1 순수 부품)이라 env 무관 그려진다.
         ImGui::TableSetupColumn("spatial", ImGuiTableColumnFlags_WidthFixed,
-                                74.0f);
+                                jk::text::ScaleUiPxF(74.0f));
         ImGui::TableHeadersRow();
         ImDrawList* tableDl = ImGui::GetWindowDrawList();
         for (size_t r = 0; r < tracks_.size(); ++r) {

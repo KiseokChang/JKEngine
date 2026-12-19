@@ -3,6 +3,7 @@
 // file_open query over its own window connection.
 #include <apps/JKAppModule.h>
 #include <apps/ClientFileDialogApp.h>
+#include <JKTextAtlas.h>  // ScaleUiPx — 창 기본 크기 배율(docs/130 §7)
 
 JKAPP_EXPORT const jk::JKAppMeta* jk_app_meta() {
     static const jk::JKAppMeta meta{ "filedlg", "파일 열기", 560, 400 };
@@ -12,7 +13,8 @@ JKAPP_EXPORT const jk::JKAppMeta* jk_app_meta() {
 JKAPP_EXPORT int jk_app_run_client(const char* pipeName) {
     const jk::JKAppMeta* meta = jk_app_meta();
     jk::ClientFileDialogApp app;
-    if (!app.Init(meta->title, meta->width, meta->height, pipeName)) {
+    if (!app.Init(meta->title, jk::text::ScaleUiPx(meta->width),
+                  jk::text::ScaleUiPx(meta->height), pipeName)) {
         return 1;
     }
     const int rc = app.Run();

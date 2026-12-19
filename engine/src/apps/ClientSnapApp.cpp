@@ -43,7 +43,8 @@ void ClientSnapApp::OnInit() {
     auto main = std::make_unique<SnapRoot>("Region Capture");
     // Placeholder rect — the server resizes the surface to the output size
     // on spawn (JKWindowServer spawn placement, kCaptureOverlayTitle hook).
-    main->SetWindowRect(JKRect{ 0, 0, 800, 600 });
+    main->SetWindowRect(JKRect{ 0, 0, jk::text::ScaleUiPx(800),
+                                   jk::text::ScaleUiPx(600) });
     main->SetAttrFlags(WA_CHROMELESS);
     SetMainWindow(std::move(main));
 

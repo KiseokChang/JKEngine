@@ -54,7 +54,8 @@ ClientLibraryApp::~ClientLibraryApp() = default;
 
 void ClientLibraryApp::OnInit() {
     auto main = std::make_unique<SetRoot>("Library");
-    main->SetWindowRect(JKRect{ 0, 0, 920, 640 });
+    main->SetWindowRect(JKRect{ 0, 0, jk::text::ScaleUiPx(920),
+                                   jk::text::ScaleUiPx(640) });
     main->SetAttrFlags(WA_CHROMELESS);
     SetMainWindow(std::move(main));
 
@@ -262,7 +263,7 @@ void ClientLibraryApp::BuildUi(int w, int h) {
     // (T3 fix r1: 고정 30 → 밴드 산식 진실원; s=1.0 등호 30).
     const float topY = static_cast<float>(jk::text::AppContentTopOffset());
     const float bodyH = static_cast<float>(h) - topY;
-    const float listW = 600.0f;   // 920 서피스 기준 좌 600 / 우 320
+    const float listW = jk::text::ScaleUiPxF(600.0f);  // 920 서피스 기준 좌 600/우 320
 
     // ---- 좌: 라이브러리 목록 ----
     ImGui::SetNextWindowPos(ImVec2(0, topY));
@@ -317,7 +318,8 @@ void ClientLibraryApp::BuildUi(int w, int h) {
                                      ImGuiTableFlags_RowBg |
                                      ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn(koreanFont_ ? "아이콘" : "icon",
-                                ImGuiTableColumnFlags_WidthFixed, 42.0f);
+                                ImGuiTableColumnFlags_WidthFixed,
+                                jk::text::ScaleUiPxF(42.0f));
         ImGui::TableSetupColumn(koreanFont_ ? "이름" : "name");
         ImGui::TableSetupColumn("title");
         ImGui::TableSetupColumn(koreanFont_ ? "출처" : "source");

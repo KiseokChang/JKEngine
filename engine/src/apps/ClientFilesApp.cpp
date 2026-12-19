@@ -69,7 +69,8 @@ ClientFilesApp::~ClientFilesApp() = default;
 
 void ClientFilesApp::OnInit() {
     auto main = std::make_unique<SetRoot>("Files");
-    main->SetWindowRect(JKRect{ 0, 0, 860, 560 });
+    main->SetWindowRect(JKRect{ 0, 0, jk::text::ScaleUiPx(860),
+                                   jk::text::ScaleUiPx(560) });
     main->SetAttrFlags(WA_CHROMELESS);
     SetMainWindow(std::move(main));
 
@@ -277,9 +278,11 @@ void ClientFilesApp::BuildUi(int w, int h) {
     // (T3 fix r1: 고정 30 → 밴드 산식 진실원; s=1.0 등호 30). 감사 패널은
     // 하단 24px 상태줄 위(140px) — 브라우저/미리보기 영역은 그 사이.
     const float top = static_cast<float>(jk::text::AppContentTopOffset());
-    const float bottomPanel = 130.0f;
-    const float bodyH = (float)h - top - bottomPanel - 24.0f;
-    const int leftW = 360;
+    // [2026-12-19 docs/130 §7] 고정 픽셀 폭·높이 = 화면 배율 연동(미설정 1.0).
+    const float bottomPanel = jk::text::ScaleUiPxF(130.0f);
+    const float statusH = jk::text::ScaleUiPxF(24.0f);
+    const float bodyH = (float)h - top - bottomPanel - statusH;
+    const int leftW = jk::text::ScaleUiPx(360);
 
     ImGui::SetNextWindowPos(ImVec2(0, top));
     ImGui::SetNextWindowSize(ImVec2((float)w, bodyH));
@@ -294,8 +297,8 @@ void ClientFilesApp::BuildUi(int w, int h) {
 
     // 하단 상태줄.
     if (!status_.empty()) {
-        ImGui::SetNextWindowPos(ImVec2(0, (float)h - 24));
-        ImGui::SetNextWindowSize(ImVec2((float)w, 24));
+        ImGui::SetNextWindowPos(ImVec2(0, (float)h - statusH));
+        ImGui::SetNextWindowSize(ImVec2((float)w, statusH));
         if (ImGui::Begin("##filestatus", nullptr,
                          ImGuiWindowFlags_NoDecoration |
                              ImGuiWindowFlags_NoMove)) {
@@ -438,8 +441,10 @@ void ClientFilesApp::BuildPreview() {
 void ClientFilesApp::BuildAuditPanel(int w, int h) {
     // 하단 패널: 에이전트 파일 접근 최근 행(files_audit) — 수동 새로고침
     // (스펙 §2.3 — 폴링 없음; receipts가 단일 감사원).
-    ImGui::SetNextWindowPos(ImVec2(0, (float)h - 178.0f));
-    ImGui::SetNextWindowSize(ImVec2((float)w, 154.0f));
+    const float auditH = jk::text::ScaleUiPxF(154.0f);
+    const float statusH = jk::text::ScaleUiPxF(24.0f);
+    ImGui::SetNextWindowPos(ImVec2(0, (float)h - auditH - statusH));
+    ImGui::SetNextWindowSize(ImVec2((float)w, auditH));
     ImGui::Begin("##fileaudit", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove);
     ImGui::TextUnformatted(koreanFont_ ? "에이전트 파일 접근 (최근)" :

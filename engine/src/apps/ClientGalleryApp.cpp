@@ -153,7 +153,8 @@ ClientGalleryApp::~ClientGalleryApp() { StopThumbWorker(); }
 
 void ClientGalleryApp::OnInit() {
     auto main = std::make_unique<GalleryRoot>("Gallery");
-    main->SetWindowRect(JKRect{0, 0, 720, 560});
+    main->SetWindowRect(JKRect{ 0, 0, jk::text::ScaleUiPx(720),
+                                   jk::text::ScaleUiPx(560) });
     main->SetAttrFlags(WA_CHROMELESS);
     SetMainWindow(std::move(main));
 
@@ -975,29 +976,34 @@ void ClientGalleryApp::BuildTopBar(int /*w*/) {
     chip("휴지통", Filter::Trash);
 
     // 선택 토글 + 폴더 — 우측 정렬(선택은 폴더 왼쪽).
-    const float btnW = 64.0f;
-    const float gap = 8.0f;
-    const float folderX = ImGui::GetWindowSize().x - 12.0f - btnW;
+    const float btnW = jk::text::ScaleUiPxF(64.0f);
+    const float gap = jk::text::ScaleUiPxF(8.0f);
+    const float folderX =
+        ImGui::GetWindowSize().x - jk::text::ScaleUiPxF(12.0f) - btnW;
     const float selectX = folderX - gap - btnW;
-    const float btnY = ImGui::GetCursorScreenPos().y + 6.0f;
+    const float btnY =
+        ImGui::GetCursorScreenPos().y + jk::text::ScaleUiPxF(6.0f);
     ImGui::SameLine(selectX);
     ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, btnY));
     if (ImGui::Button(selectionMode_ ? "취소" : "선택",
-                       ImVec2(btnW, 32.0f))) {
+                       ImVec2(btnW, jk::text::ScaleUiPxF(32.0f)))) {
         selectionMode_ = !selectionMode_;
         ClearSelection();
         ClearConfirm();
     }
     ImGui::SameLine(folderX);
     ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, btnY));
-    if (ImGui::Button("폴더", ImVec2(btnW, 32.0f))) openFolderPopup_ = true;
+    if (ImGui::Button("폴더", ImVec2(btnW, jk::text::ScaleUiPxF(32.0f)))) openFolderPopup_ = true;
 
     // 검색 행(칩 아래) — 파일명·경로 토큰 AND. 편집 = 350ms 디바운스,
     // Enter = 즉시. 적용된 검색어가 있으면 결과 수 + [지우기].
     ImGui::SetCursorPos(ImVec2(12.0f, ImGui::GetCursorPosY() + 6.0f));
     const float availW = ImGui::GetContentRegionAvail().x;
-    const float searchW = std::min(320.0f, availW - 150.0f);
-    ImGui::SetNextItemWidth(searchW > 80.0f ? searchW : 80.0f);
+    const float searchW = std::min(jk::text::ScaleUiPxF(320.0f),
+                                   availW - jk::text::ScaleUiPxF(150.0f));
+    ImGui::SetNextItemWidth(searchW > jk::text::ScaleUiPxF(80.0f)
+                                ? searchW
+                                : jk::text::ScaleUiPxF(80.0f));
     const bool edited = ImGui::InputTextWithHint(
         "##gsearch", "파일명·경로 검색", searchBuf_, sizeof(searchBuf_));
     if (edited) {
@@ -1030,7 +1036,7 @@ void ClientGalleryApp::BuildFolderPopup() {
 
     ImGui::TextUnformatted("사진 폴더");
     ImGui::Separator();
-    ImGui::SetNextItemWidth(320.0f);
+    ImGui::SetNextItemWidth(jk::text::ScaleUiPxF(320.0f));
     ImGui::InputTextWithHint("##gdir", "사진 폴더 경로 (/sdcard/DCIM 등)",
                              dirBuf_, sizeof(dirBuf_));
     ImGui::SameLine();

@@ -2264,7 +2264,8 @@ void ClientVPlayerApp::PlayerCoreDeleter::operator()(PlayerCore* p) const noexce
 
 void ClientVPlayerApp::OnInit() {
     auto main = std::make_unique<VPlayerRoot>("Video Player");
-    main->SetWindowRect(JKRect{ 0, 0, 960, 640 });
+    main->SetWindowRect(JKRect{ 0, 0, jk::text::ScaleUiPx(960),
+                                   jk::text::ScaleUiPx(640) });
     main->SetAttrFlags(WA_CHROMELESS); // server close button only (docs/23 §9)
     SetMainWindow(std::move(main));
 
@@ -2721,7 +2722,7 @@ void ClientVPlayerApp::TheaterUi(int w, int h) {
     if (!seekingUi_)
         seekUi_ = (float)st.pos;
     const float dur = (float)(st.dur > 0 ? st.dur : 1.0);
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 320.0f);
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - jk::text::ScaleUiPxF(320.0f));
     ImGui::SliderFloat("##fsseek", &seekUi_, 0.0f, dur, "");
     if (ImGui::IsItemActivated())
         seekingUi_ = true;
@@ -2739,7 +2740,7 @@ void ClientVPlayerApp::TheaterUi(int w, int h) {
     ImGui::Text("%s / %s", tbuf, dbuf);
     ImGui::SameLine();
     float vol = st.vol;
-    ImGui::SetNextItemWidth(110.0f);
+    ImGui::SetNextItemWidth(jk::text::ScaleUiPxF(110.0f));
     if (ImGui::SliderFloat("##fsvol", &vol, 0.0f, 1.0f, "vol %.2f"))
         p->SetVolume(vol);
     ImGui::SameLine();
@@ -3018,7 +3019,7 @@ void ClientVPlayerApp::BuildUi(int w, int h) {
     ImGui::SetCursorPosY(static_cast<float>(jk::text::AppContentTopOffset()));
 
     // Path row + Open + "열기..." (file_open picker, agent channel).
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 170);
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - jk::text::ScaleUiPxF(170.0f));
     ImGui::InputTextWithHint("##path", "미디어 파일 경로 (mp4 / mkv / wav ...)",
                              pathBuf_, sizeof(pathBuf_));
     ImGui::SameLine();
@@ -3089,7 +3090,7 @@ void ClientVPlayerApp::BuildUi(int w, int h) {
         seekUi_ = (float)st.pos;
     const float dur = (float)(st.dur > 0 ? st.dur : 1.0);
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 160);
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - jk::text::ScaleUiPxF(160.0f));
     ImGui::SliderFloat("##seek", &seekUi_, 0.0f, dur, "");
     if (ImGui::IsItemActivated())
         seekingUi_ = true;
@@ -3112,14 +3113,14 @@ void ClientVPlayerApp::BuildUi(int w, int h) {
 
     ImGui::SameLine();
     float vol = st.vol;
-    ImGui::SetNextItemWidth(120);
+    ImGui::SetNextItemWidth(jk::text::ScaleUiPxF(120.0f));
     if (ImGui::SliderFloat("##vol", &vol, 0.0f, 1.0f, "vol %.2f"))
         p->SetVolume(vol);
 
     // Manual A/V offset (user request): positive = audio later relative to
     // video. Pure display-gate shift — see SyncVideoTexture.
     float avd = p->avDelay.load(std::memory_order_relaxed);
-    ImGui::SetNextItemWidth(160);
+    ImGui::SetNextItemWidth(jk::text::ScaleUiPxF(160.0f));
     if (ImGui::SliderFloat("##avsync", &avd, -1.0f, 1.0f, "A/V sync %+.2f s"))
         p->SetAvDelay(avd);
     ImGui::SameLine();

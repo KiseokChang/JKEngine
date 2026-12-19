@@ -1,4 +1,5 @@
 #include <apps/ClientImGuiDemoApp.h>
+#include <JKTextAtlas.h>  // ScaleUiPx/ScaleUiPxF — 화면 배율(docs/130 §7)
 
 #include <imgui_impl_jkwindow.h>
 #include <imgui_memory_editor.h>
@@ -44,7 +45,8 @@ ClientImGuiDemoApp::~ClientImGuiDemoApp() = default;
 
 void ClientImGuiDemoApp::OnInit() {
     auto main = std::make_unique<ImGuiDemoRoot>("Dear ImGui Demo");
-    main->SetWindowRect(JKRect{ 0, 0, 1024, 720 });
+    main->SetWindowRect(JKRect{ 0, 0, jk::text::ScaleUiPx(1024),
+                                   jk::text::ScaleUiPx(720) });
     main->SetAttrFlags(WA_CHROMELESS); // server close button only (docs/23 §9)
     SetMainWindow(std::move(main));
 

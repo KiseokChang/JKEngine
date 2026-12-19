@@ -5,6 +5,7 @@
 // host exe — see third_party/cef/README.md.
 #include <apps/JKAppModule.h>
 #include <apps/ClientBrowserApp.h>
+#include <JKTextAtlas.h>  // ScaleUiPx — 창 기본 크기 배율(docs/130 §7)
 
 JKAPP_EXPORT const jk::JKAppMeta* jk_app_meta() {
     static const jk::JKAppMeta meta{ "browser", "브라우저", 960, 640 };
@@ -14,7 +15,8 @@ JKAPP_EXPORT const jk::JKAppMeta* jk_app_meta() {
 JKAPP_EXPORT int jk_app_run_client(const char* pipeName) {
     const jk::JKAppMeta* meta = jk_app_meta();
     jk::ClientBrowserApp app;
-    if (!app.Init(meta->title, meta->width, meta->height, pipeName)) {
+    if (!app.Init(meta->title, jk::text::ScaleUiPx(meta->width),
+                  jk::text::ScaleUiPx(meta->height), pipeName)) {
         return 1;
     }
     return app.Run();

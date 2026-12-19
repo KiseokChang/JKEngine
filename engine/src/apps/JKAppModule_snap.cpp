@@ -4,6 +4,7 @@
 // the server resizes the surface to the full desktop on spawn.
 #include <apps/JKAppModule.h>
 #include <apps/ClientSnapApp.h>
+#include <JKTextAtlas.h>  // ScaleUiPx — 창 기본 크기 배율(docs/130 §7)
 
 JKAPP_EXPORT const jk::JKAppMeta* jk_app_meta() {
     // Title must stay in sync with kCaptureOverlayTitle (JKCompositor.h) —
@@ -15,7 +16,8 @@ JKAPP_EXPORT const jk::JKAppMeta* jk_app_meta() {
 JKAPP_EXPORT int jk_app_run_client(const char* pipeName) {
     const jk::JKAppMeta* meta = jk_app_meta();
     jk::ClientSnapApp app;
-    if (!app.Init(meta->title, meta->width, meta->height, pipeName)) {
+    if (!app.Init(meta->title, jk::text::ScaleUiPx(meta->width),
+                  jk::text::ScaleUiPx(meta->height), pipeName)) {
         return 1;
     }
     return app.Run();

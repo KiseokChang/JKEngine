@@ -3,6 +3,7 @@
 // 16 ms timer re-arms the frame gate, every event is fed to the ImGui
 // backend before NewFrame, the root paints the dark clear color.
 #include <apps/ClientPaletteApp.h>
+#include <JKTextAtlas.h>  // ScaleUiPx/ScaleUiPxF — 화면 배율(docs/130 §7)
 #include <text/JKTextUtil.h>  // Trim 정본(docs/106 §2-5)
 #include <json/JKJson.h>
 
@@ -39,7 +40,8 @@ ClientPaletteApp::~ClientPaletteApp() = default;
 
 void ClientPaletteApp::OnInit() {
     auto main = std::make_unique<PaletteRoot>("Command Palette");
-    main->SetWindowRect(JKRect{ 0, 0, 520, 360 });
+    main->SetWindowRect(JKRect{ 0, 0, jk::text::ScaleUiPx(520),
+                                   jk::text::ScaleUiPx(360) });
     main->SetAttrFlags(WA_CHROMELESS);
     SetMainWindow(std::move(main));
 

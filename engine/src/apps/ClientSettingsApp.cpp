@@ -44,7 +44,8 @@ ClientSettingsApp::~ClientSettingsApp() = default;
 
 void ClientSettingsApp::OnInit() {
     auto main = std::make_unique<SetRoot>("Settings");
-    main->SetWindowRect(JKRect{ 0, 0, 900, 620 });
+    main->SetWindowRect(JKRect{ 0, 0, jk::text::ScaleUiPx(900),
+                                   jk::text::ScaleUiPx(620) });
     main->SetAttrFlags(WA_CHROMELESS);
     SetMainWindow(std::move(main));
 
@@ -372,7 +373,7 @@ void ClientSettingsApp::BuildUi(int w, int h) {
         const int idle =
             std::atoi(KvStr("idle_minutes", "30").c_str());
         int idleTemp = idle;
-        ImGui::SetNextItemWidth(120);
+        ImGui::SetNextItemWidth(jk::text::ScaleUiPxF(120.0f));
         if (ImGui::InputInt(koreanFont_ ? "유휴 임계(분)" : "idle minutes",
                             &idleTemp) && idleTemp >= 0 && idleTemp != idle) {
             SendQuery("settings_set",
@@ -537,7 +538,7 @@ void ClientSettingsApp::BuildUi(int w, int h) {
         }
         const char* labels[] = { zeroLabel, "7", "30", "90", "365" };
         const bool unmatched = cur > 0 && retentionSel_ == 0;
-        ImGui::SetNextItemWidth(160);
+        ImGui::SetNextItemWidth(jk::text::ScaleUiPxF(160.0f));
         if (ImGui::Combo(koreanFont_ ? "receipt 보존" : "receipt retention",
                          &retentionSel_, labels, 5)) {
             // 무기한(0)은 set 불가(§2.2) — 현재값이 무기한이면 콤보는 표시만.
@@ -561,7 +562,7 @@ void ClientSettingsApp::BuildUi(int w, int h) {
     ImGui::Separator();
     {
         static char layoutName[64] = "";
-        ImGui::SetNextItemWidth(180);
+        ImGui::SetNextItemWidth(jk::text::ScaleUiPxF(180.0f));
         ImGui::InputText(koreanFont_ ? "레이아웃 이름" : "layout name",
                          layoutName, sizeof(layoutName));
         if (ImGui::Button(koreanFont_ ? "저장" : "save") && layoutName[0]) {
@@ -659,7 +660,7 @@ void ClientSettingsApp::BuildUi(int w, int h) {
                           (mute ? "1" : "0") + "}",
                       Query::Set, "audio_master_mute");
         }
-        ImGui::SetNextItemWidth(220);
+        ImGui::SetNextItemWidth(jk::text::ScaleUiPxF(220.0f));
         if (ImGui::SliderInt(koreanFont_ ? "볼륨" : "volume", &volumeTemp_, 0,
                              100)) {
             volumeDragging_ = true;   // 커밋-on-release: 드래그 중엔 set 안 함

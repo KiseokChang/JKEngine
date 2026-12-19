@@ -2,6 +2,7 @@
 // 데스크톱 우상단 대형 시계 위젯을 없애고 시간 표시를 앱 창 하나로 모은다.
 // 서버 도구 접촉 0 — 시간·날짜만 그리는 순수 클라이언트.
 #include <apps/ClientClockApp.h>
+#include <JKTextAtlas.h>  // ScaleUiPx/ScaleUiPxF — 화면 배율(docs/130 §7)
 #include <text/JKImGuiFont.h>  // ImGui 한글 폰트 정본
 
 #include <client/JKClientSurface.h>
@@ -35,7 +36,8 @@ ClientClockApp::~ClientClockApp() = default;
 
 void ClientClockApp::OnInit() {
     auto main = std::make_unique<ClockRoot>("시계");
-    main->SetWindowRect(JKRect{ 0, 0, 420, 260 });
+    main->SetWindowRect(JKRect{ 0, 0, jk::text::ScaleUiPx(420),
+                                   jk::text::ScaleUiPx(260) });
     main->SetAttrFlags(WA_CHROMELESS);
     SetMainWindow(std::move(main));
 

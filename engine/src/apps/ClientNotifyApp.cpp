@@ -42,7 +42,8 @@ ClientNotifyApp::~ClientNotifyApp() = default;
 
 void ClientNotifyApp::OnInit() {
     auto main = std::make_unique<NotifyRoot>("Notifications");
-    main->SetWindowRect(JKRect{ 0, 0, 420, 560 });
+    main->SetWindowRect(JKRect{ 0, 0, jk::text::ScaleUiPx(420),
+                                   jk::text::ScaleUiPx(560) });
     main->SetAttrFlags(WA_CHROMELESS);
     SetMainWindow(std::move(main));
 

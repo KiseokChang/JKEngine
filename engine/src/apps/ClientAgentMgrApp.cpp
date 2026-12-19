@@ -39,7 +39,8 @@ ClientAgentMgrApp::~ClientAgentMgrApp() = default;
 
 void ClientAgentMgrApp::OnInit() {
     auto main = std::make_unique<MgrRoot>("Agent Manager");
-    main->SetWindowRect(JKRect{ 0, 0, 560, 640 });
+    main->SetWindowRect(JKRect{ 0, 0, jk::text::ScaleUiPx(560),
+                                   jk::text::ScaleUiPx(640) });
     main->SetAttrFlags(WA_CHROMELESS);
     SetMainWindow(std::move(main));
 

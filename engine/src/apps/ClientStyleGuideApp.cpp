@@ -7,6 +7,7 @@
 //  - 대비(WCAG)를 계산해 PASS/FAIL을 표시한다 · 색을 눈으로만 고르지 않게.
 // 출하 앱이 아니라 개발자 토글로만 노출된다(런처 kDevOnlyApps).
 #include <apps/ClientStyleGuideApp.h>
+#include <JKTextAtlas.h>  // ScaleUiPx/ScaleUiPxF — 화면 배율(docs/130 §7)
 
 #include <imgui_impl_jkwindow.h>
 #include <text/JKImGuiFont.h>
@@ -81,7 +82,8 @@ ClientStyleGuideApp::~ClientStyleGuideApp() = default;
 
 void ClientStyleGuideApp::OnInit() {
     auto main = std::make_unique<StyleGuideRoot>("UI Kit");
-    main->SetWindowRect(JKRect{ 0, 0, 1000, 700 });
+    main->SetWindowRect(JKRect{ 0, 0, jk::text::ScaleUiPx(1000),
+                                   jk::text::ScaleUiPx(700) });
     main->SetAttrFlags(WA_CHROMELESS);  // 서버 크롬(최소화/닫기)만
     SetMainWindow(std::move(main));
 
