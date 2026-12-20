@@ -88,6 +88,15 @@ void ClientClockApp::BuildUi(int w, int h) {
     const float pad = jk::text::ScaleUiPxF(14.0f);
     const float gap = jk::text::ScaleUiPxF(8.0f);
     const float btnH = jk::text::ScaleUiPxF(40.0f);
+    // [2026-12-20] 비활성 탭 면 = 표면에서 파생(light/classic에서 widgetFace가
+    // 표면과 같아 버튼이 안 보이는 것 방지) + 1px 테두리.
+    const bool darkBg = (t.windowClientBg.r + t.windowClientBg.g +
+                         t.windowClientBg.b) < 384;
+    const SDL_Color tabFill = darkBg ? theme::Lighten(t.windowClientBg, 0.10f)
+                                     : theme::Lighten(t.windowClientBg, -0.07f);
+    const SDL_Color tabBorder = theme::Lighten(tabFill, darkBg ? 0.18f : -0.20f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+    ImGui::PushStyleColor(ImGuiCol_Border, theme::ToImVec4(tabBorder));
 
     // [2026-12-20 폰 육안 검토] 탭 3종 — 활성 표시를 대괄호 문자열("[시계]")
     // 에서 선택 토큰 스타일로 교체(문구가 상태에 따라 바뀌는 불합리 소각).
@@ -97,7 +106,7 @@ void ClientClockApp::BuildUi(int w, int h) {
         const bool active = tab_ == i;
         const ImVec2 tsz = ImGui::CalcTextSize(kTabs[i]);
         const float bw = tsz.x + jk::text::ScaleUiPxF(28.0f);
-        const SDL_Color fill = active ? t.selectionBg : t.widgetFace;
+        const SDL_Color fill = active ? t.selectionBg : tabFill;
         const SDL_Color fg = active ? t.selectionText : t.widgetText;
         ImGui::SetCursorScreenPos(ImVec2(tx, pad));
         ImGui::PushID(i);
@@ -123,12 +132,16 @@ void ClientClockApp::BuildUi(int w, int h) {
     ImGui::SetCursorScreenPos(ImVec2(pad, contentTop));
     if (tab_ == 1) {
         BuildTimerTab(w);
+        ImGui::PopStyleColor(1);
+        ImGui::PopStyleVar(1);
         ImGui::End();
         ImGui::PopStyleVar(2);
         return;
     }
     if (tab_ == 2) {
         BuildStopwatchTab(w);
+        ImGui::PopStyleColor(1);
+        ImGui::PopStyleVar(1);
         ImGui::End();
         ImGui::PopStyleVar(2);
         return;
@@ -181,6 +194,8 @@ void ClientClockApp::BuildUi(int w, int h) {
                 IM_COL32(t.widgetText.r, t.widgetText.g, t.widgetText.b, 160),
                 sec);
 
+    ImGui::PopStyleColor(1);
+    ImGui::PopStyleVar(1);
     ImGui::End();
     ImGui::PopStyleVar(2);
 }

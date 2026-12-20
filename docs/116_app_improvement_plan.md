@@ -334,3 +334,15 @@ Focus(리모컨): 2px 링, 방향키 이동, Enter=활성
   후 작업 영역(화면 − 셸 예약) 안으로 레이어 위치 클램프(PC 검증: 1000x2000
   리사이즈 → x=280·y=0). `window_move`의 화면 밖 허용(Windows 동작)은 유지.
 - 셀프테스트 1,207 PASS 0 failure.
+
+### 17.2 classic/light 테마 버튼 어포던스 + 스타일 스택 순서 (2026-12-20)
+
+- release_15 폰 `/shot`: 테트리스 창이 작업 영역 안에 들어와 하단 조작 버튼까지
+  표시 확인(리사이즈 클램프 수형). 다만 classic 테마에서 `widgetFace ==
+  appClearBg`(둘 다 192회색 / light 둘 다 240)라 비활성 버튼 면이 배경에 묻혀
+  텍스트만 떠 보임 → 지뢰찾기·테트리스·시계 버튼을 **카드/표면 파생 면 + 1px
+  테두리**(FrameBorderSize)로 보강(classic 캡처로 확인).
+- 함정: ImGui 스타일 스택 팝은 `End()` **앞**에(post-Begin 푸시) — Begin 이전
+  푸시(WindowPadding/BorderSize)는 End 뒤에 팝. End 뒤에 모두 팝하면
+  "Missing PopStyleColor()/PopStyleVar()" 어서션 실측.
+- 셀프테스트 1,202~1,207 PASS 0 failure.

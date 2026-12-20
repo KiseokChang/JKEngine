@@ -477,6 +477,10 @@ void ClientMineSweeperApp::Impl::BuildUi(float w, float h) {
                                     : DarkC(t.appClearBg, 0.07f);
     const SDL_Color tileBorder = MixC(tileFill, t.widgetText, 0.22f);
     const SDL_Color openBorder = MixC(t.appClearBg, t.widgetText, 0.10f);
+    // [2026-12-20 폰 classic 테마 육안] widgetFace == appClearBg라 버튼 면이
+    // 배경에 묻힘 — 카드 토큰 면+1px 테두리로 버튼 어포던스 보강.
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+    ImGui::PushStyleColor(ImGuiCol_Border, ColU32(tileBorder));
 
     // ---- 헤더 1행: 상태 칩(지뢰·시간) + 새 게임 ----
     const float y1 = top + gap * 0.5f;
@@ -526,7 +530,7 @@ void ClientMineSweeperApp::Impl::BuildUi(float w, float h) {
         const float segW = (w - margin * 2.0f - gap * 2.0f) / 3.0f;
         for (int i = 0; i < 3; ++i) {
             const bool active = static_cast<int>(game.GetDifficulty()) == i;
-            const SDL_Color fill = active ? t.selectionBg : t.widgetFace;
+            const SDL_Color fill = active ? t.selectionBg : tileFill;
             const SDL_Color fg = active ? t.selectionText : t.widgetText;
             ImGui::SetCursorScreenPos(
                 ImVec2(margin + i * (segW + gap), y2));
@@ -721,8 +725,10 @@ void ClientMineSweeperApp::Impl::BuildUi(float w, float h) {
         }
     }
 
+    ImGui::PopStyleColor(1);
+    ImGui::PopStyleVar(1);   // FrameBorderSize (Begin 이후 푸시)
     ImGui::End();
-    ImGui::PopStyleVar(2);
+    ImGui::PopStyleVar(2);   // WindowPadding/BorderSize (Begin 이전 푸시)
 }
 
 // ---------------------------------------------------------------------------

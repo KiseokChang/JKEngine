@@ -185,6 +185,10 @@ void ClientTetrisApp::Impl::BuildUi(float w, float h) {
     const SDL_Color cardFill = dark ? LightC(bg, 0.10f) : DarkC(bg, 0.06f);
     const SDL_Color cardBorder = MixC(cardFill, t.widgetText, 0.22f);
     const SDL_Color gridLine = MixC(bg, t.widgetText, 0.14f);
+    // [2026-12-20 폰 classic 테마] widgetFace == appClearBg면 버튼 면이 배경에
+    // 묻힘 — 카드 면(cardFill)+1px 테두리(cardBorder)로 어포던스 보강.
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+    ImGui::PushStyleColor(ImGuiCol_Border, ColU32(cardBorder));
 
     dl->AddRectFilled(ImVec2(0, 0), ImVec2(w, h), ColU32(bg));
 
@@ -228,7 +232,7 @@ void ClientTetrisApp::Impl::BuildUi(float w, float h) {
     };
     auto plainButton = [&](const char* lbl, float x, float bw,
                            bool active) -> bool {
-        const SDL_Color fill = active ? t.selectionBg : t.widgetFace;
+        const SDL_Color fill = active ? t.selectionBg : cardFill;
         const SDL_Color fg = active ? t.selectionText : t.widgetText;
         ImGui::SetCursorScreenPos(ImVec2(x, y1));
         ImGui::PushStyleColor(ImGuiCol_Button, ColU32(fill));
@@ -441,7 +445,7 @@ void ClientTetrisApp::Impl::BuildUi(float w, float h) {
                                         "낙하" };
         ImGui::BeginDisabled(paused || gameOverShown_ || game.IsGameOver());
         for (int i = 0; i < 5; ++i) {
-            const SDL_Color fill = t.widgetFace;
+            const SDL_Color fill = cardFill;
             ImGui::SetCursorScreenPos(ImVec2(margin + i * (segW + gap), ctrlY));
             ImGui::PushID(i);
             ImGui::PushStyleColor(ImGuiCol_Button, ColU32(fill));
@@ -534,8 +538,10 @@ void ClientTetrisApp::Impl::BuildUi(float w, float h) {
         ImGui::PopStyleColor(4);
     }
 
+    ImGui::PopStyleColor(1);
+    ImGui::PopStyleVar(1);   // FrameBorderSize (Begin 이후 푸시)
     ImGui::End();
-    ImGui::PopStyleVar(2);
+    ImGui::PopStyleVar(2);   // WindowPadding/BorderSize (Begin 이전 푸시)
 }
 
 // ---------------------------------------------------------------------------
