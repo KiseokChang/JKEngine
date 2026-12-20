@@ -1548,6 +1548,18 @@ static int RunMain(int argc, char* argv[]) {
 #endif
     }
 
+    if (argc > 1 && std::strcmp(argv[1], "--sysdlg") == 0) {
+        // [2026-12-21 docs/131 R1] 서버 소유 시스템 대화상자 자식 — 서버
+        // SpawnClient("sysdlg:<json>") 스폰. 파라미터는 system_dialog_params
+        // 쿼리로 회수(argv json은 전달 편의 — filedlg 접두 선례).
+        constexpr const char* kPipe = jk::ipc::kWindowServerPipeName;
+#ifdef _WIN32
+        return RunClientModule("jkapp_sysdlg.dll", kPipe);
+#else
+        return RunClientModule(ClientModulePath("sysdlg").c_str(), kPipe);
+#endif
+    }
+
     // scriptdemo [path]: packaged script app (docs/27 단계 1) in single-process
     // mode — open the .jkx next to the exe (or an explicit path), extract the
     // script payload to %TEMP%, and run ScriptAppT<JKApplication> on it. This

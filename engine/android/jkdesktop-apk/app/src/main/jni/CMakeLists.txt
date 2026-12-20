@@ -544,6 +544,13 @@ target_compile_definitions(jkapp_filedlg PRIVATE JKAPP_MODULE_BUILD)
 target_link_libraries(jkapp_filedlg PRIVATE jkclient imgui)
 set_target_properties(jkapp_filedlg PROPERTIES PREFIX "lib")
 
+add_library(jkapp_sysdlg SHARED
+    ${ENG}/src/apps/JKAppModule_sysdlg.cpp
+    ${ENG}/src/apps/ClientSystemDialogApp.cpp)
+target_compile_definitions(jkapp_sysdlg PRIVATE JKAPP_MODULE_BUILD)
+target_link_libraries(jkapp_sysdlg PRIVATE jkclient imgui)
+set_target_properties(jkapp_sysdlg PROPERTIES PREFIX "lib")
+
 # [2026-12-16 저메모리] JKSelfTest.cpp는 1만 줄 TU — clang 메모리 피크의 주범.
 # -O1/-g0으로 낮춰 빌드 메모리를 줄인다(테스트 코드라 성능 무관).
 if(ANDROID AND NOT JK_LEAN_BUILD STREQUAL "OFF")

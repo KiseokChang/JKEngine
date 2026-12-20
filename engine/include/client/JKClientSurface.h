@@ -149,7 +149,18 @@ public:
     bool SendAgentToolRegister(const std::string& app,
                                const std::vector<AgentToolDecl>& tools,
                                bool modal = false,
-                               const std::string& cursorJson = std::string());
+                               const std::string& cursorJson = std::string(),
+                               const std::string& intentsJson = std::string());
+    // [2026-12-21 docs/131] 앱 간 통신 — 서버 도구 app_call(명시 호출, 대상
+    // 앱 도구 중계) / app_open(operation/URI/MIME 암시 라우팅) 비동기 질의.
+    // 응답은 PollAgentReply(queryId)로 수신(app_tool 응답과 같은 지연 경로).
+    bool SendAppCallAsync(uint32_t queryId, const std::string& app,
+                          const std::string& tool,
+                          const std::string& argsJson = "{}");
+    bool SendAppOpenAsync(uint32_t queryId, const std::string& uri,
+                          const std::string& mime = std::string(),
+                          const std::string& operation = "view",
+                          const std::string& dataJson = std::string());
         // modal (스펙 2026-09-19-filedlg-voice-nav §0 결정 3/§4): 쿼리-수명
         // 모달 앱(filedlg) 표기 — top-level "modal":true (부재=false). 서버
         // HandleToolRegister가 GetInt("modal")로 판독(quickjs가 JSON bool을

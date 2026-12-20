@@ -485,6 +485,60 @@ static bool PruneReceipts(int retentionDays) {
     return true;
 }
 
+// [2026-12-21 docs/131] 앱 간 통신 보조 — permissions.json 직독 + 합성 요청.
+namespace {
+
+// permissions.json에서 keys 순서로 첫 유효 값("allow"|"ask"|"deny") 반환.
+std::string PermissionRawValue(const char* const* keys, int count) {
+    const std::string path = ExeDirNoSlash() + "/permissions.json";
+    std::FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return std::string();
+    char buf[4096] = {};
+    const size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
+    std::fclose(f);
+    buf[n] = '\0';
+    jk::agent::AgentJson perm(buf);
+    if (!perm.ok()) return std::string();
+    for (int i = 0; i < count; ++i) {
+        std::string v;
+        if (perm.GetStr(keys[i], v)) {
+            if (v == "allow" || v == "ask" || v == "deny") return v;
+        }
+    }
+    return std::string();
+}
+
+// app_call 권한: app_call.<src>.<dst> > app_call.<src> > app_call. 기본 allow
+// (2026-12-21 사용자 결정).
+std::string AppCallPermRaw(const std::string& src, const std::string& dst) {
+    const std::string k1 = jk::server::AppCallPermKey(src, dst);
+    const std::string k2 = "app_call." + src;
+    const char* keys[3] = { k1.c_str(), k2.c_str(), "app_call" };
+    const std::string v = PermissionRawValue(keys, 3);
+    return v.empty() ? std::string("allow") : v;
+}
+
+std::string AppOpenPermRaw() {
+    const char* keys[1] = { "app_open" };
+    const std::string v = PermissionRawValue(keys, 1);
+    return v.empty() ? std::string("allow") : v;
+}
+
+// app_tool 요청 합성(기존 중계·게이트·지연 응답 경로 재사용).
+std::string BuildAppCallJson(const std::string& dstApp,
+                             const std::string& dstTool,
+                             const std::string& argsRaw, uint32_t connId = 0) {
+    std::string s = "{\"tool\":\"app_tool\",\"args\":{\"app\":\"" +
+                    JsonEsc(dstApp) + "\",\"tool\":\"" + JsonEsc(dstTool) +
+                    "\"";
+    if (connId != 0) s += ",\"windowId\":" + std::to_string(connId);
+    s += ",\"args\":" + (argsRaw.empty() ? std::string("{}") : argsRaw) +
+         "}}";
+    return s;
+}
+
+}  // namespace
+
 // [2026-12-19] orch_run 지연 응답 배관 (docs/125 §6 이월 소각).
 // 파이프라인은 임의 길이 명령이라 서버 루프에서 동기 실행하지 않는다:
 // 워커 스레드가 RunOrch를 돌리고 완료 결과를 deferredReplies_에 넣으면
@@ -3206,6 +3260,325 @@ void JKWindowServer::HandleAgentQuery(JKClientConnection& client,
                     break;
             }
         }
+    } else if (tool == "app_call") {
+        // [2026-12-21 docs/131 R2] 앱→앱 명시 호출(사용자 결정: 기본 allow,
+        // 미실행 대상 = app_tool이 unknown_app_tool 오류 — 자동 실행은 상위
+        // 레이어 몫). 호출자 앱 키를 해석해 권한 3단 키를 적용하고, 대상 도구
+        // 호출은 기존 app_tool 중계를 합성 재진입으로 재사용한다.
+        std::string dstApp, dstTool, argsRaw;
+        req.GetObjStr("args", "app", dstApp);
+        req.GetObjStr("args", "tool", dstTool);
+        req.GetObjRaw("args", "args", argsRaw);
+        if (dstApp.empty() || dstTool.empty() || dstApp.size() > 32 ||
+            dstTool.size() > 32) {
+            reply = "{\"ok\":false,\"error\":\"bad_args\"}";
+        } else {
+            std::string src = ClientAppKeyUnsafe(client);
+            if (src.empty()) src = "agent";
+            const std::string perm = AppCallPermRaw(src, dstApp);
+            if (perm == "deny") {
+                reply = "{\"ok\":false,\"error\":\"permission_denied\"}";
+            } else if (perm == "ask") {
+                bool subscriber = false;
+                for (auto& c : clients_) {
+                    if (c && c->AgentEventSubscriber() && !c->IsDisconnected()) {
+                        subscriber = true;
+                        break;
+                    }
+                }
+                if (!subscriber) {
+                    reply = "{\"ok\":false,\"error\":\"approval_unavailable\"}";
+                } else if (ApprovalParkingFull(client.Id())) {
+                    reply = "{\"ok\":false,\"error\":\"approval_overflow\"}";
+                } else {
+                    PendingApproval p;
+                    p.kind = "app_call";
+                    p.requestId = nextApprovalId_++;
+                    p.queryId = queryId;
+                    p.requesterId = client.Id();
+                    p.targetId = 0;
+                    p.expiresAt = std::time(nullptr) + 60;
+                    p.appCallSrc = src;
+                    p.appCallDst = dstApp;
+                    p.appCallTool = dstTool;
+                    p.appCallArgs = argsRaw;
+                    const std::string title =
+                        src + " → " + dstApp + "." + dstTool;
+                    std::string ev =
+                        "{\"topic\":\"agent.approval_request\",\"request\":" +
+                        std::to_string(p.requestId) +
+                        ",\"tool\":\"app_call\",\"kind\":\"app_call\","
+                        "\"title\":\"" + JsonEsc(title) + "\",\"ts\":" +
+                        std::to_string(
+                            static_cast<long long>(std::time(nullptr)) * 1000) +
+                        "}";
+                    if (ev.size() > 4096) {
+                        reply = "{\"ok\":false,\"error\":\"approval_unavailable\"}";
+                    } else {
+                        pendingApprovals_.push_back(p);
+                        PushAgentEventJson(ev);
+                        replied = false;
+                    }
+                }
+            } else {
+                const std::string synth =
+                    BuildAppCallJson(dstApp, dstTool, argsRaw);
+                reply.clear();
+                replied = false;   // 재진입이 즉답/지연을 결정(이중 회송 금지)
+                HandleAgentQuery(client, queryId, synth);
+                return;
+            }
+        }
+    } else if (tool == "app_open") {
+        // [2026-12-21 docs/131 R3] 암시 라우팅 — operation/URI/MIME 필터로
+        // 대상 앱 도구를 고른다. 최고 점수 동점 복수 = ambiguous(임의 선택
+        // 금지 — app_tool 자기교정 규약 정합). 매칭 0 = no_handler.
+        std::string uri, mime, operation, dataRaw;
+        req.GetObjStr("args", "uri", uri);
+        req.GetObjStr("args", "mime", mime);
+        req.GetObjStr("args", "operation", operation);
+        req.GetObjRaw("args", "data", dataRaw);
+        if (operation.empty()) operation = "view";
+        if ((uri.empty() && mime.empty()) || uri.size() > 1024 ||
+            mime.size() > 128 || operation.size() > 32 ||
+            dataRaw.size() > 64 * 1024) {
+            reply = "{\"ok\":false,\"error\":\"bad_args\"}";
+        } else if (operation.find_first_not_of(
+                       "abcdefghijklmnopqrstuvwxyz0123456789_") !=
+                   std::string::npos) {
+            reply = "{\"ok\":false,\"error\":\"bad_args\"}";
+        } else {
+            struct Cand {
+                uint32_t connId;
+                std::string app;
+                std::string tool;
+            };
+            std::vector<Cand> cands;
+            int bestScore = 0;
+            for (const auto& kv : appToolManifests_) {
+                for (const AppIntentFilter& f : kv.second.intents) {
+                    const int sc = IntentMatchScore(f, operation, mime, uri);
+                    if (sc <= 0) continue;
+                    if (sc > bestScore) {
+                        bestScore = sc;
+                        cands.clear();
+                    }
+                    if (sc == bestScore)
+                        cands.push_back(
+                            {kv.second.connId, kv.second.app, f.tool});
+                }
+            }
+            std::vector<Cand> uniq;
+            for (const Cand& cnd : cands) {
+                bool seen = false;
+                for (const Cand& u : uniq) {
+                    if (u.connId == cnd.connId && u.app == cnd.app &&
+                        u.tool == cnd.tool) {
+                        seen = true;
+                        break;
+                    }
+                }
+                if (!seen) uniq.push_back(cnd);
+            }
+            if (uniq.empty()) {
+                reply = "{\"ok\":false,\"error\":\"no_handler\"}";
+            } else if (uniq.size() > 1) {
+                std::string out =
+                    "{\"ok\":false,\"error\":\"ambiguous\",\"candidates\":[";
+                for (size_t i = 0; i < uniq.size(); ++i) {
+                    if (i) out += ",";
+                    out += "{\"app\":\"" + JsonEsc(uniq[i].app) +
+                           "\",\"tool\":\"" + JsonEsc(uniq[i].tool) +
+                           "\",\"windowId\":" +
+                           std::to_string(uniq[i].connId) + "}";
+                }
+                reply = out + "]}";
+            } else {
+                const Cand& t = uniq[0];
+                std::string callArgs =
+                    "{\"uri\":\"" + JsonEsc(uri) + "\",\"mime\":\"" +
+                    JsonEsc(mime) + "\",\"operation\":\"" +
+                    JsonEsc(operation) + "\"";
+                if (!dataRaw.empty()) callArgs += ",\"data\":" + dataRaw;
+                callArgs += "}";
+                const std::string srcRaw = ClientAppKeyUnsafe(client);
+                const std::string src =
+                    srcRaw.empty() ? std::string("agent") : srcRaw;
+                const std::string perm = AppOpenPermRaw();
+                if (perm == "deny") {
+                    reply = "{\"ok\":false,\"error\":\"permission_denied\"}";
+                } else if (perm == "ask") {
+                    bool subscriber = false;
+                    for (auto& c : clients_) {
+                        if (c && c->AgentEventSubscriber() &&
+                            !c->IsDisconnected()) {
+                            subscriber = true;
+                            break;
+                        }
+                    }
+                    if (!subscriber) {
+                        reply =
+                            "{\"ok\":false,\"error\":\"approval_unavailable\"}";
+                    } else if (ApprovalParkingFull(client.Id())) {
+                        reply = "{\"ok\":false,\"error\":\"approval_overflow\"}";
+                    } else {
+                        PendingApproval p;
+                        p.kind = "app_open";
+                        p.requestId = nextApprovalId_++;
+                        p.queryId = queryId;
+                        p.requesterId = client.Id();
+                        p.targetId = 0;
+                        p.expiresAt = std::time(nullptr) + 60;
+                        p.appCallSrc = src;
+                        p.appCallDst = t.app;
+                        p.appCallTool = t.tool;
+                        p.appCallArgs = callArgs;
+                        const std::string title =
+                            std::string("app_open: ") + src + " → " + t.app +
+                            "." + t.tool;
+                        std::string ev =
+                            "{\"topic\":\"agent.approval_request\",\"request\":" +
+                            std::to_string(p.requestId) +
+                            ",\"tool\":\"app_open\",\"kind\":\"app_open\","
+                            "\"title\":\"" + JsonEsc(title) + "\",\"ts\":" +
+                            std::to_string(static_cast<long long>(
+                                               std::time(nullptr)) *
+                                           1000) +
+                            "}";
+                        if (ev.size() > 4096) {
+                            reply =
+                                "{\"ok\":false,\"error\":\"approval_unavailable\"}";
+                        } else {
+                            pendingApprovals_.push_back(p);
+                            PushAgentEventJson(ev);
+                            replied = false;
+                        }
+                    }
+                } else {
+                    const std::string synth =
+                        BuildAppCallJson(t.app, t.tool, callArgs, t.connId);
+                    reply.clear();
+                    replied = false;
+                    HandleAgentQuery(client, queryId, synth);
+                    return;
+                }
+            }
+        }
+    } else if (tool == "system_dialog") {
+        // [2026-12-21 docs/131 R1] 서버 소유 시스템 대화상자(사용자 결정:
+        // "System call" 별도 창). 단일 슬롯 — 응답은 sysdlg의
+        // system_dialog_result 또는 회수 스캔(만료/창 닫힘)이 원 요청자에게.
+        std::string title, message, btnRaw;
+        req.GetObjStr("args", "title", title);
+        req.GetObjStr("args", "message", message);
+        req.GetObjRaw("args", "buttons", btnRaw);
+        if (title.empty()) title = "확인";
+        std::vector<std::string> buttons;
+        bool badButtons = false;
+        if (!btnRaw.empty()) {
+            jk::agent::AgentJson bj("{\"b\":" + btnRaw + "}");
+            int n = 0;
+            if (!bj.ok() || !bj.GetArraySize("b", n) || n < 1 || n > 4) {
+                badButtons = true;
+            } else {
+                for (int i = 0; i < n; ++i) {
+                    std::string b;
+                    if (!bj.GetArrValStr("b", i, b) || b.empty() ||
+                        b.size() > 32) {
+                        badButtons = true;
+                        break;
+                    }
+                    buttons.push_back(std::move(b));
+                }
+            }
+        } else {
+            buttons.push_back("확인");
+        }
+        if (badButtons) {
+            reply = "{\"ok\":false,\"error\":\"bad_buttons\"}";
+        } else if (message.empty() || message.size() > 1024 ||
+                   title.size() > 128) {
+            reply = "{\"ok\":false,\"error\":\"bad_args\"}";
+        } else if (AgentToolAllowed("system_dialog") == AgentDecision::Deny) {
+            reply = "{\"ok\":false,\"error\":\"permission_denied\"}";
+        } else if (pendingSystemDialog_.requesterConnId != 0) {
+            reply = "{\"ok\":false,\"error\":\"dialog_busy\"}";
+        } else {
+            std::string params =
+                "{\"title\":\"" + JsonEsc(title) + "\",\"message\":\"" +
+                JsonEsc(message) + "\",\"buttons\":[";
+            for (size_t i = 0; i < buttons.size(); ++i) {
+                if (i) params += ",";
+                params += "\"" + JsonEsc(buttons[i]) + "\"";
+            }
+            params += "]}";
+            PendingSystemDialog d;
+            d.requesterConnId = client.Id();
+            d.requesterQueryId = queryId;
+            d.requestId = nextDialogRequestId_++;
+            d.expiresAt = std::time(nullptr) + 600;
+            d.title = title;
+            d.message = message;
+            d.buttons = buttons;
+            pendingSystemDialog_ = std::move(d);
+            if (!SpawnClient(("sysdlg:" + params).c_str(), false)) {
+                pendingSystemDialog_ = PendingSystemDialog{};
+                reply = "{\"ok\":false,\"error\":\"spawn_failed\"}";
+            } else {
+                replied = false;
+            }
+        }
+    } else if (tool == "system_dialog_params") {
+        if (pendingSystemDialog_.requesterConnId == 0 ||
+            pendingSystemDialog_.paramsTaken) {
+            reply = "{\"ok\":false,\"error\":\"no_pending_dialog\"}";
+        } else {
+            std::string out =
+                "{\"ok\":true,\"request\":" +
+                std::to_string(pendingSystemDialog_.requestId) +
+                ",\"title\":\"" + JsonEsc(pendingSystemDialog_.title) +
+                "\",\"message\":\"" +
+                JsonEsc(pendingSystemDialog_.message) + "\",\"buttons\":[";
+            for (size_t i = 0; i < pendingSystemDialog_.buttons.size(); ++i) {
+                if (i) out += ",";
+                out += "\"" + JsonEsc(pendingSystemDialog_.buttons[i]) + "\"";
+            }
+            out += "]}";
+            reply = out;
+            pendingSystemDialog_.dialogConnId = client.Id();
+            pendingSystemDialog_.paramsTaken = true;
+        }
+    } else if (tool == "system_dialog_result") {
+        int request = 0, choice = -1;
+        req.GetObjInt("args", "request", request);
+        req.GetObjInt("args", "choice", choice);
+        if (pendingSystemDialog_.requesterConnId == 0 ||
+            static_cast<uint32_t>(request) != pendingSystemDialog_.requestId ||
+            pendingSystemDialog_.dialogConnId == 0 ||
+            client.Id() != pendingSystemDialog_.dialogConnId) {
+            reply = "{\"ok\":true,\"resolved\":false}";
+        } else if (choice < 0 ||
+                   choice >=
+                       static_cast<int>(pendingSystemDialog_.buttons.size())) {
+            reply = "{\"ok\":false,\"error\":\"bad_choice\"}";
+        } else {
+            const std::string result =
+                std::string("{\"ok\":true,\"choice\":") +
+                std::to_string(choice) + ",\"button\":\"" +
+                JsonEsc(pendingSystemDialog_.buttons[choice]) + "\"}";
+            for (auto& c : clients_) {
+                if (c && c->Id() == pendingSystemDialog_.requesterConnId &&
+                    !c->IsDisconnected()) {
+                    ipc::WriteAgentJson(c->Transport(),
+                                        ipc::MsgType::AgentReply,
+                                        pendingSystemDialog_.requesterQueryId,
+                                        1, result);
+                    break;
+                }
+            }
+            pendingSystemDialog_ = PendingSystemDialog{};
+            reply = "{\"ok\":true,\"resolved\":true}";
+        }
     } else if (tool == "installed_list") {
         // 스펙 §2.4: 셸 런처 스캔의 이름/kind. shell_ 미기동 = 빈 배열(정상).
         std::vector<std::pair<std::string, const char*>> rows;
@@ -3595,6 +3968,11 @@ void JKWindowServer::HandleAgentQuery(JKClientConnection& client,
         // 앱 도구 허브 (스펙 §4.3): app_tool 승인은 응답을 즉시 쓰지 않는다 —
         // 중계를 시작하고 응답은 앱의 AgentToolResult가 회송(HandleToolResult).
         bool deferred = false;
+        // [2026-12-21 docs/131] app_call/app_open 승인 해소 재중계(루프 밖 실행).
+        bool appCallRetry = false;
+        uint32_t appCallRetryReqId = 0;
+        uint32_t appCallRetryQueryId = 0;
+        std::string appCallRetrySynth;
         for (auto it = pendingApprovals_.begin();
              it != pendingApprovals_.end(); ++it) {
             if (it->requestId != static_cast<uint32_t>(request)) continue;
@@ -3793,6 +4171,14 @@ void JKWindowServer::HandleAgentQuery(JKClientConnection& client,
                                          it->orchParallel);
                             deferred = true;
                         }
+                    } else if (it->kind == "app_call" ||
+                               it->kind == "app_open") {
+                        deferred = true;
+                        appCallRetry = true;
+                        appCallRetryReqId = it->requesterId;
+                        appCallRetryQueryId = it->queryId;
+                        appCallRetrySynth = BuildAppCallJson(
+                            it->appCallDst, it->appCallTool, it->appCallArgs);
                     } else {
                         result = "{\"ok\":true}";
                     }
@@ -3813,6 +4199,16 @@ void JKWindowServer::HandleAgentQuery(JKClientConnection& client,
                           it->requestId, allow ? "allow" : "deny");
             PushAgentEventJson(buf);
             pendingApprovals_.erase(it);
+            if (appCallRetry) {
+                for (auto& c : clients_) {
+                    if (c && c->Id() == appCallRetryReqId &&
+                        !c->IsDisconnected()) {
+                        HandleAgentQuery(*c, appCallRetryQueryId,
+                                         appCallRetrySynth);
+                        break;
+                    }
+                }
+            }
             reply = allow ? "{\"ok\":true,\"approved\":true}"
                           : "{\"ok\":true,\"approved\":false}";
             break;

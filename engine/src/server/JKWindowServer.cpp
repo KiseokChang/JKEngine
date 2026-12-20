@@ -2880,6 +2880,50 @@ void JKWindowServer::ProcessPendingMessages() {
         it = pendingApprovals_.erase(it);
     }
 
+    // [2026-12-21 docs/131 R1] 시스템 대화상자 회수 — 만료 또는 다이얼로그
+    // 창 소멸(사용자 X/크래시) 시 원 요청자에 정직한 오류 응답 + 잔존 창 닫기.
+    if (pendingSystemDialog_.requesterConnId != 0) {
+        const time_t dnow = std::time(nullptr);
+        bool dialogAlive = true;
+        if (pendingSystemDialog_.dialogConnId != 0) {
+            dialogAlive = false;
+            for (auto& c : clients_) {
+                if (c && c->Id() == pendingSystemDialog_.dialogConnId &&
+                    !c->IsDisconnected()) {
+                    dialogAlive = true;
+                    break;
+                }
+            }
+        }
+        const char* derr = nullptr;
+        if (dnow >= pendingSystemDialog_.expiresAt) derr = "dialog_timeout";
+        else if (!dialogAlive) derr = "dialog_closed";
+        if (derr) {
+            for (auto& c : clients_) {
+                if (c && c->Id() == pendingSystemDialog_.requesterConnId &&
+                    !c->IsDisconnected()) {
+                    ipc::WriteAgentJson(
+                        c->Transport(), ipc::MsgType::AgentReply,
+                        pendingSystemDialog_.requesterQueryId, 0,
+                        (std::string("{\"ok\":false,\"error\":\"") + derr +
+                         "\"}").c_str());
+                    break;
+                }
+            }
+            if (pendingSystemDialog_.dialogConnId != 0) {
+                for (auto& c : clients_) {
+                    if (c && c->Id() == pendingSystemDialog_.dialogConnId &&
+                        !c->IsDisconnected()) {
+                        ipc::WriteMessage(c->Transport(), ipc::MsgType::Close,
+                                          std::vector<uint8_t>{});
+                        break;
+                    }
+                }
+            }
+            pendingSystemDialog_ = PendingSystemDialog{};
+        }
+    }
+
     // 앱 도구 중계 타임아웃 (스펙 2026-09-19-app-tool-hub §9): 10s —
     // expiresAt은 allow 중계 시점(승인 resolve 포함)에 설정되므로 승인 파킹
     // 대기 중엔 오발하지 않는다. 회수 = 요청자 queryId에 tool_timeout 에러
@@ -3158,6 +3202,19 @@ namespace {
 std::string ReadProcClientArg(unsigned long pid);  // 정의는 파일 후단(스폰 앱 키 조회)
 }  // namespace
 
+// [2026-12-21 docs/131 R2] 호출자 연결의 앱 키 — 스폰 pid 맵(win32/posix
+// 공통) → posix /proc cmdline 보완. clientsMutex_ 보유 경로 전용.
+std::string JKWindowServer::ClientAppKeyUnsafe(const JKClientConnection& c) {
+    std::string key;
+    {
+        std::lock_guard<std::mutex> lock(spawnAppMutex_);
+        auto it = spawnedAppByPid_.find(c.Pid());
+        if (it != spawnedAppByPid_.end()) key = it->second;
+    }
+    if (key.empty()) key = ReadProcClientArg(c.Pid());
+    return key;
+}
+
 void JKWindowServer::PushWindowListUnsafe() {
     JKClientConnection* shell = nullptr;
     ipc::WindowListPayload payload{};
@@ -3170,6 +3227,10 @@ void JKWindowServer::PushWindowListUnsafe() {
         if (c->IsControlOnly()) {
             continue;                 // agent connections are not windows
         }
+        // [2026-12-21 docs/131 R1] 시스템 대화상자(서버 소유 모달)는 창 목록·
+        // 작업표시줄 제외 — capture overlay와 같은 내부 표면 분류.
+        const std::string listAppKey = ClientAppKeyUnsafe(*c);
+        if (listAppKey.rfind("sysdlg:", 0) == 0) continue;
         if (payload.count < 32) {
             ipc::ShellWindowEntry& entry = payload.windows[payload.count++];
             entry.surfaceId = c->Id();
@@ -3186,16 +3247,7 @@ void JKWindowServer::PushWindowListUnsafe() {
             // [2026-12-20 docs/116 X6] 스폰 앱 키 — 작업표시줄 창 버튼의
             // 아이콘·표시명 근거(launch_app 중복 판정과 같은 해석: 스폰 pid 맵
             // → posix/Android는 /proc cmdline 보완).
-            {
-                std::string appKey;
-                {
-                    std::lock_guard<std::mutex> lock(spawnAppMutex_);
-                    auto it = spawnedAppByPid_.find(c->Pid());
-                    if (it != spawnedAppByPid_.end()) appKey = it->second;
-                }
-                if (appKey.empty()) appKey = ReadProcClientArg(c->Pid());
-                std::strncpy(entry.app, appKey.c_str(), sizeof(entry.app) - 1);
-            }
+            std::strncpy(entry.app, listAppKey.c_str(), sizeof(entry.app) - 1);
         }
     }
     if (shell) {
@@ -4592,6 +4644,53 @@ void JKWindowServer::HandleToolRegister(JKClientConnection& client,
         }
         m.cursor = cd;
         m.cursorState.Reset(cd.rows, cd.cols);   // 커서는 (0,0)에서 시작
+    }
+    // [2026-12-21 docs/131 R3] 선택 intents 블록 — 앱 간 암시 라우팅 필터.
+    // 부재 = 미선언(기존 무변). 파싱 실패/값 위반 = 등록 전체 거부(fail-closed
+    // — cursor 선례). 매칭은 app_open이 AppIntentFilter::IntentMatchScore로.
+    std::string intentsRaw;
+    if (req.GetRaw("intents", intentsRaw) && !intentsRaw.empty() &&
+        intentsRaw != "null") {
+        if (intentsRaw.size() > 16 * 1024) { ack(false, "bad_intents"); return; }
+        jk::agent::AgentJson ij("{\"a\":" + intentsRaw + "}");
+        int n = 0;
+        if (!ij.ok() || !ij.GetArraySize("a", n) || n < 0 || n > 16) {
+            ack(false, "bad_intents"); return;
+        }
+        for (int i = 0; i < n; ++i) {
+            AppIntentFilter f;
+            if (!ij.GetArrStr("a", i, "operation", f.operation))
+                f.operation = "view";
+            if (f.operation.empty() || f.operation.size() > 32 ||
+                !ValidAppToolToken(f.operation, 32)) {
+                ack(false, "bad_intents"); return;
+            }
+            if (!ij.GetArrStr("a", i, "tool", f.tool) ||
+                !ValidAppToolToken(f.tool, 32)) {
+                ack(false, "bad_intents"); return;
+            }
+            auto readStrArr = [&](const char* field,
+                                  std::vector<std::string>* out) -> bool {
+                std::string raw;
+                if (!ij.GetArrRaw("a", i, field, raw)) return true;
+                jk::agent::AgentJson arr("{\"v\":" + raw + "}");
+                int cnt = 0;
+                if (!arr.ok() || !arr.GetArraySize("v", cnt) || cnt < 0 ||
+                    cnt > 16) return false;
+                for (int k = 0; k < cnt; ++k) {
+                    std::string v;
+                    if (!arr.GetArrValStr("v", k, v) || v.empty() ||
+                        v.size() > 128) return false;
+                    out->push_back(std::move(v));
+                }
+                return true;
+            };
+            if (!readStrArr("mime", &f.mimes) ||
+                !readStrArr("uriPrefix", &f.uriPrefixes)) {
+                ack(false, "bad_intents"); return;
+            }
+            m.intents.push_back(std::move(f));
+        }
     }
     appToolManifests_[client.Id()] = m;   // upsert
     ack(true, "");
@@ -6421,6 +6520,20 @@ static void ComposeClientSpawnArgs(const std::string& appName,
     if (name.rfind(kFileDlgPrefix, 0) == 0) {
         const std::string json = name.substr(strlen(kFileDlgPrefix));
         argsOut = "--filedlg \"";
+        for (char ch : json) {
+            if (ch == '"') argsOut += "\\\"";
+            else           argsOut += ch;
+        }
+        argsOut += "\"";
+        return;
+    }
+    // [2026-12-21 docs/131 R1] 서버 소유 시스템 대화상자 — filedlg 접두와
+    // 같은 인용 규약(--sysdlg "<json>"). 모듈은 파라미터를 system_dialog_params
+    // 쿼리로 회수하므로 argv는 전달 편의일 뿐.
+    constexpr const char* kSysDlgPrefix = "sysdlg:";
+    if (name.rfind(kSysDlgPrefix, 0) == 0) {
+        const std::string json = name.substr(strlen(kSysDlgPrefix));
+        argsOut = "--sysdlg \"";
         for (char ch : json) {
             if (ch == '"') argsOut += "\\\"";
             else           argsOut += ch;

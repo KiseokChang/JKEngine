@@ -965,6 +965,15 @@ target_compile_definitions(jkapp_filedlg PRIVATE JKAPP_MODULE_BUILD)
 target_link_libraries(jkapp_filedlg PRIVATE jkclient imgui)
 set_target_properties(jkapp_filedlg PROPERTIES PREFIX "")
 
+# [2026-12-21 docs/131 R1] 서버 소유 시스템 대화상자 모듈(런처 셀 제외).
+add_library(jkapp_sysdlg SHARED
+    src/apps/JKAppModule_sysdlg.cpp
+    src/apps/ClientSystemDialogApp.cpp
+)
+target_compile_definitions(jkapp_sysdlg PRIVATE JKAPP_MODULE_BUILD)
+target_link_libraries(jkapp_sysdlg PRIVATE jkclient imgui)
+set_target_properties(jkapp_sysdlg PROPERTIES PREFIX "")
+
 # ---------------------------------------------------------------------------
 # CEF OSR browser (docs/23 §11.9): jkapp_browser links libcef.dll directly
 # (GNU ld -l:libcef.dll, no import lib / no libcef_dll_wrapper — proven by the

@@ -402,7 +402,7 @@ void JKDesktopShell::Init(const ShellHost& host) {
             // 없어 열면 "[script error] cannot open script"만 보인다 → 셀 제외
             // (taskbar/filedlg 내부 모듈과 동형).
             if (appName == "taskbar" || appName == "filedlg" ||
-                appName == "script") continue;
+                appName == "script" || appName == "sysdlg") continue;
             LauncherIcon icon;
             icon.appName = appName;
             const char* ko = jk::AppDisplayTitleFor(appName);

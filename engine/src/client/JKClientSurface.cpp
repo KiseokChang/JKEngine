@@ -648,7 +648,8 @@ size_t JKClientSurface::DrainMediaEvents(std::vector<std::string>& out) {
 // 앱 도구 허브 (스펙 2026-09-19-app-tool-hub §8.2) — 등록/폴링/결과 3종.
 bool JKClientSurface::SendAgentToolRegister(
         const std::string& app, const std::vector<AgentToolDecl>& tools,
-        bool modal, const std::string& cursorJson) {
+        bool modal, const std::string& cursorJson,
+        const std::string& intentsJson) {
     if (!IsConnected()) return false;
     std::string json = "{\"app\":\"" + JsonEsc(app) + "\"";
     // 스펙 2026-09-19-filedlg-voice-nav §4: 모달 플래그 — top-level 필드
@@ -658,6 +659,8 @@ bool JKClientSurface::SendAgentToolRegister(
     // 스펙 2026-09-22-semantic-cursor §2: 선택 cursor 블록 — 원문 그대로
     // (서버 HandleToolRegister가 GetRaw("cursor")로 판독). 부재 = 미선언.
     if (!cursorJson.empty()) json += ",\"cursor\":" + cursorJson;
+    // [2026-12-21 docs/131 R3] intents 필터 원문(서버가 GetRaw 판독).
+    if (!intentsJson.empty()) json += ",\"intents\":" + intentsJson;
     json += ",\"tools\":[";
     bool first = true;
     for (const auto& t : tools) {
@@ -677,6 +680,32 @@ bool JKClientSurface::PollToolCall(AgentToolCallMsg& out) {
     out = pendingToolCalls_.front();
     pendingToolCalls_.pop_front();
     return true;
+}
+
+bool JKClientSurface::SendAppCallAsync(uint32_t queryId,
+                                       const std::string& app,
+                                       const std::string& tool,
+                                       const std::string& argsJson) {
+    if (!IsConnected()) return false;
+    const std::string req =
+        "{\"tool\":\"app_call\",\"args\":{\"app\":\"" + JsonEsc(app) +
+        "\",\"tool\":\"" + JsonEsc(tool) + "\",\"args\":" +
+        (argsJson.empty() ? std::string("{}") : argsJson) + "}}";
+    return SendAgentQuery(queryId, req);
+}
+
+bool JKClientSurface::SendAppOpenAsync(uint32_t queryId,
+                                       const std::string& uri,
+                                       const std::string& mime,
+                                       const std::string& operation,
+                                       const std::string& dataJson) {
+    if (!IsConnected()) return false;
+    std::string req = "{\"tool\":\"app_open\",\"args\":{\"uri\":\"" +
+                      JsonEsc(uri) + "\",\"mime\":\"" + JsonEsc(mime) +
+                      "\",\"operation\":\"" + JsonEsc(operation) + "\"";
+    if (!dataJson.empty()) req += ",\"data\":" + dataJson;
+    req += "}}";
+    return SendAgentQuery(queryId, req);
 }
 
 bool JKClientSurface::SendAgentToolResult(uint32_t reqId, bool ok,

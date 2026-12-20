@@ -25,6 +25,7 @@
 
 // [P1 — docs/108 2단계] 허브 경계 모듈(AgentWindowRef·ResolveAgentWindowTarget·IWindowServerServices).
 #include <server/JKServerServices.h>
+#include <server/JKAppIntents.h>  // intents 필터(docs/131 R3)
 
 namespace jk {
 
@@ -501,6 +502,12 @@ private:
         // ExecuteSendInputOp를 다시 태운다(files_access의 파킹-재실행 선례,
         // app_toolArgs의 원문-보관 선례).
         std::string sendArgs;        // send_input: args 원문 JSON (패스스루)
+        // [2026-12-21 docs/131 R2/R3] app_call/app_open 승인 파킹 원본 —
+        // 승인 시점에 대상 앱 도구로 재중계한다(relay 재실행, app_tool 선례).
+        std::string appCallSrc;      // 호출자 앱 키(또는 "agent")
+        std::string appCallDst;      // 대상 앱 키
+        std::string appCallTool;     // 대상 도구명
+        std::string appCallArgs;     // 대상 도구 args 원문 JSON
         // 의미 커서 (스펙 2026-09-22-semantic-cursor §3): 커서 선언 앱의 act
         // 파킹 — 파킹 시점에 최신 선언으로 셀 rect를 고정한다(배너 문구
         // "<app>.<kind> at (r,c)"와 승인 하이라이트의 진실원). 승인 시점에
@@ -602,6 +609,27 @@ private:
     };
     PendingFileDialog pendingFileDialog_;
 
+    // [2026-12-21 docs/131 R1] 서버 소유 시스템 대화상자(단일 슬롯) —
+    // `system_dialog` 도구가 요청자를 파킹하고 서버가 별도 창(모듈 sysdlg)을
+    // 스폰·소유한다. 결과는 sysdlg의 `system_dialog_result`가 원 요청자
+    // queryId로 회송. 만료/창 닫힘 = 회수 스캔(ProcessPendingMessages).
+    struct PendingSystemDialog {
+        uint32_t requesterConnId = 0;  // 0 = 빈 슬롯
+        uint32_t requesterQueryId = 0;
+        uint32_t dialogConnId = 0;     // params를 수락한 다이얼로그 연결
+        uint32_t requestId = 0;
+        bool paramsTaken = false;
+        time_t expiresAt = 0;
+        std::string title;
+        std::string message;
+        std::vector<std::string> buttons;
+    };
+    PendingSystemDialog pendingSystemDialog_;
+    uint32_t nextDialogRequestId_ = 1;
+    // 호출자 연결의 앱 키(스폰 pid 맵 + posix /proc 보완) — docs/131 R2 감사·
+    // 권한 키 해석용. clientsMutex_ 보유 경로에서 호출(내부 spawnAppMutex_).
+    std::string ClientAppKeyUnsafe(const JKClientConnection& c);
+
     // 앱 도구 허브 (스펙 2026-09-19-app-tool-hub §4.1): 연결이 선언한 도구
     // 매니페스트 — 연결 수명에 묶임(CleanupDisconnectedClients에서 소멸).
     struct AppToolDef {
@@ -617,6 +645,9 @@ private:
         bool modal = false;      // 쿼리-수명 모달(filedlg) — app_tool 중계 시
                                  // 슬롯 소유 재검증 (스펙 §4)
         std::vector<AppToolDef> tools;
+        // [2026-12-21 docs/131 R3] 암시 라우팅 필터(app_open 매칭) — 앱이
+        // AgentToolRegister의 선택 intents 블록으로 선언. 부재 = 미선언.
+        std::vector<AppIntentFilter> intents;
         // 의미 커서 (스펙 2026-09-22-semantic-cursor §2): AgentToolRegister의
         // 선택 cursor 블록 — 부재 = valid=false (미선언 앱, 기존 동작 불변).
         // 매니페스트와 동일 수명(연결 닫힘에 소멸 — 허브 자동 제거 룰 편승).

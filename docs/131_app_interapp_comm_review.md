@@ -279,3 +279,68 @@
 (데스크톱 OS 전략), docs/116 §3(D1 Banner·D2 Confirm), docs/120(디자인
 시스템), docs/125·§8(오케스트레이션·DeferredReply), docs/129·130(배율),
 docs/114(세션 정산).
+
+## 6. 사용자 결정 및 구현 (2026-12-21 — R1+R2+R3 전부)
+
+> 사용자 결정: ①범위 = **c (R1+R2+R3)** ②`app_call` 기본 권한 = **allow**
+> ③미실행 대상 = **오류(자동 실행은 상위 레이어)** ④공용 대화상자 =
+> **서버 소유 별도 창(System call)**.
+
+### R1. 서버 소유 시스템 대화상자 (모듈 `sysdlg`)
+
+- 서버 도구 `system_dialog`: `args {title?, message, buttons?}` (message ≤1024,
+  buttons 1..4개 각 ≤32 — 미지정 = `["확인"]`). 단일 슬롯 — 사용 중 =
+  `dialog_busy`, 스폰 실패 = `spawn_failed`. 요청자 쿼리를 파킹하고
+  `SpawnClient("sysdlg:<json>")`로 별도 창을 띄운다.
+- 모듈 `jkapp_sysdlg`: `--sysdlg` 경로(main.cpp, filedlg 동형), chromeless +
+  ImGui 디자인 토큰 카드 — 제목/자동 줄바꿈 본문/버튼(우측 정렬, index 0 =
+  액센트·Enter, Esc = 마지막). 파라미터는 `system_dialog_params`(1회),
+  결과는 `system_dialog_result {request, choice}` → 서버가 원 요청자에게
+  `{"ok":true,"choice":N,"button":"..."}` 회송. 메시지 길이에 따라 높이를
+  window_resize로 조정. 서버 크롬 X/만료(600s) → 원 요청자에
+  `dialog_closed`/`dialog_timeout` 회수 + 잔존 창 Close.
+- 창 목록·작업표시줄 제외(`sysdlg:` 스폰 키 — capture overlay와 같은 내부
+  표면 분류), Android 런처 모듈 셀 제외.
+- 실측(PC 격리 서버): `system_dialog` → 창 생성(480x180)·캡처 정상 카드 →
+  `send_input` Enter → agentctl 회신 `{"ok":true,"choice":0,"button":"삭제"}`·
+  창 소멸.
+
+### R2. 앱→앱 명시 호출 `app_call`
+
+- 서버 도구 `app_call`: `args {app, tool, args?}`. 호출자 앱 키 =
+  `ClientAppKeyUnsafe`(스폰 pid 맵 + posix `/proc` 보완·제어 연결 = "agent").
+  권한 3단 키 `app_call.<src>.<dst>` > `app_call.<src>` > `app_call`
+  (allow/ask/deny; 기본 **allow** — deny = `permission_denied`, ask = 승인
+  파킹 kind `app_call`). 기존 `app_tool` 중계를 합성 요청 재진입으로 재사용
+  — 게이트·후보 선정·ambiguous·지연 응답(AgentToolResult) 전부 동일 경로.
+  미실행 대상 = 기존 `unknown_app_tool` 오류(자동 실행 없음 — 사용자 결정).
+- 승인 해소(`approve`)는 app_call/app_open 공용 — pendingApprovals_ 루프
+  밖(erase 후)에서 원 요청자에게 재중계(이터레이터 안전).
+- 실측: `app_call minesweeper snapshot` → 보드 JSON(result 봉투),
+  permissions `app_call=deny` → `permission_denied`, 미지 tool →
+  `unknown_app_tool`.
+
+### R3. 암시 라우팅 `app_open` + intents 필터
+
+- `AgentToolRegister` 선택 `intents` 블록(≤16): `[{operation, tool, mime[]?,
+  uriPrefix[]?}]` — `include/server/JKAppIntents.h`의 순수 `IntentMatchScore`
+  (operation 일치 필수, MIME 정확 2/와일드 1, URI 접두 +2, operation 전용 = 1).
+  파싱 실패 = 등록 전체 거부(`bad_intents`, cursor 선례).
+- 서버 도구 `app_open`: `args {uri?, mime?, operation?("view"), data?}` ≥1개
+  필수. 등록 매니페스트의 필터 최고 점수 1개 → 해당 앱 도구를 `args{
+  uri, mime, operation, data?}`로 중계(app_tool 합성 재진입, windowId 직행).
+  동점 복수 = `ambiguous`+후보, 0 = `no_handler`, 권한 `app_open`
+  (allow/ask/deny 기본 allow). 클라 헬퍼 `SendAppCallAsync`/
+  `SendAppOpenAsync` 추가.
+- 첫 소비자: vplayer — `intents=[{operation:"view", mime:["video/*"],
+  tool:"open"}]` 선언, open 도구가 `uri`(file:// 제거)를 경로로 수용.
+- 실측: vplayer 미기동 → `no_handler`; 기동 후 `app_open view video/mp4` →
+  vplayer open `{"accepted":true}`; `image/png` → `no_handler`.
+
+### 게이트·정산
+
+- 권한 매트릭스 48행(app_call·app_open·system_dialog 추가), 셀프테스트
+  108-3a(48행)·108-4(인텐트 매칭) 포함 **1,208 PASS 0 failure**.
+- 잔여: R3 플랫폼 브리지(폰에서 엔진 핸들러 부재 시 Android 인텐트/JNI 훅
+  위임)·다른 앱들의 intents 선언 확장(파일→갤러리/영상 등)·system_dialog
+  호출 앱 헬퍼(클라 API)와 공용 앱 적용(파괴 조작)·폰 APK 반영.

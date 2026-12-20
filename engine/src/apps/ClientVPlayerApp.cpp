@@ -2310,7 +2310,12 @@ void ClientVPlayerApp::OnInit() {
              "{\"type\":\"object\",\"properties\":{\"seconds\":{\"type\":\"integer\"}},\"required\":[\"seconds\"]}"},
             {"get_status", "Playback status snapshot (opened/paused/pos/dur/volume/error)", "{}"},
         };
-        surface->SendAgentToolRegister("vplayer", tools);
+        // [2026-12-21 docs/131 R3] 암시 라우팅 선언 — app_open의 view + video/*
+        // 요청을 이 앱의 open 도구로 연결한다.
+        surface->SendAgentToolRegister(
+            "vplayer", tools, false, std::string(),
+            "[{\"operation\":\"view\",\"mime\":[\"video/*\"],"
+            "\"tool\":\"open\"}]");
     }
 
     // Probe affordance (vpt8): open a file without injected keyboard/mouse —
@@ -2840,7 +2845,17 @@ bool ClientVPlayerApp::OnAgentToolCall(const std::string& tool,
     // open이 no_player로 거절됐다(실행 검증으로 발견).
     if (tool == "open") {
         std::string path;
-        if (!args.ok() || !args.GetStr("path", path) || path.empty()) {
+        if (args.ok()) args.GetStr("path", path);
+        // [2026-12-21 docs/131 R3] app_open 중계 args는 uri/mime/operation —
+        // uri를 경로로 받는다(file:// 접두 제거 — 로컬 파일 한정).
+        if (path.empty() && args.ok()) {
+            std::string uri;
+            if (args.GetStr("uri", uri) && !uri.empty()) {
+                if (uri.rfind("file://", 0) == 0) path = uri.substr(7);
+                else path = uri;
+            }
+        }
+        if (!args.ok() || path.empty()) {
             out = "{\"error\":\"bad_args\",\"need\":\"path\"}";
             return false;
         }

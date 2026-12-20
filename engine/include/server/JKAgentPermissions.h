@@ -96,6 +96,12 @@ static const AgentPermRow kPermMatrix[] = {
     // (승인 파킹 kind orch_run, 워커 스레드 지연 응답). 권한 파일 allow=무승인,
     // deny=거부. docs/125 §6 이월 소각.
     {"orch_run", "server", "ask"},
+    // [2026-12-21 docs/131] 앱 간 통신 — app_call(명시 호출, 기본 allow·3단
+    // 키 app_call.<src>.<dst>), app_open(암시 라우팅, 기본 allow), 서버 소유
+    // 시스템 대화상자. 게이트 강제는 핸들러가 permissions.json 직독.
+    {"app_call", "server", "allow"},
+    {"app_open", "server", "allow"},
+    {"system_dialog", "server", "allow"},
 };
 
 }  // namespace server

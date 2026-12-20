@@ -79,6 +79,7 @@ extern "C" __declspec(dllimport) int __stdcall closesocket(
 #include <client/JKClientSurface.h>
 #include <server/JKFrameDirty.h>  // selftest 1p — 더티 계산기 순수 단정 (T1)
 #include <server/JKAgentPermissions.h>  // selftest 108-3 — 권한 매트릭스 불변식
+#include <server/JKAppIntents.h>        // selftest 108-4 — 앱 간 라우팅 필터(docs/131)
 #include <JKChromeMetrics.h>  // selftest 109-3 — 크롬 기하 계약 등호
 #include <apps/DaySummaryPrompt.h>  // selftest day-1~3 — 하루 정리 리더
 #include <orch/JKOrchCore.h>       // selftest orch-* — 오케스트레이션 코어
@@ -10079,12 +10080,33 @@ int RunAppSelfTest() {
         // 출력 행수 = rows-1 계약의 근거.
         // [2026-12-18] day_summary_history·orch_status 행 추가로 44행.
         // [2026-12-19] orch_run 행 추가로 45행.
-        check(rows == 45 && tools.size() == rows,
-              "108-3a 권한 매트릭스 45행·도구명 유일(신설 3종 포함)");
+        // [2026-12-21] app_call·app_open·system_dialog 행 추가로 48행.
+        check(rows == 48 && tools.size() == rows,
+              "108-3a 권한 매트릭스 48행·도구명 유일(신설 6종 포함)");
         check(gatesOk && defltOk,
               "108-3b 게이트·기본값 어휘 = 폐집합(오타 즉시 적발)");
         check(fixedRows == 1,
               "108-3c server(fixed) 행 = 1(permission_set — 설정 파일 출력 제외)");
+        // [2026-12-21 docs/131 R3] 인텐트 필터 매칭 — 정확 MIME>와일드,
+        // operation 불일치·URI 접두 불일치 = 0, operation 전용 = 최하 점수.
+        {
+            jk::server::AppIntentFilter f;
+            f.operation = "view";
+            f.tool = "open";
+            f.mimes = {"video/*"};
+            const int wild = jk::server::IntentMatchScore(f, "view", "video/mp4", "");
+            jk::server::AppIntentFilter g = f;
+            g.mimes = {"video/mp4"};
+            const int exact = jk::server::IntentMatchScore(g, "view", "video/mp4", "");
+            jk::server::AppIntentFilter h;
+            h.tool = "open";
+            const int opOnly = jk::server::IntentMatchScore(h, "", "image/png", "");
+            check(wild == 2 && exact == 3 && exact > wild && opOnly == 1 &&
+                      jk::server::IntentMatchScore(f, "edit", "video/mp4", "") == 0 &&
+                      jk::server::IntentMatchScore(f, "view", "image/png", "") == 0 &&
+                      jk::server::IntentMatchScore(f, "view", "", "") == 0,
+                  "108-4 인텐트 필터 매칭 — 정확>와일드·불일치 0·operation 전용");
+        }
     }
 
     // [docs/106 §3 — 테마 토큰] 프리셋 3종의 데스크톱 텍스트 대비 불변식.
