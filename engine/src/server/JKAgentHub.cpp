@@ -819,6 +819,27 @@ void JKWindowServer::HandleAgentQuery(JKClientConnection& client,
                     }
                     CommitChromeResize(*target, target->Id(), static_cast<int>(w),
                                        static_cast<int>(h), dispW, dispH);
+                    // [2026-12-20 사용자 폰 테트리스 하단 버튼 잘림] 클라 자기
+                    // 리사이즈는 기존 좌상단을 유지하므로 화면보다 커지면 하단이
+                    // 작업 영역 밖으로 나간다 — 리사이즈 후 작업 영역 안으로
+                    // 위치를 클램프한다(리사이즈만; window_move의 화면 밖 허용은
+                    // Windows 동작 유지).
+                    if (window_) {
+                        int ww = 0, wh = 0;
+                        SDL_GetWindowSize(window_, &ww, &wh);
+                        const int reserve =
+                            compositor_->ShellReserveHeight();
+                        const int nx = std::max(
+                            0, std::min(target->X(),
+                                        std::max(0, ww - dispW)));
+                        const int ny = std::max(
+                            0, std::min(target->Y(),
+                                        std::max(0, wh - reserve - dispH)));
+                        if (nx != target->X() || ny != target->Y()) {
+                            compositor_->SetLayerPosition(target->Id(), nx, ny);
+                            target->SetPosition(nx, ny);
+                        }
+                    }
                     PushWindowListUnsafe();  // 태스크바 크기 표기 동기
                     reply = "{\"ok\":true}";
                 }
