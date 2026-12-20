@@ -397,7 +397,12 @@ void JKDesktopShell::Init(const ShellHost& host) {
             // [2026-11-13 사용자 "같은 아이콘 많다" 원존] 내부 모듈은 사용자 앱이
             // 아니다 — taskbar = 셸 UI 자체, filedlg = 대화상자 자식. 런처에
             // 셀로 뜨면 아트가 없어 테트리스 공용 아이콘을 소비한다.
-            if (appName == "taskbar" || appName == "filedlg") continue;
+            // [2026-12-20 사용자 "모순되거나 불합리한 UI"] script 모듈은
+            // 스크립트 .jkx(워크숍)의 호스트 DLL — 단독 셀은 .app.js 사이드카가
+            // 없어 열면 "[script error] cannot open script"만 보인다 → 셀 제외
+            // (taskbar/filedlg 내부 모듈과 동형).
+            if (appName == "taskbar" || appName == "filedlg" ||
+                appName == "script") continue;
             LauncherIcon icon;
             icon.appName = appName;
             const char* ko = jk::AppDisplayTitleFor(appName);

@@ -97,6 +97,14 @@ int ShapeIndex(TetrisGame::PieceType type) {
 
 } // anonymous namespace
 
+bool TetrisGame::ShapeCell(PieceType type, int rotation, int y, int x) {
+    const int t = ShapeIndex(type);
+    if (t < 0 || rotation < 0 || rotation > 3) return false;
+    if (y < 0 || y > 3 || x < 0 || x > 3) return false;
+    return kShapes[t][rotation][y][x];
+}
+
+
 // ---------------------------------------------------------------------------
 // TetrisGame
 // ---------------------------------------------------------------------------
@@ -483,6 +491,10 @@ public:
 // [2026-11-25 감사] 최고점 영속 — state/games.json {"tetris_best":N}.
 namespace {
 std::string GamesStatePath() {
+#if defined(__ANDROID__)
+    // [2026-12-20] APK state seam: app_process 경로가 아닌 CWD(files) 상대 정본.
+    return "state/games.json";
+#endif
     const std::string exe = jk::fs::GetExecutablePath();
     std::string base;
     if (!exe.empty()) {
@@ -531,6 +543,10 @@ void SaveBest(const char* key, int value) {
     if (out) out << body;
 }
 } // namespace
+
+// [2026-12-20] 최고점 영속 접근자(공용) — 내부 헬퍼 승격(익명 네임스페이스 밖).
+int TetrisLoadBestScore() { return LoadBest("tetris_best"); }
+void TetrisSaveBestScore(int score) { SaveBest("tetris_best", score); }
 
 // ---------------------------------------------------------------------------
 // TetrisGameWindow

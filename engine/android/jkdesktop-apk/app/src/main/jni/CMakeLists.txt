@@ -348,14 +348,14 @@ add_library(jkapp_minesweeper SHARED
     ${ENG}/src/apps/AppLauncherItem.cpp
     ${ENG}/src/apps/TetrisApp.cpp)
 target_compile_definitions(jkapp_minesweeper PRIVATE JKAPP_MODULE_BUILD)
-target_link_libraries(jkapp_minesweeper PRIVATE jkclient)
+target_link_libraries(jkapp_minesweeper PRIVATE jkclient imgui)
 set_target_properties(jkapp_minesweeper PROPERTIES PREFIX "lib")
 add_library(jkapp_tetris SHARED
     ${ENG}/src/apps/JKAppModule_tetris.cpp
     ${ENG}/src/apps/ClientTetrisApp.cpp
     ${ENG}/src/apps/TetrisApp.cpp)
 target_compile_definitions(jkapp_tetris PRIVATE JKAPP_MODULE_BUILD)
-target_link_libraries(jkapp_tetris PRIVATE jkclient)
+target_link_libraries(jkapp_tetris PRIVATE jkclient imgui)
 set_target_properties(jkapp_tetris PROPERTIES PREFIX "lib")
 add_library(jkapp_testwin SHARED
     ${ENG}/src/apps/JKAppModule_testwin.cpp

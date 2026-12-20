@@ -15,6 +15,13 @@
 
 namespace jk {
 
+// [2026-12-20] state/games.json 영속 접근자 — ImGui 클라(ClientMineSweeperApp)와
+// 레거시 구현이 공용한다(단일 진실원 — 복제 금지).
+int MinesweeperLoadBest(int diffIndex);       // 0..2, 0 = 기록 없음
+void MinesweeperSaveBest(int diffIndex, int seconds);
+int MinesweeperLoadLastDifficulty();          // 0..2 (미저장 = 0)
+void MinesweeperSaveLastDifficulty(int diffIndex);
+
 class MineSweeperGame {
 public:
     enum class Mark { None, Flag, Question };

@@ -35,6 +35,11 @@ constexpr int kCellSize = 24;
 // [2026-11-28] 최고 기록 영속 — state/games.json {"ms_best_<diff>":초}.
 namespace {
 std::string MsStatePath() {
+#if defined(__ANDROID__)
+    // [2026-12-20] APK state seam: GetExecutablePath = app_process 읽기전용
+    // 경로 — CWD(app-private files) 상대가 정본(서버 StateDir 규약과 동일).
+    return "state/games.json";
+#endif
     const std::string exe = jk::fs::GetExecutablePath();
     std::string base;
     if (!exe.empty()) {
@@ -86,6 +91,29 @@ std::string MsDiffKey(int diff) {   // 0=초급 1=중급 2=고급
     return std::string("ms_best_") + std::to_string(diff);
 }
 } // namespace
+
+} // namespace
+
+// [2026-12-20] state/games.json 영속 접근자(공용) — 내부 헬퍼 승격.
+// (익명 네임스페이스 밖 = 외부 TU 링크 — 내부 헬퍼 MsLoadBest 등은 TU 가시.)
+int MinesweeperLoadBest(int diffIndex) {
+    if (diffIndex < 0 || diffIndex > 2) return 0;
+    return MsLoadBest(MsDiffKey(diffIndex));
+}
+void MinesweeperSaveBest(int diffIndex, int seconds) {
+    if (diffIndex < 0 || diffIndex > 2) return;
+    MsSaveBest(MsDiffKey(diffIndex), seconds);
+}
+int MinesweeperLoadLastDifficulty() {
+    const int d = MsLoadBest("ms_last_diff");
+    return (d >= 0 && d <= 2) ? d : 0;
+}
+void MinesweeperSaveLastDifficulty(int diffIndex) {
+    if (diffIndex < 0 || diffIndex > 2) return;
+    MsSaveBest("ms_last_diff", diffIndex);
+}
+
+namespace {
 
 constexpr int kMinWindowWidth = 200;
 constexpr int kIconSize = 16;

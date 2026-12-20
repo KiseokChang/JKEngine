@@ -491,7 +491,7 @@ add_library(jkapp_minesweeper SHARED
     src/apps/TetrisApp.cpp
 )
 target_compile_definitions(jkapp_minesweeper PRIVATE JKAPP_MODULE_BUILD)
-target_link_libraries(jkapp_minesweeper PRIVATE jkclient)
+target_link_libraries(jkapp_minesweeper PRIVATE jkclient imgui)
 # Windows DLL naming without the MinGW "lib" prefix — the host loads
 # "jkapp_<name>.dll" and the .jkx container (Phase C) will use the same name.
 set_target_properties(jkapp_minesweeper PROPERTIES PREFIX "")
@@ -502,7 +502,7 @@ add_library(jkapp_tetris SHARED
     src/apps/TetrisApp.cpp
 )
 target_compile_definitions(jkapp_tetris PRIVATE JKAPP_MODULE_BUILD)
-target_link_libraries(jkapp_tetris PRIVATE jkclient)
+target_link_libraries(jkapp_tetris PRIVATE jkclient imgui)
 set_target_properties(jkapp_tetris PROPERTIES PREFIX "")
 
 add_library(jkapp_testwin SHARED

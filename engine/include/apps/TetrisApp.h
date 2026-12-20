@@ -12,6 +12,11 @@
 
 namespace jk {
 
+// [2026-12-20] 최고점 영속 접근자(state/games.json tetris_best) — ImGui 클라
+// (ClientTetrisApp)와 레거시 구현 공용.
+int TetrisLoadBestScore();
+void TetrisSaveBestScore(int score);
+
 // Pure Tetris model: 10x20 board, 7 tetrominoes, rotation, lock delay,
 // line clearing, score/level, and game-over detection.
 class TetrisGame {
@@ -58,6 +63,8 @@ public:
     const Piece& GetCurrentPiece() const { return current_; }
     // [2026-12-20 docs/116 P2] 다음 조각 미리보기용.
     PieceType GetNextType() const { return nextType_; }
+    // 4x4 조각 행렬 접근(회전 0..3) — ImGui 클라 렌더 공용.
+    static bool ShapeCell(PieceType type, int rotation, int y, int x);
     const Cell (&GetBoard() const)[kRows][kCols] { return board_; }
 
     // Get the color for a piece type.

@@ -73,24 +73,66 @@ void ClientClockApp::OnFrameCommitted() { frameDirty_ = false; }
 void ClientClockApp::BuildUi(int w, int h) {
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(ImVec2(static_cast<float>(w), static_cast<float>(h)));
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar |
-                                   ImGuiWindowFlags_NoResize |
-                                   ImGuiWindowFlags_NoMove |
-                                   ImGuiWindowFlags_NoScrollbar;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    const ImGuiWindowFlags flags =
+        ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+        ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings;
     if (!ImGui::Begin("##clock", nullptr, flags)) {
         ImGui::End();
+        ImGui::PopStyleVar(2);
         return;
     }
+    const auto& t = jk::theme::current();
+    const float pad = jk::text::ScaleUiPxF(14.0f);
+    const float gap = jk::text::ScaleUiPxF(8.0f);
+    const float btnH = jk::text::ScaleUiPxF(40.0f);
 
-    // [2026-11-25] 탭 3종 — 시계/타이머/스톱워치.
-    if (ImGui::Button(tab_ == 0 ? "[시계]" : "시계")) { tab_ = 0; frameDirty_ = true; }
-    ImGui::SameLine();
-    if (ImGui::Button(tab_ == 1 ? "[타이머]" : "타이머")) { tab_ = 1; frameDirty_ = true; }
-    ImGui::SameLine();
-    if (ImGui::Button(tab_ == 2 ? "[스톱워치]" : "스톱워치")) { tab_ = 2; frameDirty_ = true; }
-    ImGui::Separator();
-    if (tab_ == 1) { BuildTimerTab(w); ImGui::End(); return; }
-    if (tab_ == 2) { BuildStopwatchTab(w); ImGui::End(); return; }
+    // [2026-12-20 폰 육안 검토] 탭 3종 — 활성 표시를 대괄호 문자열("[시계]")
+    // 에서 선택 토큰 스타일로 교체(문구가 상태에 따라 바뀌는 불합리 소각).
+    static const char* kTabs[3] = { "시계", "타이머", "스톱워치" };
+    float tx = pad;
+    for (int i = 0; i < 3; ++i) {
+        const bool active = tab_ == i;
+        const ImVec2 tsz = ImGui::CalcTextSize(kTabs[i]);
+        const float bw = tsz.x + jk::text::ScaleUiPxF(28.0f);
+        const SDL_Color fill = active ? t.selectionBg : t.widgetFace;
+        const SDL_Color fg = active ? t.selectionText : t.widgetText;
+        ImGui::SetCursorScreenPos(ImVec2(tx, pad));
+        ImGui::PushID(i);
+        ImGui::PushStyleColor(ImGuiCol_Button,
+                              IM_COL32(fill.r, fill.g, fill.b, 255));
+        ImGui::PushStyleColor(
+            ImGuiCol_ButtonHovered,
+            theme::ToImVec4(theme::Lighten(fill, 0.10f)));
+        ImGui::PushStyleColor(
+            ImGuiCol_ButtonActive,
+            theme::ToImVec4(theme::Lighten(fill, -0.12f)));
+        ImGui::PushStyleColor(ImGuiCol_Text,
+                              IM_COL32(fg.r, fg.g, fg.b, 255));
+        if (ImGui::Button(kTabs[i], ImVec2(bw, btnH))) {
+            tab_ = i;
+            frameDirty_ = true;
+        }
+        ImGui::PopStyleColor(4);
+        ImGui::PopID();
+        tx += bw + gap;
+    }
+    const float contentTop = pad + btnH + gap;
+    ImGui::SetCursorScreenPos(ImVec2(pad, contentTop));
+    if (tab_ == 1) {
+        BuildTimerTab(w);
+        ImGui::End();
+        ImGui::PopStyleVar(2);
+        return;
+    }
+    if (tab_ == 2) {
+        BuildStopwatchTab(w);
+        ImGui::End();
+        ImGui::PopStyleVar(2);
+        return;
+    }
 
     time_t now = time(nullptr);
     tm lt{};
@@ -101,37 +143,46 @@ void ClientClockApp::BuildUi(int w, int h) {
     if (pp) lt = *pp;
 #endif
 
-    // 큰 시간 — 창 폭에 맞춰 스케일(폰/TV 어디서도 읽히게).
-    const float big = h * 0.42f;
-    ImGui::PushFont(nullptr);
-    const std::string hh = [&] {
-        char b[8];
-        std::snprintf(b, sizeof(b), "%02d:%02d", lt.tm_hour, lt.tm_min);
-        return std::string(b);
-    }();
-    const ImVec2 sz = ImGui::CalcTextSize(hh.c_str(), nullptr, false, big);
-    ImGui::SetCursorPosX((w - sz.x * 2.4f) * 0.5f);
-    ImGui::SetWindowFontScale(2.4f * (big / 48.0f) + 0.6f);
-    ImGui::TextUnformatted(hh.c_str());
-    ImGui::SetWindowFontScale(1.0f);
+    // [2026-12-20 폰 육안 검토] 큰 시간이 창 오른쪽에서 잘림(SetWindowFontScale
+    // + 엉뚱한 x 산식) — 폰트 실측으로 폭·높이에 맞춰 자동 스케일·중앙 정렬.
+    char hhBuf[8];
+    std::snprintf(hhBuf, sizeof(hhBuf), "%02d:%02d", lt.tm_hour, lt.tm_min);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImFont* font = ImGui::GetFont();
+    const float baseFs = ImGui::GetFontSize();
+    const ImVec2 unit = font->CalcTextSizeA(baseFs, FLT_MAX, 0.0f, hhBuf);
+    const float availW = static_cast<float>(w) - pad * 2.0f;
+    const float availH = static_cast<float>(h) - contentTop - pad;
+    const float scale = std::min(availW / std::max(unit.x, 1.0f),
+                                 (availH * 0.58f) / std::max(unit.y, 1.0f));
+    const float bigFs = baseFs * std::max(1.0f, scale);
+    const ImVec2 bigSz = font->CalcTextSizeA(bigFs, FLT_MAX, 0.0f, hhBuf);
+    const float bigY = contentTop + std::max(0.0f, (availH - bigSz.y) * 0.30f);
+    dl->AddText(font, bigFs, ImVec2((w - bigSz.x) * 0.5f, bigY),
+                IM_COL32(t.widgetText.r, t.widgetText.g, t.widgetText.b, 255),
+                hhBuf);
 
-    static const char* kWeek[] = {"일", "월", "화", "수", "목", "금", "토"};
+    static const char* kWeek[] = { "일", "월", "화", "수", "목", "금", "토" };
     char date[64];
     std::snprintf(date, sizeof(date), "%d년 %d월 %d일 (%s)",
                   lt.tm_year + 1900, lt.tm_mon + 1, lt.tm_mday,
                   kWeek[(lt.tm_wday + 7) % 7]);
-    const ImVec2 ds = ImGui::CalcTextSize(date);
-    ImGui::SetCursorPosX((w - ds.x) * 0.5f);
-    ImGui::TextUnformatted(date);
+    const ImVec2 dsz = ImGui::CalcTextSize(date);
+    const float dateY = bigY + bigSz.y + gap;
+    dl->AddText(font, baseFs, ImVec2((w - dsz.x) * 0.5f, dateY),
+                IM_COL32(t.widgetText.r, t.widgetText.g, t.widgetText.b, 255),
+                date);
 
     char sec[16];
     std::snprintf(sec, sizeof(sec), "%02d초", lt.tm_sec);
-    const ImVec2 ss = ImGui::CalcTextSize(sec);
-    ImGui::SetCursorPosX((w - ss.x) * 0.5f);
-    ImGui::TextDisabled("%s", sec);
+    const ImVec2 ssz = ImGui::CalcTextSize(sec);
+    dl->AddText(font, baseFs,
+                ImVec2((w - ssz.x) * 0.5f, dateY + dsz.y + gap * 0.5f),
+                IM_COL32(t.widgetText.r, t.widgetText.g, t.widgetText.b, 160),
+                sec);
 
-    ImGui::PopFont();
     ImGui::End();
+    ImGui::PopStyleVar(2);
 }
 
 namespace {
