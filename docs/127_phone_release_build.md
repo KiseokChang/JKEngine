@@ -209,3 +209,20 @@ CMAKE_BUILD_PARALLEL_LEVEL=1 \
   테트리스 조작 버튼 5종 테두리 표시·일시정지/새 게임 정상.
 - 참고: 폰 테마는 `classic`(Win95 팔레트) — 새 UI는 디자인 시스템 토큰이라
   설정에서 `dark`/`light`로 바꾸면 현대 팔레트로 표시된다.
+
+## 13. 2026-12-21 — release_17 (앱 간 통신 R1+R2+R3·잔여 소각분)
+
+- **빌드**: §3 저메모리 명령으로 `assembleRelease` **5m40s SUCCESS** —
+  `app-release.apk` **61,910,373B**, 서명 동일(릴리스 키), `classes.dex`
+  `BUILD_SHA=3f69ad99`, `libjkdesk.so`에 `app_open_platform` 심볼 확인.
+  포함: 시스템 대화상자(`jkapp_sysdlg`)·`app_call`·`app_open`+intents(갤러리
+  image/*·음악 audio/*·vplayer video/*)·메모/갤러리 파괴 조작 서버 대화상자
+  적용·Android 플랫폼 브리지(브라우저/영상 JNI 훅).
+- **설치**: mDNS 무선 adb(디바이스 2항목 중 `..._adb-tls-connect._tcp` 사용)
+  → `/data/local/tmp/jkdesktop-release-17.apk` push(4.7s) → `pm install -r`
+  **Success**(데이터 보존, 릴리스 서명 유지).
+- **실기기**: `am start --display 2 -n chang.jkdesktop/.MainActivity` →
+  pid 27721, logcat `BUILD_SHA=3f69ad99`, FATAL 0. `adb forward tcp:18091
+  tcp:8091` → `GET /shot/latest` 200(1,050,218B) 캡처에서 런처·작업표시줄·
+  테트리스 창 정상(기존 상태 보존). `GET /shot` 단독은 404(엔드포인트는
+  `/shot/latest`) — 부기.
