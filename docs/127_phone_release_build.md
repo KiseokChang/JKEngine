@@ -182,3 +182,14 @@ CMAKE_BUILD_PARALLEL_LEVEL=1 \
   - **배율 창 실측**: 폰 settings.json `text.font_scale=1.5` 명시 상태에서
     `/talk "갤러리 열어줘"` → `/shot` 캡처에서 갤러리 창이 720x560→**1080x840**
     (1.5배)로 커지고 칩·검색창·버튼·글자가 함께 커져 표시됨(docs/130 §8 실기기 확인).
+
+## 11. 2026-12-20 — release_12 (병렬 오케스트레이션·MCP 노출 포함)
+
+- 빌드: `assembleRelease` 6m41s SUCCESS — `app-release.apk` 61,797,483B,
+  서명 `7897ae23…` 동일, `classes.dex` BUILD_SHA=**d07f73e0**(`orch_run` 포함).
+- 설치: `/data/local/tmp` push(66s) + `pm install -r` Success
+  (`lastUpdateTime 2026-12-20 17:30:46`, 데이터 보존).
+- 실기기: logcat `BUILD_SHA=d07f73e0`·FATAL 0, `/talk "갤러리 열어줘"` →
+  `Launch gallery` ok, `/shot`에서 1.5배 배율 갤러리(1080x840) 유지 확인.
+  exported log — `media: vectors loaded 177`(전일 51 → 177, sidecar 지속·증가),
+  `[qembed] text llama-server pid=19877 port=18092 model_dir=models/`.
