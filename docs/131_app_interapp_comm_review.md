@@ -1,0 +1,281 @@
+# 131. 앱 간 통신 검토 — Android·iOS·Windows·macOS·Linux·Tizen 비교와 JKDesktop 설계 권고
+
+작성 2026-12-21. 사용자 요청: "안드로이드나 다른 OS의 앱간 통신을 검토해줘요"
+(+ 앞선 질문: "앱간 통신·메시지 박스 공통" 진행 상황).
+
+> 정직 표기 — 조사 방법: Android 공식 문서(intents-and-filters)와 D-Bus
+> freedesktop 위키 원문을 확인했고, 그 외 OS 항목은 공개 API 지식 기반
+> 정리다(버전별 제약은 릴리스마다 바뀌므로 구현 착수 시 공식 문서 재확인
+> 필요). Tizen docs 사이트는 SPA라 본문 추출 실패 — 내용은 API 지식 기반.
+> 사용자가 공유한 Gemini 대화 링크는 Google 로그인을 요구해 열람하지
+> 못했다(내용 미반영).
+
+## 0. 요약 (판단 3줄)
+
+1. **JKDesktop은 이미 OS 패턴의 절반을 갖고 있다** — 서버 중재형 앱 도구
+   허브(`app_tool`, docs/58) = 명시적 호출, 에이전트 이벤트 버스 = 시그널/
+   브로드캐스트, `launch_app`/위임 = 실행·핸드오프, 권한 매트릭스·승인·감사
+   = 샌드박스 경계. 다만 **호출의 주체가 에이전트(브로커)뿐이고 일반 앱은
+   다른 앱을 호출할 수 없다**.
+2. **OS들이 공통으로 가진데 JKDesktop에 없는 축**: ①앱이 앱을 겨냥하는
+   **명시적 메시지 호출**(Android explicit intent / D-Bus method call /
+   Tizen app control), ②**암시적 라우팅**(operation + URI + MIME 필터 선언
+   → 서버가 대상 선택), ③**비동기 결과의 앱-대-앱 반송**(오늘 만든
+   `DeferredReply` 큐가 그대로 재사용 가능), ④**앱 공통 메시지/확인 UI 부품**
+   (docs/116 D2 `ui::Confirm` — 설계만 있고 미구현).
+3. **권고**: 서버 중재 모델은 유지하되(보안·감사·권한 단일원) 3단계로
+   확장 — (R1) 공용 확인/메시지 UI 부품, (R2) 앱→앱 명시 호출 도구
+   (`app_call`, 지연 응답·권한·감사), (R3) operation/URI/MIME 선언형 암시
+   라우팅(`open_uri`/`app_send`). 1차 범위는 사용자 결정(§5).
+
+---
+
+## 1. OS별 앱 간 통신 모델
+
+### 1.1 Android — Intent(명시/암시) + 컴포넌트 4종 + 권한 경계
+
+- **Intent = 메시지 객체**. 용도 3종: Activity 시작(`startActivity`,
+  결과는 `startActivityForResult`/Activity Result API), Service 시작
+  (백그라운드 작업 — 최신 버전은 JobScheduler·Foreground Service 제약),
+  Broadcast(다수 수신자), Bound Service(Binder/AIDL — 클라이언트-서버
+  인터페이스).
+- **명시적 Intent**: 대상 컴포넌트 이름(package/class)을 지정.
+  앱 내부 또는 계약으로 아는 대상.
+- **암시적 Intent**: action + category + data(URI/MIME)를 적으면 시스템이
+  **intent-filter를 매니페스트에 선언한 앱**을 찾아 연결. 여러 앱이 맞으면
+  선택기(chooser). 공식 문서 확인: "Intent는 다른 앱 구성요소에서 작업을
+  요청하는 데 사용할 수 있는 메시지 객체".
+- **발견/가시성(Android 11+)**: 패키지 가시성이 제한 — 다른 앱을 보려면
+  `<queries>`/`<intent>` 선언. 암시적 호출은 시스템 라우팅을 받지만
+  query·resolve 결과는 선언 범위 안에서만 보인다.
+- **보안 경계**: `android:exported`(컴포넌트 노출), 런타임 권한, Android 8+
+  **백그라운드 암시적 브로드캐스트 제한**(명시·예외 목록만), Android 14+
+  런타임 등록 수신자의 `RECEIVER_NOT_EXPORTED`/`RECEIVER_EXPORTED` 명시,
+  Android 12+ PendingIntent mutability 플래그.
+- **공유/딥링크**: share/send intent, App Links(검증된 https 도메인),
+  custom URI scheme, FileProvider(ContentProvider로 파일 URI 공개).
+- **교훈**: ①명시(대상 지정)와 암시(계약 매칭)를 둘 다 둔다 ②수신자는
+  **매니페스트 선언**으로 발견된다 ③호출 인자와 결과가 1급 ④암시적
+  브로드캐스트는 남용되기 쉬워 OS가 뒤늦게 제한했다 ⑤노출·가시성·권한은
+  프레임워크가 경계에서 강제한다.
+
+### 1.2 iOS / macOS — 샌드박스 경계와 명시적 공유 표면
+
+- **iOS(강한 샌드박스)**: 앱 간 직접 IPC는 사실상 불가. 허용된 표면만:
+  - **URL scheme**(`openURL`/`UIApplicationDelegate` — 앱 간 소량 데이터),
+    **Universal Links**(https + apple-app-site-association)
+  - **Share/Action/App Extensions**(시스템 선택기 경유 — 공유·편집 확장)
+  - **App Groups**(같은 팀 개발 앱 컨테이너 공유), Keychain access groups
+  - **App Intents**(iOS 16+, Siri/단축어 — OS가 중재하는 명시 호출)
+  - XPC는 iOS에서 앱 간 공개 API 아님(내부 프레임워크/확장 경계)
+- **macOS**: **XPC**(launchd 서비스·Mach 기반, 코드 서명/entitlement로
+  신뢰), **Apple Events**(스크립팅/NSAppleScript), **Distributed
+  Notifications**(레거시 브로드캐스트), URL scheme/NSUserActivity(Handoff),
+  App Groups(샌드박스).
+- **교훈**: ①샌드박스 OS는 일반 IPC를 막고 **선언된 표면(URL/확장/그룹)만**
+  연다 ②OS 중재자(시스템 선택기/Shortcuts)가 라우팅과 사용자 동의를
+  소유한다 ③데이터 공유와 코드 호출을 분리한다.
+
+### 1.3 Windows — 느슨한 IPC + 패키지(UWP)의 capability 계층
+
+- **Win32 클래식**: COM/OLE(local server 등록, Running Object Table),
+  **WM_COPYDATA**(창 간 동기 메시지), named pipe, `RegisterWindowMessage`,
+  DDE, 파일 연관/URI 스킴(`ShellExecute`), 클립보드.
+- **WinRT/UWP(패키지 앱)**: **URI/Protocol activation**(커스텀 스킴을
+  매니페스트에 선언 → 다른 앱이 `LaunchUriAsync`), **App Service**
+  (`AppServiceConnection`, 패키지 패밀리 이름 + 서비스 이름, `appService`
+  capability 선언), Share contract, 파일/URI picker(브로커 경유 — 샌드박스
+  파일 접근).
+- **교훈**: ①비패키지는 전통적으로 자유롭지만 UAC/무결성 수준 경계가
+  있다 ②패키지 앱은 capability 선언이 호출 조건 ③URI activation은 OS
+  전반의 공통 명시/암시 겸용 진입점.
+
+### 1.4 Linux 데스크톱 — D-Bus(표준 버스) + XDG
+
+- **D-Bus**(freedesktop 확인): 앱 간 통신을 위한 메시지 버스. **system
+  버스**(하드웨어/프린터 등 시스템 이벤트)와 **세션 버스**(사용자 앱 간)
+  두 데몬. 애플리케이션은 서비스 이름(well-known name)·오브젝트 경로·
+  인터페이스로 **method 호출(동기/비동기, 반환값)/signal(브로드캐스트)/
+  property**를 주고받는다. introspection XML, 서비스 활성화(on-demand
+  launch), 버스 정책 XML로 허용/거부, 샌드박스 앱은 `xdg-desktop-portal`
+  경유(파일 선택·URI 열기 중재).
+- **그 밖**: `.desktop` 엔트리 + MIME 타입(`xdg-open`/`xdg-mime`)으로
+  파일/URI 핸들러 라우팅, Wayland는 앱 간 전역 소켓 없음.
+- **교훈**: ①버스가 **서비스 레지스트리·라우팅·활성화·정책**을 한 곳에서
+  제공(우리 서버와 가장 가까운 모델) ②method/reply(유향)와 signal(무향)을
+  구분 ③샌드박스는 portal(중재 브로커)로 보완.
+
+### 1.5 Tizen — App Control(의도와 동형) + Data Control·Message Port
+
+- **App Control**(`app_control` API): Android Intent와 동형.
+  - **operation** 문자열(`http://tizen.org/appcontrol/operation/view`,
+    `share`, `pick`, `create_content`, `send_text`, `default` 등) +
+    **URI + MIME + extra data**.
+  - **명시적**: 대상 앱 ID 지정. **암시적**: operation/MIME/URI로 매칭 —
+    수신 앱은 매니페스트 `<app-control>`로 선언.
+  - 호출 `app_control_send_launch_request`(+결과 콜백), 앱 실행 서비스가
+    레지스트리·실행 중개. Web/.NET에도 대응 API.
+- **Data Control**: SQLite 계열 데이터를 provider/consumer로 공유(매니페스트
+  권한 선언).
+- **Message Port**: 로컬 포트 등록 + 신뢰된 원격 앱 간 메시지(기기 내
+  앱→앱 메시지).
+- **Application Service**: UI 없는 서비스 앱을 호출·이벤트 콜백으로 구동.
+- **교훈**: 모바일 OS의 intent 모델을 셸/서비스/데이터까지 일관되게
+  확장. 사용자(삼성/타이젠 현업) 관점에서 **JKDesktop의 app_tool을
+  operation/URI/MIME 어휘로 확장**하면 Android·Tizen 양쪽 습관과 정합.
+
+### 1.6 한눈 비교
+
+| 축 | Android | iOS/macOS | Windows | Linux | Tizen | JKDesktop 현행 |
+|---|---|---|---|---|---|---|
+| 명시 호출 | explicit Intent(ComponentName) | App Intents/XPC(macOS) | COM/app service/URI | D-Bus method(서비스명) | App Control(app id) | `app_tool`(에이전트 경유만) |
+| 암시 호출 | implicit Intent(action+data+MIME 필터) | URL scheme/Universal Link | URI activation/MIME | D-Bus 이름·xdg MIME | App Control(operation+MIME) | **없음** |
+| 발견/선언 | 매니페스트 intent-filter + `<queries>` | Info.plist/entitlement/AASA | 매니페스트 capability | 버스 이름/introspection | `<app-control>` 매니페스트 | `AgentToolRegister`(런타임) |
+| 결과 반송 | Activity Result | completion/URL callback | async/await·AppService reply | D-Bus reply | launch_request callback | `AgentToolResult`(reqId) — 앱 발신 불가 |
+| 브로드캐스트 | Broadcast(암시 제한) | Distributed Notifications(mac) | WM_* / 등록 메시지 | D-Bus signal | 이벤트/메시지 포트 | `AgentEventSubscribe`/`publish_event` |
+| 데이터 공유 | ContentProvider/FileProvider | App Groups/확장 | 클립보드/파일 피커 | portal/파일 | Data Control | `files_*`·`file_open`(문서 허브) |
+| 보안 경계 | exported·권한·가시성 | 샌드박스·entitlement | UAC/IL·capability | 버스 정책·portal | 매니페스트 권한 | 권한 매트릭스·승인 ask·receipts |
+| 활성화 | 시스템이 컴포넌트 기동 | OS 중재 | ShellExecute/activation | D-Bus 서비스 활성화 | app control 레지스트리 | `launch_app`(수동) |
+
+---
+
+## 2. JKDesktop 현행 대응 — 있는 것과 빠진 것
+
+### 2.1 있는 것 (실측 근거)
+
+- **서버 중재 구조**: 모든 클라가 창 서버 파이프(unix 소켓/네임드 파이프)에
+  연결, 서버가 클라이언트 테이블·권한·감사 소유 (`engine/src/server/`).
+- **명시적 도구 허브**: `AgentToolRegister`/`AgentToolCall`/
+  `AgentToolResult` 3메시지 + 서버 게이트 + 3단 권한 키(`app_tool.<app>.<tool>`
+  > `<app>` > `app_tool`) + 승인 파이프라인. MCP 동적 tools/list로 노출
+  (`jkagentd`). 등록 앱: vplayer, music(spatial), filedlg, minesweeper(act/
+  snapshot), workshop script. 실사용: 음악 → vplayer 위임, 갤러리 →
+  `file_open`(filedlg).
+- **이벤트 버스**: `AgentEventSubscribe` + `publish_event`(주제 상한·레이트
+  리밋) + 서버 내부 이벤트(`window.created/destroyed/focused`,
+  `media.changed/thumb_ready`, `file.open_result`, `agent.approval_request`
+  등). 구독자: 채팅·알림·트리거.
+- **실행/활성화**: `launch_app`(중복 창 포커스 수형 2026-12-07), 최소화/
+  복원, `file_open` 대화상자, 알림 센터(`agent.notify`).
+- **오늘의 자산**: `DeferredReply` 큐 + 워커 스레드(orch_run, 2026-12-19) —
+  **비동기 호출 응답을 나중에 요청자에게 회송하는 배관**이 이미 있다.
+  `orch_run`은 셸 파이프라인 실행 + MCP 노출까지.
+
+### 2.2 빠진 것 (OS 비교에서 드러남)
+
+1. **앱 발신 호출 불가**: `app_tool`은 에이전트/브로커(AgentQuery)가
+   호출하는 경로. 일반 창 앱이 "다른 앱 도구를 부른다"는 1급 API가 없다
+   (`JKClientApplication`에 호출 헬퍼·결과 수신 API 없음).
+2. **암시적 라우팅 없음**: operation/URI/MIME 필터 선언·매칭이 없다.
+   파일→뷰어(이미지 갤러리·영상 vplayer), 브라우저 링크→앱, 공유하기 같은
+   라우팅은 앱마다 하드코딩(위임)이다.
+3. **수신 계약의 선언 계층**: 도구 이름/스키마만 있고 "어떤 콘텐츠를
+   받을 수 있는가"(MIME/URI/operation) 선언이 없다.
+4. **앱 공통 메시지/확인 UI 부품**: docs/116 D2 `ui::Confirm` 설계만 있고
+   미구현. ImGui 앱에는 공용 다이얼로그가 없고(2단 확인 버튼 + D1 Banner가
+   현 관례), 레거시 `JKMessageBox`(JKDC)만 구형 앱에 남아 있다.
+5. **활성화 결합**: `app_tool`은 대상 앱이 이미 실행·등록되어 있어야
+   한다(미실행 = `unknown_app_tool`). Android/Tizen/D-Bus는 필요 시
+   시스템이 대상 앱을 기동(launch-on-demand)한다. (`launch_app`은 별도 호출.)
+
+---
+
+## 3. 설계 권고안
+
+원칙: **서버 중재 유지**(권한·승인·감사·수명의 단일원 — 이미 확립된 구조).
+새 소켓/버스를 만들지 않고 기존 파이프·도구 허브·이벤트 버스·지연 응답
+큐를 확장한다.
+
+### R1. 공용 확인/메시지 UI 부품 (docs/116 D2 이행)
+
+- `include/ui/JKDialog.h`(ImGui, 테마 토큰): `ui::ConfirmDialog` — 제목/본문
+  /[주 동작][취소], 기본 포커스=취소, Enter/Esc, 10-foot 치수(버튼 ≥44px),
+  호출 앱 **창 안 오버레이**(오늘 지뢰찾기/테트리스 오버레이와 같은 기법 —
+  프로세스 분리 앱에서 서버 전역 모달은 소유/포커스 계약이 비싸다).
+- 결과 통보는 기존 `ui::Banner`(D1)와 역할 분리: Banner=결과, Dialog=결정.
+- 적용: 파괴 동작이 있는 앱(알림 전체 지우기, 메모 삭제, AgentMgr 권한/
+  신뢰, 음악 태그 덮어쓰기, 라이브러리·파일 위험 동작) — 기존 2단 확인은
+  유지해도 무방(규약에 "확인 방식은 Dialog 또는 2단" 명시).
+- 레거시 `JKMessageBox`는 구형 JKDC 앱용으로 유지하되 새 앱은 사용 금지.
+- UI 키트 앱·프로브 게이트(docs/120 §7) 절차 동일.
+
+### R2. 앱→앱 명시 호출 — `app_call` (explicit intent)
+
+- **신규 서버 도구(앱 발신)**: 클라 API `JKClientApplication::CallApp
+  (targetApp, tool, argsJson, callback)` → 서버 `app_call` 처리.
+  - `args`: `{app, tool, args, timeoutMs?}`. 서버는 `app_tool`과 같은 3단
+    게이트 + **호출자 식별**(출발 앱)로 `app_call.<src>.<dst>` 권한 키(없으면
+    `app_call` 전역, 기본 ask 또는 allow — 사용자 결정).
+  - 중계는 기존 `AgentToolCall` → 대상 앱 `AgentToolResult`. 결과는 오늘
+    만든 **`DeferredReply` 큐**로 발신 앱 연결에 회송(deferred 응답 패턴
+    재사용). 타임아웃 = 기존 10s 규약.
+  - 감사 = receipts/use_journal에 src→dst 기록.
+- **실행 중 조건**: 1차는 대상 미실행 = `app_not_running` 즉답(fail-closed).
+  자동 기동은 R3와 함께 사용자 결정(§5 Q3).
+
+### R3. 암시 라우팅 — `operation`/URI/MIME 필터
+
+- `AgentToolRegister`에 선택 블록 추가:
+  `"intents":[{"operation":"view","mime":["image/*","video/*"],"uriPrefix":"file://"}, ...]`
+  (Android intent-filter / Tizen app-control 매니페스트의 대응물).
+- 서버 도구 `app_open`(또는 에이전트 `open_uri`): `{uri, mime?, operation?}` →
+  등록된 필터 매칭 → 후보 1 = 자동 호출, 복수 = `ambiguous`+후보(기존
+  app_tool 자기교정 규약) 또는 choose 이벤트.
+- 매칭 우선순위: 명시 URI 스킴 > MIME 정확 > MIME 와일드카드 > operation
+  기본. 동점은 등록 순/창 포커스.
+- 용례: 파일/갤러리 → 영상(vplayer·폰 VideoPlayerActivity), 이미지 →
+  갤러리, 문서 → 터미널/외부, 브라우저 링크, 채팅의 "열어줘".
+- 폰 플랫폼 브리지: 엔진 앱이 없으면 기존 JNI 훅(`JkPlayVideo`,
+  `BrowserActivity` OPEN_BROWSER, `JkVideoCommand`)으로 위임 — Android
+  Intent와 같은 어휘(`view`+MIME)를 유지해 TV·폰 동작이 갈리지 않게.
+
+### R4. 이벤트 버스의 주제 계약 (기존 확장)
+
+- `app.<name>.<event>` 주제 네임스페이스 + 페이로드 JSON 스키마를 앱 등록 시
+  선언. 구독 필터(접두/정규식)는 트리거 선례 승계.
+- 암시 브로드캐스트 남용 제한(Android 8 교훈): 주제 구독은 명시 등록 앱만,
+  레이트 리밋은 기존 publish 예산 유지, 민감 이벤트는 권한 키.
+
+### R5. 보안·감사 체크리스트
+
+- 호출자 식별(연결 id → 앱 키: 2026-12-20 `spawnedAppByPid_`/WindowList.app
+  재사용), 대상 노출(`app_call`/`intents` 선언), 승인 ask 파이프라인,
+  receipts 기록, 타임아웃, 페이로드 크기 상한(기존 256KiB args 규약),
+  fail-closed 기본값.
+
+### R6. 단계 배치
+
+1. **1차(작음)**: R1 공용 Dialog 부품 + 2~3개 앱 적용 + UI 키트/probe.
+2. **2차(중간)**: R2 `app_call`(명시 호출, DeferredReply 재사용, 권한·감사,
+   클라 헬퍼, 셀프테스트·프로브).
+3. **3차(큼)**: R3 필터 선언 + `app_open` 라우팅 + 폰/플랫폼 브리지 매핑.
+
+---
+
+## 4. 위험·트레이드오프
+
+- **호출 루프/재진입**: 앱 A→B→A 상호 호출 — 깊이 상한(예: 4)·호출자
+  스택 추적 필요.
+- **지연 응답 수명**: 발신 앱이 먼저 종료/리사이즈 — 기존 연결 id 회송
+  규약으로 안전하게 버린다(orch_run 선례).
+- **암시 라우팅 모호성**: 다중 후보 = ambiguous 규약(임의 선택 금지 — 기존
+  app_tool 자기교정 정합).
+- **과잉 설계**: v1은 도구 호출(app_tool) 재사용만으로 명시 호출 충분 —
+  URI/MIME 필터는 실제 라우팅 수요(파일→뷰어 등)가 확인된 뒤 R3로.
+
+## 5. 결정 질문 (사용자 몫)
+
+- **Q1 시작 범위**: (a) R1 공용 메시지/확인 UI 부품만 / (b) R1+R2 명시
+  `app_call` / (c) R1+R2+R3 암시 라우팅까지.
+- **Q2 앱→앱 호출 권한**: 기본 allow(창 앱 간 신뢰) vs 기본 ask(승인 스트립)
+  vs 앱별 키(`app_call.<src>.<dst>`).
+- **Q3 미실행 대상**: 즉시 `app_not_running` 오류 vs 자동 실행 후 전달
+  (Android/Tizen 방식 — 스폰 지연·실패 처리가 추가됨).
+- **Q4 공용 Dialog의 형태**: 앱 창 내 오버레이(권고 — 프로세스 독립, 테마
+  토큰, 10-foot) vs 서버 소유 별도 창.
+
+---
+관련: docs/58(app_tool hub), docs/107(ruflo — 자체 코어 선택), docs/111
+(데스크톱 OS 전략), docs/116 §3(D1 Banner·D2 Confirm), docs/120(디자인
+시스템), docs/125·§8(오케스트레이션·DeferredReply), docs/129·130(배율),
+docs/114(세션 정산).
