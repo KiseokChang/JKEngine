@@ -193,3 +193,19 @@ CMAKE_BUILD_PARALLEL_LEVEL=1 \
   `Launch gallery` ok, `/shot`에서 1.5배 배율 갤러리(1080x840) 유지 확인.
   exported log — `media: vectors loaded 177`(전일 51 → 177, sidecar 지속·증가),
   `[qembed] text llama-server pid=19877 port=18092 model_dir=models/`.
+
+## 12. 2026-12-20 밤 — release_14/15/16 (앱 완성도·디자인 시스템 정리분)
+
+- **release_14**(`de68abf4`): 지뢰찾기·테트리스 ImGui 재작성, 시계 수형,
+  스크립트 모듈 셀 제외, 테트리스 next 미리보기·작업표시줄 라벨 픽셀 blit 포함.
+  폰 `/shot`: 새 지뢰찾기(지뢰/시간 칩·초급/중급/고급·격자)·새 테트리스(점수/
+  레벨/최고·다음 패널) 렌더, 작업표시줄 아이콘+"지뢰찾기"/"테트리스" 라벨 확인.
+  **발견**: 테트리스 하단이 화면 밖(클라 자기 리사이즈가 좌상단 유지).
+- **release_15**(`a41b03ee`): `window_resize` 후 작업 영역 안으로 위치 클램프
+  — 폰 테트리스가 화면 안에 들어와 하단 조작 버튼 표시 확인. **부수 발견**:
+  classic 테마에서 widgetFace==appClearBg라 비활성 버튼 면이 배경에 묻힘.
+- **release_16**(`bb8bb5a3`): 버튼을 카드/표면 파생 면+1px 테두리로 보강(지뢰·
+  테트리스·시계), ImGui 스타일 스택 팝 순서 수형. 폰 `/shot` 최종 확인 —
+  테트리스 조작 버튼 5종 테두리 표시·일시정지/새 게임 정상.
+- 참고: 폰 테마는 `classic`(Win95 팔레트) — 새 UI는 디자인 시스템 토큰이라
+  설정에서 `dark`/`light`로 바꾸면 현대 팔레트로 표시된다.
