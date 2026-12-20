@@ -223,7 +223,6 @@ void ClientMineSweeperApp::OnInit() {
     gameWin->SetAttrFlags(WA_CHROMELESS);
     gameWin->SetWindowRect(JKRect{ 0, 0, clientArea.w, clientArea.h });
     gameWin->SetDock(DOCK_FILL);
-    impl_->mineWindow->NewGame();
     // MINOR-4 — 난이도 변경(메뉴 클릭) 후 재등록. OnInit은 JKClientApplication
     // ::Init의 surface_->Connect() 이후에 불린다 — 연결 전 "조용한 false" 경로
     // 회피.
@@ -233,6 +232,10 @@ void ClientMineSweeperApp::OnInit() {
     // (SetSelfResizeRequestCb 계약 참조).
     impl_->mineWindow->SetSelfResizeRequestCb(
         [this](int w, int h) { impl_->RequestSelfResize(w, h); });
+    // [2026-12-20 docs/116 P2] 지난 난이도 복원 — 콜백 설치 뒤에 불러야
+    // 창 크기 재계산이 서버 리사이즈 요청으로 나간다. 그 뒤 새 판 시작.
+    impl_->mineWindow->RestoreSavedDifficulty();
+    impl_->mineWindow->NewGame();
 
     SetMainWindow(std::move(main));
     SetTimerInterval(Impl::kTimerMs);

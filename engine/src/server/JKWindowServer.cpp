@@ -3154,6 +3154,10 @@ void JKWindowServer::ReapSpawnedChildren() {
 
 // CleanupDisconnectedClients iterate under it, and std::mutex is not
 // recursive.
+namespace {
+std::string ReadProcClientArg(unsigned long pid);  // 정의는 파일 후단(스폰 앱 키 조회)
+}  // namespace
+
 void JKWindowServer::PushWindowListUnsafe() {
     JKClientConnection* shell = nullptr;
     ipc::WindowListPayload payload{};
@@ -3179,6 +3183,19 @@ void JKWindowServer::PushWindowListUnsafe() {
             }
             std::strncpy(entry.title, c->Title().c_str(), sizeof(entry.title) - 1);
             entry.pid = c->Pid();
+            // [2026-12-20 docs/116 X6] 스폰 앱 키 — 작업표시줄 창 버튼의
+            // 아이콘·표시명 근거(launch_app 중복 판정과 같은 해석: 스폰 pid 맵
+            // → posix/Android는 /proc cmdline 보완).
+            {
+                std::string appKey;
+                {
+                    std::lock_guard<std::mutex> lock(spawnAppMutex_);
+                    auto it = spawnedAppByPid_.find(c->Pid());
+                    if (it != spawnedAppByPid_.end()) appKey = it->second;
+                }
+                if (appKey.empty()) appKey = ReadProcClientArg(c->Pid());
+                std::strncpy(entry.app, appKey.c_str(), sizeof(entry.app) - 1);
+            }
         }
     }
     if (shell) {

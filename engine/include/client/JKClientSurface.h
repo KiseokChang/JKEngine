@@ -27,6 +27,7 @@ struct ShellWindowInfo {
     uint32_t flags = 0;
     uint32_t pid = 0;
     std::string title;
+    std::string app;   // [2026-12-20 docs/116 X6] 스폰 앱 키(빈 = 미상)
 };
 
 // Desktop Agent API (M2a): one AgentReply pulled off the window connection.

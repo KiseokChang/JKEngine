@@ -258,3 +258,24 @@ Focus(리모컨): 2px 링, 방향키 이동, Enter=활성
 
 셀프테스트는 media-2o·1n-ds·day-4..7·orch-1..10을 포함 **1,170 PASS**(RC=0,
 데스크톱 측정).
+
+## 16. 2026-12-20 — X6 작업표시줄 아이콘·표시명 + 지뢰찾기 난이도 기억
+
+- **표시명·아이콘 정본** `include/apps/JKAppDisplay.h`: `AppDisplayTitleFor`
+  (키→한국어 표시명 30키), `AppIconAssetBase`(런처 아이콘 자산 규칙),
+  `AppKeyForDisplayTitle`(제목 역조회). 셸 런처(`JKDesktopShell`)가 갖고 있던
+  중복 표·아이콘 분기를 이 정본 소비로 교체(동작 불변).
+- **WindowList 앱 키**: `ShellWindowEntry.app[40]` 추가(기존 필드 뒤 append —
+  앞 오프셋 불변, 서버·클라 동시 빌드). `PushWindowListUnsafe`가 스폰 키 맵
+  (`spawnedAppByPid_`) + posix/Android `/proc` 보완(`ReadProcClientArg`)으로
+  채운다. `ShellWindowInfo.app`로 클라 표면에 노출.
+- **작업표시줄 창 버튼(X6)**: 앱 아이콘(`launcher_<app>@1x.png` 28px nearest
+  픽셀 blit, 앱 키별 1회 캐시) + 한국어 표시명. 앱 키 미상이면 창 제목 역조회,
+  최종 폴백은 기존 해시색 칩+제목. 좁은 버튼(오버플로 하한)은 아이콘 전용.
+  terminal: 키 표시명 = "터미널".
+- **실측(PC, 격리 서버)**: 갤러리·파일·설정·음악 4창 띄운 뒤 셸 캡처
+  (`capture_window id=1`) — 각 버튼에 런처 아이콘+한국어 라벨(갤러리/파일/
+  설정/음악)이 렌더됨, 활성 창 강조 유지.
+- **지뢰찾기 난이도 기억(P2)**: `state/games.json` 키 `ms_last_diff` 저장
+  (Impl::SetDifficulty) · `RestoreSavedDifficulty()`가 클라 OnInit에서
+  콜백 설치 뒤·NewGame 앞에 복원. 셀프테스트 **1,207 PASS** 0 failure.

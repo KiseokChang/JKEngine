@@ -1,4 +1,5 @@
 #include <desktop/JKDesktopShell.h>
+#include <apps/JKAppDisplay.h>  // 표시명·아이콘 정본(docs/116 X6)
 #include <json/JKJsonQuick.h>  // 매니페스트/일회용 JSON 파싱 정본
 #include <fs/JKFileRead.h>  // 파일 읽기 정본(docs/106 §2-5)
 
@@ -247,29 +248,7 @@ const char* const kDevOnlyApps[] = {
     // TUI 런처 셀은 "terminal:<cmd>" 키를 쓴다(위 lf/helix는 폴백 이름).
     "terminal:lf", "terminal:hx",
 };
-// [2026-11-24 완성도] 런처 라벨 정본 — 모듈 키는 소문자 영문이라 그대로 쓰면
-// 아이콘마다 "chat/files/settings"가 섞여 지저분했다(실측 라벨 목록). 표시명은
-// 여기서 한 번만 정한다(미등록 키 = 키 그대로, 정직 열화).
-const char* DisplayTitleFor(const std::string& name) {
-    static const struct { const char* k; const char* t; } kMap[] = {
-        {"browser", "브라우저"}, {"chat", "채팅"}, {"clock", "시계"},
-        {"files", "파일"}, {"gallery", "갤러리"}, {"iconedit", "아이콘"},
-        {"library", "라이브러리"}, {"minesweeper", "지뢰찾기"}, {"music", "음악"},
-        {"notes", "메모"}, {"notify", "알림"}, {"palette", "팔레트"},
-        {"script", "스크립트"}, {"settings", "설정"}, {"shot", "스크린샷"},
-        {"snap", "캡처"}, {"taskmgr", "작업"}, {"terminal", "터미널"},
-        {"tetris", "테트리스"}, {"vplayer", "비디오"}, {"agentmgr", "에이전트"},
-        {"pcx", "PCX"}, {"vector", "벡터"}, {"vfont", "V폰트"},
-        {"vpres", "프리젠"}, {"recog", "인식"}, {"jango", "잔고"},
-        {"imguidemo", "ImGui"}, {"testwin", "테스트"},
-        {"styleguide", "UI 키트"},
-    };
-    for (const auto& e : kMap) {
-        if (name == e.k) return e.t;
-    }
-    return nullptr;
-}
-
+// [2026-12-20 X6] 표시명 표 = include/apps/JKAppDisplay.h 정본(작업표시줄 공용).
 bool IsDevOnlyApp(const std::string& name) {
     for (const char* d : kDevOnlyApps) {
         if (name == d) return true;
@@ -421,7 +400,7 @@ void JKDesktopShell::Init(const ShellHost& host) {
             if (appName == "taskbar" || appName == "filedlg") continue;
             LauncherIcon icon;
             icon.appName = appName;
-            const char* ko = DisplayTitleFor(appName);
+            const char* ko = jk::AppDisplayTitleFor(appName);
             icon.title = ko ? std::string(ko) : appName;
             launcherIcons_.push_back(icon);
         }
@@ -445,49 +424,12 @@ void JKDesktopShell::Init(const ShellHost& host) {
         // 아이콘 PNG만 놓아두면 테트리스 공용 플레이스홀더에 겹치지 않는다.
         // terminal: 셀은 각 TUI 앱의 전용 아이콘 (docs/44). 아트가 없으면
         // 테트리스 플레이스홀더로 폴백.
-        char nameBase[160];
-        const char* base = "assets/icons/launcher_tetris";
-        bool hasDedicated = false;
-        if (icon.appName == "minesweeper") {
-            base = "assets/icons/launcher_mine";
-            hasDedicated = true;
-        } else if (icon.appName == "terminal:apps-bin/lf/lf.exe") {
-            base = "assets/icons/launcher_lf";
-            hasDedicated = true;
-        } else if (icon.appName == "terminal:apps-bin/helix/hx.exe") {
-            base = "assets/icons/launcher_helix";
-            hasDedicated = true;
-        } else if (icon.appName.rfind("terminal:", 0) == 0) {
-            // [2026-11-12 사용자 실측 "아이콘이 같은 놈들 많다" 원존] 안드로이드
-            // 셀은 appName "terminal:lf"/"terminal:hx"(무경로) — 종전에는 위
-            // 두 경로형 비교에만 걸려 여기로 떨어졌고, ':'가 안전 문자 검사에
-            // 걸려 전용 아트 없음 → 테트리스 공용 아트로 겹쳤다. 접두 뒤
-            // 명령 이름으로 아트를 고른다(lf/hx 계열 전부).
-            const std::string cmd = icon.appName.substr(9);
-            const bool isLf = cmd.rfind("lf", 0) == 0;
-            const bool isHx = cmd.rfind("hx", 0) == 0 ||
-                              cmd.rfind("helix", 0) == 0;
-            if (isLf || isHx) {
-                base = isLf ? "assets/icons/launcher_lf"
-                            : "assets/icons/launcher_helix";
-                hasDedicated = true;
-            }
-        } else {
-            // appName은 .jkx 매니페스트 문자열이라 경로 특수문자 방지 — 안전한
-            // 이름만 자산 경로로 쓴다.
-            bool safe = !icon.appName.empty() && icon.appName.size() < 100;
-            for (char c : icon.appName) {
-                const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                                (c >= '0' && c <= '9') || c == '_';
-                if (!ok) { safe = false; break; }
-            }
-            if (safe) {
-                std::snprintf(nameBase, sizeof(nameBase), "assets/icons/launcher_%s",
-                              icon.appName.c_str());
-                base = nameBase;
-                hasDedicated = true;
-            }
-        }
+        // [2026-12-20 docs/116 X6] 아이콘 자산 규칙 = JKAppDisplay 정본
+        // (작업표시줄 창 버튼과 같은 규칙 — 복제 금지).
+        std::string baseName = jk::AppIconAssetBase(icon.appName);
+        const bool hasDedicated = !baseName.empty();
+        if (!hasDedicated) baseName = "assets/icons/launcher_tetris";
+        const char* base = baseName.c_str();
         icon.texture = LoadTextureScaled(base);
         if (!icon.texture && hasDedicated) {
             icon.texture = LoadTextureScaled("assets/icons/launcher_tetris");

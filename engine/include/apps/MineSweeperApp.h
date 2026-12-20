@@ -194,6 +194,8 @@ public:
     void Build(JKControl* parent, const JKRect& rect);
 
     void NewGame();
+    // [2026-12-20 docs/116 P2] 지난 실행 난이도 복원(state/games.json ms_last_diff).
+    void RestoreSavedDifficulty();
     // Advance the clock by deltaMs. The caller should fire this on its timer.
     void OnTimer(uint32_t deltaMs);
     JKWindow* GetWindow() const;

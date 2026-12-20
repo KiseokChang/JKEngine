@@ -165,6 +165,10 @@ struct ShellWindowEntry {
     uint32_t flags = 0;
     uint32_t pid = 0;
     char     title[128] = {};
+    // [2026-12-20 docs/116 X6] 스폰 앱 키("gallery" 등) — 작업표시줄 창
+    // 버튼의 아이콘/표시명 해석 근거. 빈 문자열 = 미상(제목 역조회/해시 칩
+    // 폴백). 기존 필드 뒤에 붙어 앞 오프셋은 불변.
+    char     app[40] = {};
 };
 
 // Server -> shell client with MsgType::WindowList: a FULL snapshot. The

@@ -337,6 +337,7 @@ void JKClientSurface::ReadLoop() {
                 info.flags = payload.windows[i].flags;
                 info.pid = payload.windows[i].pid;
                 info.title = payload.windows[i].title;
+                info.app = payload.windows[i].app;
                 snapshot.windows.push_back(std::move(info));
             }
 

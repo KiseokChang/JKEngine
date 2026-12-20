@@ -1015,6 +1015,9 @@ public:
 
     void SetDifficulty(MineSweeperGame::Difficulty diff) {
         game.SetDifficulty(diff);
+        // [2026-12-20 docs/116 P2] 마지막 난이도 기억 — 다음 실행에서 복원
+        // (RestoreSavedDifficulty). state/games.json 단일 키.
+        MsSaveBest("ms_last_diff", static_cast<int>(diff));
         ResizeMineWindow();
         NewGame();
         if (cursorDeclChangedCb) cursorDeclChangedCb();   // MINOR-4 재등록
@@ -1276,6 +1279,19 @@ void MineGameWindow::SetSelfResizeRequestCb(std::function<void(int, int)> cb) {
 void MineGameWindow::NewGame() {
     impl_->mineTickCounter = 0;
     impl_->NewGame();
+}
+
+// [2026-12-20 docs/116 P2] 지난 실행의 난이도 복원 — 호출부(Client 앱 OnInit)는
+// SetSelfResizeRequestCb 설치 뒤·NewGame 앞에서 부른다(창 크기 재계산이
+// 서버 요청을 타야 하므로).
+void MineGameWindow::RestoreSavedDifficulty() {
+    const int saved = MsLoadBest("ms_last_diff");
+    MineSweeperGame::Difficulty d = MineSweeperGame::Difficulty::Beginner;
+    if (saved == static_cast<int>(MineSweeperGame::Difficulty::Intermediate))
+        d = MineSweeperGame::Difficulty::Intermediate;
+    else if (saved == static_cast<int>(MineSweeperGame::Difficulty::Expert))
+        d = MineSweeperGame::Difficulty::Expert;
+    if (d != impl_->game.GetDifficulty()) impl_->SetDifficulty(d);
 }
 
 void MineGameWindow::OnTimer(uint32_t deltaMs) {

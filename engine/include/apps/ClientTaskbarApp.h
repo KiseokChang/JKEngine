@@ -15,8 +15,10 @@
 
 namespace jk {
 
-// One taskbar button bound to a server window (surfaceId). Paints a title
-// hash-color chip + title with active / minimized / normal variants.
+// One taskbar button bound to a server window (surfaceId). [2026-12-20
+// docs/116 X6] Paints the app icon + Korean display name when the spawn app
+// key (or title reverse lookup) resolves; otherwise falls back to the legacy
+// title hash-color chip + title. Active / minimized / normal variants shared.
 class TaskbarButton : public JKButton {
 public:
     TaskbarButton() = default;
@@ -41,7 +43,7 @@ public:
     // Rebind in place from a WindowList snapshot (pool reuse — no control
     // teardown, so no flicker and no remove-control API needed).
     void Bind(uint32_t surfaceId, const std::string& title,
-              bool active, bool minimized);
+              bool active, bool minimized, const std::string& appKey);
 
     // Click behavior: focus the window; re-clicking the ACTIVE button asks
     // for a minimize toggle instead (docs/28 단계 4).
@@ -61,6 +63,7 @@ public:
 
 private:
     uint32_t surfaceId_ = 0;
+    std::string appKey_;   // [2026-12-20 X6] 스폰 앱 키 — 아이콘 해석 근거
 
 public:
     // [2026-11-24] 배치 계산이 '창이 있는 버튼'을 기준으로 삼기 위한 접근자.

@@ -2,6 +2,7 @@
 // after connecting, renders one button per window from the server's
 // WindowList snapshots, and sends WindowActivate on click.
 #include <apps/ClientTaskbarApp.h>
+#include <apps/JKAppDisplay.h>  // 표시명·아이콘 정본(docs/116 X6)
 #ifdef __ANDROID__
 #include <android/log.h>
 #endif
@@ -71,6 +72,43 @@ void LoadNavLabel(int idx, const char* key) {
     g_navLabels[idx].w = img.w;
     g_navLabels[idx].h = img.h;
     g_navLabels[idx].loaded = true;
+}
+
+// [2026-12-20 docs/116 X6] 창 버튼 앱 아이콘 — 런처 자산(launcher_<app>@1x.png)을
+// 앱 키별 1회 로드·캐시(프로세스 수명). 실패 = 1회 로그 후 해시색 칩 폴백.
+struct AppIconPixels {
+    std::vector<uint8_t> rgba;
+    int w = 0;
+    int h = 0;
+    bool loaded = false;
+};
+std::map<std::string, AppIconPixels>& AppIconCache() {
+    static std::map<std::string, AppIconPixels> c;
+    return c;
+}
+const AppIconPixels* GetAppIcon(const std::string& appKey) {
+    if (appKey.empty()) return nullptr;
+    auto& cache = AppIconCache();
+    auto it = cache.find(appKey);
+    if (it == cache.end()) {
+        AppIconPixels px;
+        const std::string base = jk::AppIconAssetBase(appKey);
+        if (!base.empty()) {
+            jk::LoadedImage img;
+            if (jk::LoadImageFile(jk::ResolveAssetPath(base + "@1x.png"),
+                                  img)) {
+                px.rgba = std::move(img.rgba);
+                px.w = img.w;
+                px.h = img.h;
+                px.loaded = px.w > 0 && px.h > 0 && !px.rgba.empty();
+            } else {
+                std::fprintf(stderr, "[taskbar] app icon missing: %s@1x.png\n",
+                             base.c_str());
+            }
+        }
+        it = cache.emplace(appKey, std::move(px)).first;
+    }
+    return it->second.loaded ? &it->second : nullptr;
 }
 
 MiniRenderKit& MiniKit() {
@@ -377,9 +415,20 @@ void ClientTaskbarApp::RefreshWindowList() {
         TaskbarButton* btn = buttons_[i];
         if (i < count) {
             const auto& w = windows_[i];
-            btn->Bind(w.surfaceId, w.title,
+            // [2026-12-20 docs/116 X6] 앱 키 → 한국어 표시명. 서버가 앱 키를
+            // 모르는 창은 창 제목 역조회(표시명 표)로 보완, 최종 폴백 = 창 제목.
+            std::string appKey = w.app;
+            if (appKey.empty()) appKey = jk::AppKeyForDisplayTitle(w.title);
+            std::string label = w.title;
+            if (!appKey.empty()) {
+                const char* dt = jk::AppDisplayTitleFor(appKey);
+                if (dt != nullptr) label = dt;
+                else if (appKey.rfind("terminal:", 0) == 0) label = "터미널";
+            }
+            btn->Bind(w.surfaceId, label,
                       (w.flags & 0x1u) != 0,   // ipc::kShellWindowActive
-                      (w.flags & 0x2u) != 0);  // ipc::kShellWindowMinimized
+                      (w.flags & 0x2u) != 0,   // ipc::kShellWindowMinimized
+                      appKey);
             btn->Show();
         } else {
             btn->Hide();
@@ -465,10 +514,12 @@ void ClientTaskbarApp::Relayout() {
 // --- TaskbarButton -------------------------------------------------------
 
 void TaskbarButton::Bind(uint32_t surfaceId, const std::string& title,
-                         bool active, bool minimized) {
+                         bool active, bool minimized,
+                         const std::string& appKey) {
     surfaceId_ = surfaceId;
     active_ = active;
     minimized_ = minimized;
+    appKey_ = appKey;
     SetText(title);
 }
 
@@ -618,21 +669,58 @@ void TaskbarButton::OnPaintClient(JKDC& dc) {
     dc.SetColor(border.r, border.g, border.b, 255);
     dc.DrawRect(client);
 
-    // Title hash-color chip.
+    // [2026-12-20 docs/116 X6] 앱 아이콘 + 한국어 표시명 — 아이콘을 모르면
+    // 기존 해시색 칩 + 창 제목 폴백(정직 열화).
     const std::string& title = GetText();
-    uint8_t cr = 0, cg = 0, cb = 0;
-    TitleChipColor(title, cr, cg, cb);
-    dc.SetColor(cr, cg, cb, 255);
-    const JKRect chip{ client.x + kChipPad,
-                       client.y + (client.h - kChipSize) / 2,
-                       kChipSize, kChipSize };
-    dc.FillRect(chip);
+    const AppIconPixels* icon = GetAppIcon(appKey_);
+    int textX = client.x;
+    int textRightPad = 0;
+    if (icon != nullptr) {
+        constexpr int kIconSize = 28;
+        const int size = std::min(kIconSize,
+                                  std::min(client.h - 4, client.w - 4));
+        const bool showText = client.w >= 8 + kIconSize + 6 + 24;
+        int ix = client.x + 8;
+        if (!showText) ix = client.x + (client.w - size) / 2;
+        const int iy = client.y + (client.h - size) / 2;
+        if (size > 0) {
+            for (int y = 0; y < size; ++y) {
+                const int sy = y * icon->h / size;
+                for (int x = 0; x < size; ++x) {
+                    const int sx = x * icon->w / size;
+                    const size_t o =
+                        (static_cast<size_t>(sy) * static_cast<size_t>(icon->w) +
+                         static_cast<size_t>(sx)) * 4;
+                    if (o + 3 >= icon->rgba.size() ||
+                        icon->rgba[o + 3] < 96)
+                        continue;
+                    dc.SetColor(icon->rgba[o], icon->rgba[o + 1],
+                                icon->rgba[o + 2], 255);
+                    dc.FillRect(JKRect{ ix + x, iy + y, 1, 1 });
+                }
+            }
+        }
+        if (!showText) return;  // 좁은 버튼 = 아이콘 전용(오버플로 하한)
+        textX = ix + size + 6;
+        textRightPad = 6;
+    } else {
+        // Title hash-color chip (unknown app fallback).
+        uint8_t cr = 0, cg = 0, cb = 0;
+        TitleChipColor(title, cr, cg, cb);
+        dc.SetColor(cr, cg, cb, 255);
+        const JKRect chip{ client.x + kChipPad,
+                           client.y + (client.h - kChipSize) / 2,
+                           kChipSize, kChipSize };
+        dc.FillRect(chip);
+        textX = client.x + kChipPad * 2 + kChipSize;
+    }
 
-    // Title text (UTF-8 -> KSSM for the bitmap font; clipped to the button).
+    // Label text (UTF-8 -> KSSM for the bitmap font; clipped to the button).
     if (!title.empty()) {
         dc.SetTextColor(tr, tg, tb);
-        const JKRect textRect{ client.x + kChipPad * 2 + kChipSize, client.y,
-                               client.w - (kChipPad * 3 + kChipSize), client.h };
+        const JKRect textRect{ textX, client.y,
+                               client.x + client.w - textX - textRightPad,
+                               client.h };
         if (textRect.w > 0) {
             dc.TextOutX(textRect, Utf8ToKssm(title.c_str()).c_str(),
                         ADJ_YCENTER, false);
