@@ -11,6 +11,7 @@
 #include <apps/ClientGalleryApp.h>
 
 #include <apps/GalleryModel.h>  // FitThumb/FitFull/WrapStep — 순수 비율/순환 부품
+#include <agent/JKAgentJson.h>  // system_dialog 응답·open 도구 인자 판독
 #include <text/JKImGuiFont.h>
 #include <ui/JKUIKit.h>  // 공용 칩/빈 상태 — 갤러리가 첫 소비자(docs/120 §9)
 #include <client/JKClientSurface.h>
@@ -167,6 +168,19 @@ void ClientGalleryApp::OnInit() {
 
     StartThumbWorker();
     if (Surface()) {
+        // [2026-12-21 docs/131 R3] 암시 라우팅 선언 — app_open view+image/*를
+        // 이 앱의 open 도구(전체 보기)로 연결한다.
+        using Decl = client::JKClientSurface::AgentToolDecl;
+        std::vector<Decl> tools = {
+            {"open",
+             "Open an indexed image in the gallery full view",
+             "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":"
+             "\"string\"},\"uri\":{\"type\":\"string\"}}}"},
+        };
+        Surface()->SendAgentToolRegister(
+            "gallery", tools, false, std::string(),
+            "[{\"operation\":\"view\",\"mime\":[\"image/*\"],"
+            "\"tool\":\"open\"}]");
         Surface()->SendMediaEventSubscribe(true);
         StartListQuery();  // include_sources=true 페이지 0
     }
@@ -201,17 +215,8 @@ bool ClientGalleryApp::PreProcessMessage(const JKEvent& ev) {
 
 void ClientGalleryApp::OnFrameCommitted() {
     // 배너가 떠 있는 동안은 계속 렌더해 만료 후 사라지게 하고, 디코드 예산에
-    // 걸려 이월된 썸네일 작업이 있으면 다음 프레임을 이어 간다. 2단 확인
-    // 무장도 5초 만료 라벨을 갱신해야 하므로 렌더를 유지한다.
-    const bool armedLive =
-        confirm_ != ConfirmAction::None && ConfirmActive(confirm_);
-    if (confirm_ != ConfirmAction::None && !armedLive) {
-        // 만료 — 라벨이 사라진 프레임을 한 번 더 그린 뒤 렌더를 멈춘다.
-        ClearConfirm();
-        frameDirty_ = true;
-        return;
-    }
-    frameDirty_ = banner_.Active() || thumbPending_.load() > 0 || armedLive;
+    // 걸려 이월된 썸네일 작업이 있으면 다음 프레임을 이어 간다.
+    frameDirty_ = banner_.Active() || thumbPending_.load() > 0;
 }
 
 // ------------------------------------------------------------------ 미디어
@@ -280,6 +285,7 @@ void ClientGalleryApp::OnMediaEvent(const std::string& /*eventJson*/) {
 void ClientGalleryApp::PumpMedia() {
     auto* surface = Surface();
     if (!surface) return;
+    PumpDialogReply();
 
     client::MediaReplyMsg msg;
     while (surface->PollMediaReply(msg)) {
@@ -323,7 +329,6 @@ void ClientGalleryApp::PumpMedia() {
             // 정본이고 앱은 그 결과를 반영만 한다.
             ClearSelection();
             selectionMode_ = false;
-            ClearConfirm();
             StartListQuery();
             frameDirty_ = true;
             continue;
@@ -357,6 +362,21 @@ void ClientGalleryApp::PumpMedia() {
             // 체인 완료 — 새 스냅샷으로 교체(스캔 폴링 중에도 깜빡임 없음).
             items_ = std::move(staging_);
             staging_.clear();
+            if (!pendingOpenPath_.empty()) {
+                // [2026-12-21 docs/131 R3] open 도구 대기 경로 — 새 스냅샷
+                // 도착 시 열거나 정직하게 실패 표기.
+                const std::uint64_t pid =
+                    FindItemIdByPath(pendingOpenPath_);
+                pendingOpenPath_.clear();
+                if (pid != 0) {
+                    filter_ = Filter::All;
+                    OpenFull(pid);
+                } else {
+                    banner_.Post(ui::BannerKind::Err,
+                                 "갤러리에서 항목을 찾지 못했습니다");
+                }
+                frameDirty_ = true;
+            }
             if (fullView_ && FindItem(fullId_) == nullptr) CloseFull();
             PruneTextures();
             nextScanQueryMs_ = SDL_GetTicks() + 500;
@@ -600,6 +620,22 @@ const media::MediaItem* ClientGalleryApp::FindItem(std::uint64_t id) const {
     return nullptr;
 }
 
+std::uint64_t ClientGalleryApp::FindItemIdByPath(
+    const std::string& path) const {
+    if (path.empty()) return 0;
+    std::string want = path;
+    for (char& ch : want)
+        if (ch == '\\') ch = '/';
+    for (const media::MediaItem& it : items_) {
+        if (it.path == path) return it.id;
+        std::string norm = it.path;
+        for (char& ch : norm)
+            if (ch == '\\') ch = '/';
+        if (norm == want) return it.id;
+    }
+    return 0;
+}
+
 // ------------------------------------------------------------ 폴더 관리
 
 // 소스 추가/제거는 인덱스 API 단일 창구(§4.3/§5.3) — 앱은 설정 JSON을 읽거나
@@ -654,8 +690,6 @@ void ClientGalleryApp::ToggleSelection(std::uint64_t id) {
         selection_.push_back(id);
     else
         selection_.erase(it);
-    // 선택이 바뀌면 무장된 확인은 무효 — 다른 대상을 지우지 않게.
-    ClearConfirm();
     frameDirty_ = true;
 }
 
@@ -669,21 +703,102 @@ void ClientGalleryApp::ClearSelection() {
     frameDirty_ = true;
 }
 
-bool ClientGalleryApp::ConfirmActive(ConfirmAction action) const {
-    return confirm_ == action &&
-           static_cast<std::int32_t>(SDL_GetTicks() - confirmUntilMs_) < 0;
+// [2026-12-21 docs/131 R1] 파괴 조작 확인 — 서버 소유 시스템 대화상자에
+// 요청한다. 대상 목록은 요청 시점 스냅샷이라 이후 선택이 바뀌어도 안전하다.
+void ClientGalleryApp::RequestMutateConfirm(
+    const char* op, const std::vector<std::uint64_t>& ids) {
+    auto* surface = Surface();
+    if (!surface || !surface->IsConnected() || ids.empty()) return;
+    if (dialogPending_) return;  // 단일 슬롯 — 중복 요청 무시
+    const bool emptyOp = std::string(op) == "empty";
+    const std::string n = std::to_string(ids.size());
+    const std::string title = emptyOp ? "휴지통 비우기" : "삭제 확인";
+    const std::string message =
+        emptyOp ? ("휴지통의 " + n +
+                   "개 항목을 영구 삭제할까요? 되돌릴 수 없습니다.")
+                : ("선택한 " + n +
+                   "개 항목을 휴지통으로 보낼까요?");
+    const char* buttons = emptyOp ? "[\"비우기\",\"취소\"]"
+                                  : "[\"삭제\",\"취소\"]";
+    const std::uint32_t qid = nextDialogId_++;
+    if (!surface->SendSystemDialogAsync(qid, title, message, buttons)) {
+        banner_.Post(ui::BannerKind::Err, "확인 대화상자를 열 수 없습니다");
+        frameDirty_ = true;
+        return;
+    }
+    dialogPending_ = true;
+    dialogQueryId_ = qid;
+    dialogOp_ = op ? op : "";
+    dialogTargets_ = ids;
 }
 
-void ClientGalleryApp::ArmConfirm(ConfirmAction action) {
-    confirm_ = action;
-    confirmUntilMs_ = SDL_GetTicks() + 5000;  // 2단 확인 창(§5.2)
-    frameDirty_ = true;
+void ClientGalleryApp::PumpDialogReply() {
+    auto* surface = Surface();
+    if (!surface) return;
+    client::AgentReply reply;
+    while (surface->PollAgentReply(reply)) {
+        if (!dialogPending_ || reply.queryId != dialogQueryId_) continue;
+        dialogPending_ = false;
+        dialogQueryId_ = 0;
+        jk::agent::AgentJson r(reply.json);
+        if (!r.ok()) {
+            banner_.Post(ui::BannerKind::Err,
+                         "대화상자가 닫혔거나 사용할 수 없습니다");
+        } else {
+            int choice = -1;
+            r.GetInt("choice", choice);
+            if (choice == 0) {
+                const char* op = dialogOp_.c_str();
+                SendMutateIds(op, dialogTargets_,
+                              dialogOp_ == "empty");
+            }
+        }
+        dialogOp_.clear();
+        dialogTargets_.clear();
+        frameDirty_ = true;
+    }
 }
 
-void ClientGalleryApp::ClearConfirm() {
-    confirm_ = ConfirmAction::None;
-    confirmUntilMs_ = 0;
-    frameDirty_ = true;
+// [2026-12-21 docs/131 R3] app_open view+image/* → 갤러리 전체 보기.
+bool ClientGalleryApp::OnAgentToolCall(const std::string& tool,
+                                       const std::string& argsJson,
+                                       std::string& resultJson) {
+    if (tool != "open") return JKClientApplication::OnAgentToolCall(
+        tool, argsJson, resultJson);
+    jk::agent::AgentJson args(argsJson);
+    std::string path, uri;
+    if (args.ok()) {
+        args.GetStr("path", path);
+        args.GetStr("uri", uri);
+    }
+    if (path.empty() && !uri.empty()) {
+        if (uri.rfind("file://", 0) == 0) path = uri.substr(7);
+        else path = uri;
+    }
+    if (path.empty()) {
+        resultJson = "{\"error\":\"bad_args\",\"need\":\"path\"}";
+        return false;
+    }
+    const std::uint64_t foundId = FindItemIdByPath(path);
+    if (foundId != 0) {
+        filter_ = Filter::All;
+        OpenFull(foundId);
+        resultJson = "{\"accepted\":true,\"id\":\"" +
+                     std::to_string(foundId) + "\"}";
+        return true;
+    }
+    // 현재 필터/검색에 없는 항목(예: 영상 탭에서 이미지 열기) — 전체 목록을
+    // 다시 받아 스냅샷 도착 시 연다(자동 실행이 아니라 이미 열린 갤러리 내부
+    // 라우팅 — 사용자 결정 3의 미실행 대상 오류와 별개).
+    pendingOpenPath_ = path;
+    filter_ = Filter::All;
+    queryText_.clear();
+    searchBuf_[0] = '\0';
+    selectionMode_ = false;
+    ClearSelection();
+    StartListQuery();
+    resultJson = "{\"accepted\":true,\"pending\":true}";
+    return true;
 }
 
 std::vector<const media::MediaItem*> ClientGalleryApp::VisibleItems() const {
@@ -963,7 +1078,6 @@ void ClientGalleryApp::BuildTopBar(int /*w*/) {
             visibleIds_.clear();
             selectionMode_ = false;
             ClearSelection();
-            ClearConfirm();
             CloseFull();
             StartListQuery();
         }
@@ -989,7 +1103,6 @@ void ClientGalleryApp::BuildTopBar(int /*w*/) {
                        ImVec2(btnW, jk::text::ScaleUiPxF(32.0f)))) {
         selectionMode_ = !selectionMode_;
         ClearSelection();
-        ClearConfirm();
     }
     ImGui::SameLine(folderX);
     ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, btnY));
@@ -1113,8 +1226,8 @@ void ClientGalleryApp::BuildSelectionBar(int w) {
     dl->AddText(font, 13.0f,
                 ImVec2(leftX + 12.0f, y + (barH - ts.y) * 0.5f),
                 Col(t.widgetText), buf);
-    if (confirm_ != ConfirmAction::None) {
-        const char* hint = "한 번 더 누르면 실행됩니다 (5초 내)";
+    if (dialogPending_) {
+        const char* hint = "확인 대화상자를 기다리는 중입니다";
         const ImVec2 hs = font->CalcTextSizeA(12.0f, FLT_MAX, 0.0f, hint);
         dl->AddText(font, 12.0f,
                     ImVec2(leftX + 12.0f + ts.x + 14.0f,
@@ -1134,23 +1247,15 @@ void ClientGalleryApp::BuildSelectionBar(int w) {
         if (ImGui::Button("취소", ImVec2(btnW, btnH))) {
             selectionMode_ = false;
             ClearSelection();
-            ClearConfirm();
         }
         bx -= gap + btnW;
     }
 
     if (filter_ == Filter::Trash) {
-        const bool armed = ConfirmActive(ConfirmAction::Empty);
         ImGui::SetCursorScreenPos(ImVec2(bx, by));
-        ImGui::BeginDisabled(!hasSel);
-        if (ImGui::Button(armed ? "비우기 확인" : "비우기",
-                          ImVec2(btnW, btnH))) {
-            if (armed) {
-                SendMutateIds("empty", targets, true);
-                ClearConfirm();
-            } else {
-                ArmConfirm(ConfirmAction::Empty);
-            }
+        ImGui::BeginDisabled(!hasSel || dialogPending_);
+        if (ImGui::Button("비우기", ImVec2(btnW, btnH))) {
+            RequestMutateConfirm("empty", targets);
         }
         ImGui::EndDisabled();
         bx -= gap + btnW;
@@ -1159,21 +1264,13 @@ void ClientGalleryApp::BuildSelectionBar(int w) {
         ImGui::BeginDisabled(!hasSel);
         if (ImGui::Button("복원", ImVec2(btnW, btnH))) {
             SendMutateIds("restore", targets, false);
-            ClearConfirm();
         }
         ImGui::EndDisabled();
     } else {
-        const bool armed = ConfirmActive(ConfirmAction::Trash);
         ImGui::SetCursorScreenPos(ImVec2(bx, by));
-        ImGui::BeginDisabled(!hasSel);
-        if (ImGui::Button(armed ? "삭제 확인" : "삭제",
-                          ImVec2(btnW, btnH))) {
-            if (armed) {
-                SendMutateIds("trash", targets, false);
-                ClearConfirm();
-            } else {
-                ArmConfirm(ConfirmAction::Trash);
-            }
+        ImGui::BeginDisabled(!hasSel || dialogPending_);
+        if (ImGui::Button("삭제", ImVec2(btnW, btnH))) {
+            RequestMutateConfirm("trash", targets);
         }
         ImGui::EndDisabled();
     }

@@ -146,6 +146,16 @@ public:
         uint32_t reqId = 0;
         std::string app, tool, args;
     };
+    // modal (스펙 2026-09-19-filedlg-voice-nav §0 결정 3/§4): 쿼리-수명
+    // 모달 앱(filedlg) 표기 — top-level "modal":true (부재=false). 서버
+    // HandleToolRegister가 GetInt("modal")로 판독(quickjs가 JSON bool을
+    // 0/1로 수용). 기존 발신자(vplayer)는 기본 false라 와이어 무변경.
+    // cursorJson (스펙 2026-09-22-semantic-cursor §2): 선택 cursor 블록
+    // 원문 JSON(객체). 부재(빈 문자열) = 미선언 — 기존 발신자 와이어
+    // 무변경. 서버가 top-level "cursor"를 GetRaw로 판독하므로 원문 그대로
+    // 실는다(파싱 실패/미지원 값은 서버가 등록 전체 거부 — fail-closed).
+    // intentsJson (docs/131 R3): operation/MIME/URI 수신 필터 원문 JSON
+    // 배열. 부재 = 미선언. 파싱 실패/값 위반 = 서버가 등록 전체 거부.
     bool SendAgentToolRegister(const std::string& app,
                                const std::vector<AgentToolDecl>& tools,
                                bool modal = false,
@@ -161,14 +171,14 @@ public:
                           const std::string& mime = std::string(),
                           const std::string& operation = "view",
                           const std::string& dataJson = std::string());
-        // modal (스펙 2026-09-19-filedlg-voice-nav §0 결정 3/§4): 쿼리-수명
-        // 모달 앱(filedlg) 표기 — top-level "modal":true (부재=false). 서버
-        // HandleToolRegister가 GetInt("modal")로 판독(quickjs가 JSON bool을
-        // 0/1로 수용). 기존 발신자(vplayer)는 기본 false라 와이어 무변경.
-        // cursorJson (스펙 2026-09-22-semantic-cursor §2): 선택 cursor 블록
-        // 원문 JSON(객체). 부재(빈 문자열) = 미선언 — 기존 발신자 와이어
-        // 무변경. 서버가 top-level "cursor"를 GetRaw로 판독하므로 원문 그대로
-        // 실는다(파싱 실패/미지원 값은 서버가 등록 전체 거부 — fail-closed).
+    // [2026-12-21 docs/131 R1] 서버 소유 시스템 대화상자 — 요청은 지연 응답
+    // (AgentReply {"ok":true,"choice":N,"button":...} 또는 dialog_* 오류)로
+    // PollAgentReply(queryId)에 도착한다. buttonsJson = JSON 배열 원문(빈 =
+    // 서버 기본 ["확인"]).
+    bool SendSystemDialogAsync(uint32_t queryId, const std::string& title,
+                               const std::string& message,
+                               const std::string& buttonsJson =
+                                   std::string());
     bool PollToolCall(AgentToolCallMsg& out);
     bool SendAgentToolResult(uint32_t reqId, bool ok, const std::string& resultJson);
 

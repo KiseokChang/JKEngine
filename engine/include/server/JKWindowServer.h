@@ -508,6 +508,10 @@ private:
         std::string appCallDst;      // 대상 앱 키
         std::string appCallTool;     // 대상 도구명
         std::string appCallArgs;     // 대상 도구 args 원문 JSON
+        // [2026-12-21 docs/131 R3] 폰 플랫폼 브리지 승인 원본(app_open ask).
+        std::string appOpenUri;
+        std::string appOpenMime;
+        std::string appOpenOp;
         // 의미 커서 (스펙 2026-09-22-semantic-cursor §3): 커서 선언 앱의 act
         // 파킹 — 파킹 시점에 최신 선언으로 셀 rect를 고정한다(배너 문구
         // "<app>.<kind> at (r,c)"와 승인 하이라이트의 진실원). 승인 시점에

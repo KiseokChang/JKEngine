@@ -344,3 +344,28 @@ docs/114(세션 정산).
 - 잔여: R3 플랫폼 브리지(폰에서 엔진 핸들러 부재 시 Android 인텐트/JNI 훅
   위임)·다른 앱들의 intents 선언 확장(파일→갤러리/영상 등)·system_dialog
   호출 앱 헬퍼(클라 API)와 공용 앱 적용(파괴 조작)·폰 APK 반영.
+
+### 6.1 잔여 소각 (2026-12-21 같은 날)
+
+- **클라 시스템 대화상자 헬퍼** — `JKClientSurface::SendSystemDialogAsync`
+  (title/message/buttons JSON 배열 원문). 적용: **메모** 코멘트·백로그 삭제
+  (2단 버튼 확인 제거 → 서버 대화상자 `["삭제","취소"]`, choice 0만
+  `notes_write del`), **갤러리** 선택 삭제/휴지통 비우기(2단 확인 제거 →
+  `["삭제","취소"]` / `["비우기","취소"]`, 요청 시점 대상 스냅샷, 응답은
+  `PollAgentReply`로 `PumpDialogReply`가 소화, 대화상자 오류는 Banner).
+- **intents 확장** — vplayer `video/*`→`open`(기존), **music**
+  `audio/*`→`spatial_play`(인자 `uri` 수용, `file://` 제거), **gallery**
+  `image/*`→`open`(전체 보기; 현재 필터/검색에 없으면 전체 목록 재조회 후
+  스냅샷 도착 시 열기, 실패는 Banner). 세 앱 모두 선언 파싱은 기존
+  `HandleToolRegister` intents 경로 공용.
+- **폰 플랫폼 브리지** — `app_open` 매칭 0일 때 `__ANDROID__`에서만 JNI 훅
+  위임: http/https URI → `JkStartBrowserActivity`(브라우저), video MIME 또는
+  영상 확장자(로컬 경로) → `JkPlayVideo`. 응답
+  `{"ok":true,"via":"platform","handler":"browser"|"video"}`. `app_open`
+  권한(deny/ask) 승계 — ask는 `app_open_platform` 파킹 후 승인 시 재시도.
+  데스크톱은 훅 부재로 기존 `no_handler` 유지.
+- **실측(PC 격리 서버, 빌드 RC=0·셀프테스트 1,203 PASS 0 failure)**:
+  gallery 기동 후 `app_open view image/png` → `{"ok":true,"windowId":4,
+  "result":{"accepted":true,"id":"1"}}`; music 기동 후 `audio/mpeg` →
+  `result.accepted:true`; vplayer 미기동 `video/mp4` → `no_handler`.
+- **폰 반영**: release_17(아래 docs/127 §13).

@@ -34,20 +34,21 @@ protected:
     void OnIdle() override;  // #89 T2 — 응답 폴백의 렌더 분리(수령 시 더티)
 
 private:
-    enum class Query { Read, Windows, Write };
-    struct PendingQuery { Query kind; };
+    enum class Query { Read, Windows, Write, Dialog };
+    struct PendingQuery { Query kind; long long targetId = 0; };
 
     void BuildUi(int w, int h);
     void BuildCommentsTab();
     void BuildBacklogTab();
     void PollReplies();
     void SendQuery(const char* tool, const std::string& args, Query kind);
-    void ApplyReply(Query kind, const std::string& json);
+    // [2026-12-21 docs/131 R1] 파괴 조작 확인 — 서버 소유 시스템 대화상자.
+    void ConfirmDelete(long long id);
+    void ApplyReply(Query kind, const std::string& json,
+                    long long targetId = 0);
 
     bool frameDirty_ = true;
     uint64_t lastWinPollMs_ = 0;   // [2026-11-24] 창 목록 재조회 시각
-    long long confirmId_ = 0;          // [2026-11-28] 삭제 2단계 확인 대상
-    uint64_t confirmUntil_ = 0;
     bool imguiReady_ = false;
     bool koreanFont_ = false;   // Malgun Gothic (한글 폰트, notify 선례)
     int tab_ = 0;               // 활성 탭 — BuildUi의 BeginTabItem이 기록

@@ -114,30 +114,68 @@ void ClientNotesApp::SendQuery(const char* tool, const std::string& args,
     pending_.emplace_back(id, PendingQuery{ kind });
 }
 
+void ClientNotesApp::ConfirmDelete(long long id) {
+    jk::client::JKClientSurface* surface = Surface();
+    if (!surface || !surface->IsConnected()) {
+        status_ = koreanFont_ ? "[!] 서버에 연결되어 있지 않습니다"
+                              : "[!] not connected";
+        return;
+    }
+    const uint32_t qid = nextQueryId_++;
+    if (!surface->SendSystemDialogAsync(
+            qid, koreanFont_ ? "삭제 확인" : "Confirm delete",
+            koreanFont_ ? "이 항목을 삭제할까요? 되돌릴 수 없습니다."
+                        : "Delete this item? This cannot be undone.",
+            koreanFont_ ? "[\"삭제\",\"취소\"]" : "[\"Delete\",\"Cancel\"]")) {
+        status_ = "[!] send failed";
+        return;
+    }
+    pending_.emplace_back(qid, PendingQuery{ Query::Dialog, id });
+}
+
 void ClientNotesApp::PollReplies() {
     jk::client::JKClientSurface* surface = Surface();
     if (!surface) return;
     jk::client::AgentReply reply;
     while (surface->PollAgentReply(reply)) {
         Query kind = Query::Read;
+        long long targetId = 0;
         bool found = false;
         for (auto it = pending_.begin(); it != pending_.end(); ++it) {
             if (it->first == reply.queryId) {
                 kind = it->second.kind;
+                targetId = it->second.targetId;
                 pending_.erase(it);
                 found = true;
                 break;
             }
         }
         if (found) {
-            ApplyReply(kind, reply.json);
+            ApplyReply(kind, reply.json, targetId);
             frameDirty_ = true;   // #89 T2 — 수령한 응답 = 이번 틱 내용 변화
         }
     }
 }
 
-void ClientNotesApp::ApplyReply(Query kind, const std::string& json) {
+void ClientNotesApp::ApplyReply(Query kind, const std::string& json,
+                                long long targetId) {
     jk::agent::AgentJson r(json);
+    if (kind == Query::Dialog) {
+        if (!r.ok() || targetId == 0) {
+            status_ = "[!] " + json;   // dialog_busy/closed/denied
+            return;
+        }
+        int choice = -1;
+        r.GetInt("choice", choice);
+        if (choice == 0) {
+            const std::string args =
+                "{\"op\":\"del\",\"id\":" + std::to_string(targetId) + "}";
+            SendQuery("notes_write", args, Query::Write);
+        } else {
+            status_ = koreanFont_ ? "삭제를 취소했습니다" : "delete cancelled";
+        }
+        return;
+    }
     if (kind == Query::Write) {
         if (r.ok()) {
             status_ = koreanFont_ ? "완료" : "done";
@@ -304,24 +342,9 @@ void ClientNotesApp::BuildCommentsTab() {
             ImGui::SameLine();
             const float right = ImGui::GetWindowWidth() - 30.0f;
             if (ImGui::GetCursorPosX() < right) ImGui::SetCursorPosX(right);
-            // [2026-11-28 감사] 삭제 2단계 확인(5초) — 되돌릴 수 없는 조작.
-            {
-                const uint64_t nowMs = static_cast<uint64_t>(SDL_GetTicks());
-                const bool armed = (confirmId_ == r.id && nowMs <= confirmUntil_);
-                if (ImGui::SmallButton(armed ? (koreanFont_ ? "정말 삭제" : "sure?")
-                                             : (koreanFont_ ? "삭제" : "del"))) {
-                    if (!armed) {
-                        confirmId_ = r.id;
-                        confirmUntil_ = nowMs + 5000;
-                        frameDirty_ = true;
-                    } else {
-                        confirmId_ = 0;
-                        const std::string args =
-                            "{\"op\":\"del\",\"id\":" + std::to_string(r.id) + "}";
-                        SendQuery("notes_write", args, Query::Write);
-                    }
-                }
-            }
+            // [2026-12-21 docs/131 R1] 삭제 확인 = 서버 소유 시스템 대화상자.
+            if (ImGui::SmallButton(koreanFont_ ? "삭제" : "del"))
+                ConfirmDelete(r.id);
             ImGui::Separator();
             ImGui::PopID();
         }
@@ -418,23 +441,8 @@ void ClientNotesApp::BuildBacklogTab() {
                 }
                 ImGui::SameLine();
             }
-            {
-                const uint64_t nowMs = static_cast<uint64_t>(SDL_GetTicks());
-                const bool armed = (confirmId_ == it.id && nowMs <= confirmUntil_);
-                if (ImGui::SmallButton(armed ? (koreanFont_ ? "정말 삭제" : "sure?")
-                                             : (koreanFont_ ? "삭제" : "del"))) {
-                    if (!armed) {
-                        confirmId_ = it.id;
-                        confirmUntil_ = nowMs + 5000;
-                        frameDirty_ = true;
-                    } else {
-                        confirmId_ = 0;
-                        const std::string args =
-                            "{\"op\":\"del\",\"id\":" + std::to_string(it.id) + "}";
-                        SendQuery("notes_write", args, Query::Write);
-                    }
-                }
-            }
+            if (ImGui::SmallButton(koreanFont_ ? "삭제" : "del"))
+                ConfirmDelete(it.id);
             ImGui::PopID();
             ImGui::Separator();
         }

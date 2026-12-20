@@ -537,6 +537,56 @@ std::string BuildAppCallJson(const std::string& dstApp,
     return s;
 }
 
+// [2026-12-21 docs/131 R3] 폰 플랫폼 브리지 — 엔진 핸들러가 없을 때
+// Android JNI 훅으로 view 요청을 위임한다(브라우저/영상). 반환 true = 위임.
+// Android Intent 어휘(view+URI/MIME)를 유지해 TV·폰 동작이 갈리지 않게 한다.
+bool TryPlatformAppOpen(const std::string& uri, const std::string& mime,
+                        const std::string& operation, std::string& reply) {
+#if defined(__ANDROID__)
+    if (operation != "view") return false;
+    if (jk::server::StartsWithCi(uri, "http://") ||
+        jk::server::StartsWithCi(uri, "https://")) {
+        if (JkStartBrowserActivity && JkStartBrowserActivity(uri.c_str())) {
+            reply =
+                "{\"ok\":true,\"via\":\"platform\",\"handler\":\"browser\"}";
+            return true;
+        }
+        return false;
+    }
+    std::string local = uri;
+    if (jk::server::StartsWithCi(local, "file://")) local = local.substr(7);
+    const bool localPath =
+        local.empty() || local.find("://") == std::string::npos;
+    const bool videoMime = jk::server::StartsWithCi(mime, "video/");
+    bool videoExt = false;
+    const size_t dot = local.find_last_of('.');
+    if (dot != std::string::npos) {
+        std::string ext;
+        for (size_t i = dot; i < local.size() && ext.size() < 8; ++i) {
+            char ch = local[i];
+            if (ch >= 'A' && ch <= 'Z')
+                ch = static_cast<char>(ch - 'A' + 'a');
+            ext += ch;
+        }
+        videoExt = ext == ".mp4" || ext == ".mkv" || ext == ".webm" ||
+                   ext == ".mov" || ext == ".avi" || ext == ".m4v" ||
+                   ext == ".ts" || ext == ".3gp" || ext == ".flv";
+    }
+    if ((videoMime || videoExt) && localPath) {
+        if (JkPlayVideo && JkPlayVideo(local.c_str())) {
+            reply = "{\"ok\":true,\"via\":\"platform\",\"handler\":\"video\"}";
+            return true;
+        }
+    }
+#else
+    (void)uri;
+    (void)mime;
+    (void)operation;
+    (void)reply;
+#endif
+    return false;
+}
+
 }  // namespace
 
 // [2026-12-19] orch_run 지연 응답 배관 (docs/125 §6 이월 소각).
@@ -3381,7 +3431,75 @@ void JKWindowServer::HandleAgentQuery(JKClientConnection& client,
                 if (!seen) uniq.push_back(cnd);
             }
             if (uniq.empty()) {
-                reply = "{\"ok\":false,\"error\":\"no_handler\"}";
+                // [2026-12-21 docs/131 R3] 폰 플랫폼 브리지 — 엔진 핸들러
+                // 부재 시 Android JNI 훅 위임. app_open 권한(deny/ask) 승계.
+                std::string platformReply;
+                if (TryPlatformAppOpen(uri, mime, operation, platformReply)) {
+                    const std::string perm = AppOpenPermRaw();
+                    if (perm == "deny") {
+                        reply = "{\"ok\":false,\"error\":\"permission_denied\"}";
+                    } else if (perm == "ask") {
+                        bool subscriber = false;
+                        for (auto& c : clients_) {
+                            if (c && c->AgentEventSubscriber() &&
+                                !c->IsDisconnected()) {
+                                subscriber = true;
+                                break;
+                            }
+                        }
+                        if (!subscriber) {
+                            reply =
+                                "{\"ok\":false,\"error\":\"approval_unavailable\"}";
+                        } else if (ApprovalParkingFull(client.Id())) {
+                            reply =
+                                "{\"ok\":false,\"error\":\"approval_overflow\"}";
+                        } else {
+                            PendingApproval p;
+                            p.kind = "app_open_platform";
+                            p.requestId = nextApprovalId_++;
+                            p.queryId = queryId;
+                            p.requesterId = client.Id();
+                            p.targetId = 0;
+                            p.expiresAt = std::time(nullptr) + 60;
+                            const std::string srcRaw =
+                                ClientAppKeyUnsafe(client);
+                            p.appCallSrc = srcRaw.empty()
+                                               ? std::string("agent")
+                                               : srcRaw;
+                            p.appOpenUri = uri;
+                            p.appOpenMime = mime;
+                            p.appOpenOp = operation;
+                            const std::string title =
+                                std::string("app_open(platform): ") +
+                                p.appCallSrc + " → " +
+                                (uri.empty() ? mime : uri);
+                            std::string ev =
+                                "{\"topic\":\"agent.approval_request\","
+                                "\"request\":" +
+                                std::to_string(p.requestId) +
+                                ",\"tool\":\"app_open\","
+                                "\"kind\":\"app_open_platform\","
+                                "\"title\":\"" + JsonEsc(title) +
+                                "\",\"ts\":" +
+                                std::to_string(static_cast<long long>(
+                                                   std::time(nullptr)) *
+                                               1000) +
+                                "}";
+                            if (ev.size() > 4096) {
+                                reply =
+                                    "{\"ok\":false,\"error\":\"approval_unavailable\"}";
+                            } else {
+                                pendingApprovals_.push_back(p);
+                                PushAgentEventJson(ev);
+                                replied = false;
+                            }
+                        }
+                    } else {
+                        reply = platformReply;
+                    }
+                } else {
+                    reply = "{\"ok\":false,\"error\":\"no_handler\"}";
+                }
             } else if (uniq.size() > 1) {
                 std::string out =
                     "{\"ok\":false,\"error\":\"ambiguous\",\"candidates\":[";
@@ -4179,6 +4297,15 @@ void JKWindowServer::HandleAgentQuery(JKClientConnection& client,
                         appCallRetryQueryId = it->queryId;
                         appCallRetrySynth = BuildAppCallJson(
                             it->appCallDst, it->appCallTool, it->appCallArgs);
+                    } else if (it->kind == "app_open_platform") {
+                        // [2026-12-21 docs/131 R3] 플랫폼 브리지 승인 해소 —
+                        // 결과를 원 요청자에 직접 회송(deferred=false 경로).
+                        std::string pr;
+                        result = TryPlatformAppOpen(it->appOpenUri,
+                                                    it->appOpenMime,
+                                                    it->appOpenOp, pr)
+                                     ? pr
+                                     : "{\"ok\":false,\"error\":\"no_handler\"}";
                     } else {
                         result = "{\"ok\":true}";
                     }

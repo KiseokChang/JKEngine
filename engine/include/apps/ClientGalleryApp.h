@@ -19,9 +19,10 @@
 //   폴더 추가/제거 → MediaMutate{op:add_source|remove_source, path} (설정 JSON은
 //                   서버가 원자적으로 소유·갱신 — §4.3/§5.3)
 //   [새로고침]     → MediaMutate{op:rescan}
-//   선택 모드       → [삭제]=trash(2단 확인) / 휴지통 [복원]=restore,
-//                   [비우기]=empty(2단 확인, confirm:1) — ids 배열. 앱 내
-//                   확인 + 서버 정책(§5.2, 에이전트 미노출 §12).
+//   선택 모드       → [삭제]=trash / 휴지통 [복원]=restore,
+//                   [비우기]=empty(confirm:1) — ids 배열. 확인은 서버 소유
+//                   시스템 대화상자(docs/131 R1) + 서버 정책(§5.2, 에이전트
+//                   미노출 §12).
 //
 // UI 계약(§13): 창 720×560, 칩 32(히트 44), 셀 120×90+18 라벨, 날짜 헤더
 // 20sp, 영상 길이 배지, 빈 상태 4종, 전체 보기는 인덱스 view 렌디션. 색은
@@ -73,8 +74,6 @@ protected:
 private:
     enum class Filter { All, Images, Videos, Trash };
     enum class EmptyAction { None, Folder, Retry, ClearSearch };
-    // 파괴적 동작의 2단 확인(§5.2): 첫 클릭 = 무장, 5초 안의 둘째 클릭 = 실행.
-    enum class ConfirmAction { None, Trash, Empty };
 
     // id 키 GPU 텍스처 슬롯. cell = 격자(120×90), view = 전체 보기(장변
     // 2560 렌디션). 둘 다 인덱스가 만든 캐시 PNG를 업로드한 것 — 원본 미디어
@@ -123,6 +122,7 @@ private:
     void PruneTextures();     // 목록에서 사라진 id 텍스처 소각
     const MediaTexture* FindTexture(std::uint64_t id) const;
     const media::MediaItem* FindItem(std::uint64_t id) const;
+    std::uint64_t FindItemIdByPath(const std::string& path) const;
 
     // 폴더 관리 — 앱은 인덱스 API만 호출한다(설정 JSON 직접 편집 금지, §4.3).
     void SendMutate(const char* op, const std::string& path = std::string());
@@ -134,9 +134,13 @@ private:
     void ToggleSelection(std::uint64_t id);
     bool IsSelected(std::uint64_t id) const;
     void ClearSelection();
-    bool ConfirmActive(ConfirmAction action) const;
-    void ArmConfirm(ConfirmAction action);
-    void ClearConfirm();
+    // [2026-12-21 docs/131 R1] 파괴 조작 확인 — 서버 소유 시스템 대화상자.
+    void RequestMutateConfirm(const char* op,
+                              const std::vector<std::uint64_t>& ids);
+    void PumpDialogReply();
+    // R3 암시 라우팅 — gallery.open(uri/path) 도구.
+    bool OnAgentToolCall(const std::string& tool, const std::string& argsJson,
+                         std::string& resultJson) override;
 
     // UI -----------------------------------------------------------------
     void BuildUi(int w, int h);
@@ -199,11 +203,16 @@ private:
     std::vector<std::uint64_t> lastThumbBatch_;
     std::string lastThumbClass_;
 
-    // 선택 모드 + 2단 확인 — 삭제는 갤러리 표면에서만(에이전트 미노출, §12).
+    // 선택 모드 + 파괴 조작 확인(서버 시스템 대화상자) — 삭제는 갤러리
+    // 표면에서만(에이전트 미노출, §12).
     bool selectionMode_ = false;
     std::vector<std::uint64_t> selection_;
-    ConfirmAction confirm_ = ConfirmAction::None;
-    std::uint32_t confirmUntilMs_ = 0;
+    bool dialogPending_ = false;
+    std::uint32_t dialogQueryId_ = 0;
+    std::uint32_t nextDialogId_ = 0x7A000000u;
+    std::string dialogOp_;
+    std::vector<std::uint64_t> dialogTargets_;
+    std::string pendingOpenPath_;  // app_open open 도구가 조회 중인 경로
 
     // 전체 보기 -----------------------------------------------------------
     bool fullView_ = false;

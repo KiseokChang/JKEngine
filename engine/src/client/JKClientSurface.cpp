@@ -708,6 +708,19 @@ bool JKClientSurface::SendAppOpenAsync(uint32_t queryId,
     return SendAgentQuery(queryId, req);
 }
 
+bool JKClientSurface::SendSystemDialogAsync(uint32_t queryId,
+                                            const std::string& title,
+                                            const std::string& message,
+                                            const std::string& buttonsJson) {
+    if (!IsConnected()) return false;
+    std::string req = "{\"tool\":\"system_dialog\",\"args\":{\"title\":\"" +
+                      JsonEsc(title) + "\",\"message\":\"" +
+                      JsonEsc(message) + "\"";
+    if (!buttonsJson.empty()) req += ",\"buttons\":" + buttonsJson;
+    req += "}}";
+    return SendAgentQuery(queryId, req);
+}
+
 bool JKClientSurface::SendAgentToolResult(uint32_t reqId, bool ok,
                                           const std::string& resultJson) {
     if (!IsConnected()) return false;

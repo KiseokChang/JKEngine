@@ -406,7 +406,7 @@ void ClientMusicApp::OnInit() {
             {music::leg::kToolPlay,
              "Start spatial (HRTF positional) playback of a music file",
              "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":"
-             "\"string\"}},\"required\":[\"path\"]}"},
+             "\"string\"},\"uri\":{\"type\":\"string\"}}}"},
             {music::leg::kToolStop, "Stop spatial playback", "{}"},
             {music::leg::kToolStatus,
              "Spatial playback status (active/positional/deviceOk/pos/dur/"
@@ -440,7 +440,12 @@ void ClientMusicApp::OnInit() {
              "path (jpeg/png) — omitted or null keeps the existing "
              "art\"}},\"required\":[\"path\"]}"},
         };
-        surface->SendAgentToolRegister("music", tools);
+        // [2026-12-21 docs/131 R3] 암시 라우팅 선언 — app_open view+audio/*를
+        // spatial_play(path=uri)로 연결한다.
+        surface->SendAgentToolRegister(
+            "music", tools, false, std::string(),
+            "[{\"operation\":\"view\",\"mime\":[\"audio/*\"],"
+            "\"tool\":\"spatial_play\"}]");
     }
 
     // 재런치 활성 탭 = 유저 폴더 우선(park 배치 4 — 활성 탭 UX 원장행):
@@ -1277,7 +1282,17 @@ bool ClientMusicApp::OnAgentToolCall(const std::string& tool,
     jk::agent::AgentJson args(argsJson);
     if (tool == music::leg::kToolPlay) {
         std::string path;
-        if (!args.ok() || !args.GetStr("path", path) || path.empty()) {
+        if (args.ok()) args.GetStr("path", path);
+        // [2026-12-21 docs/131 R3] app_open 중계 args는 uri/mime/operation —
+        // uri를 경로로 받는다(file:// 접두 제거).
+        if (path.empty() && args.ok()) {
+            std::string uri;
+            if (args.GetStr("uri", uri) && !uri.empty()) {
+                if (uri.rfind("file://", 0) == 0) path = uri.substr(7);
+                else path = uri;
+            }
+        }
+        if (!args.ok() || path.empty()) {
             out = "{\"error\":\"bad_args\",\"need\":\"path\"}";  // M-3 원문 가드
             return false;
         }
