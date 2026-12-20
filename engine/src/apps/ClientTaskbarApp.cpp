@@ -111,6 +111,42 @@ const AppIconPixels* GetAppIcon(const std::string& appKey) {
     return it->second.loaded ? &it->second : nullptr;
 }
 
+// [2026-12-20 docs/116 X6] 창 버튼 한글 라벨 픽셀 — 런처 라벨 자산
+// (label_<app>@1x.png)을 앱 키별 1회 로드·캐시. 자식 dc TextOutX 한글 경로가
+// 폰에서 불성립하는 원존(네비 라벨도 같은 이유로 픽셀 blit) — 데스크톱과
+// 동일한 라벨 자산을 blit해 두 플랫폼 공통으로 보이게 한다.
+std::map<std::string, AppIconPixels>& AppLabelCache() {
+    static std::map<std::string, AppIconPixels> c;
+    return c;
+}
+const AppIconPixels* GetAppLabelPixels(const std::string& appKey) {
+    if (appKey.empty()) return nullptr;
+    std::string asset;
+    if (appKey.rfind("terminal:", 0) == 0) asset = "label_terminal";
+    else if (jk::AppDisplayTitleFor(appKey) != nullptr)
+        asset = "label_" + appKey;
+    else return nullptr;
+    auto& cache = AppLabelCache();
+    auto it = cache.find(asset);
+    if (it == cache.end()) {
+        AppIconPixels px;
+        jk::LoadedImage img;
+        if (jk::LoadImageFile(
+                jk::ResolveAssetPath("assets/icons/" + asset + "@1x.png"),
+                img)) {
+            px.rgba = std::move(img.rgba);
+            px.w = img.w;
+            px.h = img.h;
+            px.loaded = px.w > 0 && px.h > 0 && !px.rgba.empty();
+        } else {
+            std::fprintf(stderr, "[taskbar] app label missing: %s@1x.png\n",
+                         asset.c_str());
+        }
+        it = cache.emplace(asset, std::move(px)).first;
+    }
+    return it->second.loaded ? &it->second : nullptr;
+}
+
 MiniRenderKit& MiniKit() {
     static MiniRenderKit k;
     return k;
@@ -429,6 +465,9 @@ void ClientTaskbarApp::RefreshWindowList() {
                       (w.flags & 0x1u) != 0,   // ipc::kShellWindowActive
                       (w.flags & 0x2u) != 0,   // ipc::kShellWindowMinimized
                       appKey);
+            const AppIconPixels* lbl = GetAppLabelPixels(appKey);
+            btn->SetLabelPixels(lbl ? &lbl->rgba : nullptr,
+                                lbl ? lbl->w : 0, lbl ? lbl->h : 0);
             btn->Show();
         } else {
             btn->Hide();
@@ -715,16 +754,38 @@ void TaskbarButton::OnPaintClient(JKDC& dc) {
         textX = client.x + kChipPad * 2 + kChipSize;
     }
 
-    // Label text (UTF-8 -> KSSM for the bitmap font; clipped to the button).
-    if (!title.empty()) {
-        dc.SetTextColor(tr, tg, tb);
-        const JKRect textRect{ textX, client.y,
-                               client.x + client.w - textX - textRightPad,
-                               client.h };
-        if (textRect.w > 0) {
-            dc.TextOutX(textRect, Utf8ToKssm(title.c_str()).c_str(),
-                        ADJ_YCENTER, false);
+    // Label — [2026-12-20 X6] 앱 키가 해석되면 런처 라벨 자산 픽셀 blit
+    // (폰·데스크톱 공통 성립 경로), 아니면 기존 TextOutX 폴백.
+    const JKRect textRect{ textX, client.y,
+                           client.x + client.w - textX - textRightPad,
+                           client.h };
+    if (labelPixels_ && labelPixW_ > 0 && labelPixH_ > 0 && textRect.w > 0) {
+        int dh = std::min(labelPixH_,
+                          std::max(8, static_cast<int>(client.h * 0.40f)));
+        int dw = std::max(1, labelPixW_ * dh / labelPixH_);
+        if (dw > textRect.w) {
+            dw = textRect.w;
+            dh = std::max(6, labelPixH_ * dw / labelPixW_);
         }
+        const int lx = textRect.x;
+        const int ly = client.y + (client.h - dh) / 2;
+        const std::vector<uint8_t>& px = *labelPixels_;
+        for (int y = 0; y < dh; ++y) {
+            const int sy = y * labelPixH_ / dh;
+            for (int x = 0; x < dw; ++x) {
+                const int sx = x * labelPixW_ / dw;
+                const size_t o =
+                    (static_cast<size_t>(sy) * static_cast<size_t>(labelPixW_) +
+                     static_cast<size_t>(sx)) * 4;
+                if (o + 3 >= px.size() || px[o + 3] < 96) continue;
+                dc.SetColor(px[o], px[o + 1], px[o + 2], 255);
+                dc.FillRect(JKRect{ lx + x, ly + y, 1, 1 });
+            }
+        }
+    } else if (!title.empty() && textRect.w > 0) {
+        dc.SetTextColor(tr, tg, tb);
+        dc.TextOutX(textRect, Utf8ToKssm(title.c_str()).c_str(),
+                    ADJ_YCENTER, false);
     }
 }
 

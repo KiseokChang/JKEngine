@@ -56,6 +56,8 @@ public:
     int GetLevel() const { return level_; }
 
     const Piece& GetCurrentPiece() const { return current_; }
+    // [2026-12-20 docs/116 P2] 다음 조각 미리보기용.
+    PieceType GetNextType() const { return nextType_; }
     const Cell (&GetBoard() const)[kRows][kCols] { return board_; }
 
     // Get the color for a piece type.

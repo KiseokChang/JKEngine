@@ -383,6 +383,47 @@ void TetrisGrid::OnPaintClient(JKDC& dc) {
         dc.DrawLine(offsetX, y, offsetX + boardW, y);
     }
 
+    // [2026-12-20 docs/116 P2] 다음 조각 미리보기 — 보드 우상단 박스.
+    if (!game_.IsGameOver()) {
+        const int mini = std::max(5, cellSize / 2);
+        const int pad = 4;
+        const int boxW = 4 * mini + pad * 2;
+        const int boxH = 4 * mini + pad * 2;
+        const JKRect box{ offsetX + boardW - boxW - pad, offsetY + pad,
+                          boxW, boxH };
+        dc.SetColor(16, 16, 16, 255);
+        dc.FillRect(box);
+        dc.SetColor(96, 96, 96, 255);
+        dc.DrawRect(box);
+        const TetrisGame::PieceType nt = game_.GetNextType();
+        const int t = ShapeIndex(nt);
+        uint8_t pr = 0, pg = 0, pb = 0;
+        TetrisGame::GetPieceColor(nt, pr, pg, pb);
+        int minx = 4, maxx = -1, miny = 4, maxy = -1;
+        for (int y = 0; y < 4; ++y)
+            for (int x = 0; x < 4; ++x)
+                if (kShapes[t][0][y][x]) {
+                    minx = std::min(minx, x);
+                    maxx = std::max(maxx, x);
+                    miny = std::min(miny, y);
+                    maxy = std::max(maxy, y);
+                }
+        if (maxx >= minx && maxy >= miny) {
+            const int w = (maxx - minx + 1) * mini;
+            const int h = (maxy - miny + 1) * mini;
+            const int ox = box.x + (boxW - w) / 2;
+            const int oy = box.y + (boxH - h) / 2;
+            for (int y = miny; y <= maxy; ++y)
+                for (int x = minx; x <= maxx; ++x)
+                    if (kShapes[t][0][y][x])
+                        DrawBlock(dc,
+                                  JKRect{ ox + (x - minx) * mini,
+                                          oy + (y - miny) * mini, mini,
+                                          mini },
+                                  pr, pg, pb);
+        }
+    }
+
     JKControl::OnPaintClient(dc);
 }
 

@@ -279,3 +279,15 @@ Focus(리모컨): 2px 링, 방향키 이동, Enter=활성
 - **지뢰찾기 난이도 기억(P2)**: `state/games.json` 키 `ms_last_diff` 저장
   (Impl::SetDifficulty) · `RestoreSavedDifficulty()`가 클라 OnInit에서
   콜백 설치 뒤·NewGame 앞에 복원. 셀프테스트 **1,207 PASS** 0 failure.
+
+### 16.1 폰 라벨 픽셀 blit·테트리스 next 미리보기 (같은 날 후속)
+
+- **폰 실기기에서 창 버튼 한글 라벨 부재 확인**(release_13 /shot: 아이콘 O·라벨 X) —
+  태스크바 자식 dc의 `TextOutX` 한글 경로가 폰에서 불성립하는 원존(네비 라벨도
+  같은 이유로 픽셀 blit 우회). 수형 = 앱 키가 해석되면 런처 라벨 자산
+  `label_<app>@1x.png`를 픽셀 blit(`GetAppLabelPixels`, 1회 캐시, 높이 40%·
+  텍스트 영역 클램프), 미해석만 기존 TextOutX 폴백. terminal: 키 = label_terminal.
+- **테트리스 next 미리보기(P2)**: `TetrisGame::GetNextType()` 공개, `TetrisGrid`
+  보드 우상단 반투명 박스에 다음 조각(회전 0, 바운딩 박스 중앙) — PC 캡처 확인.
+- PC 캡처 재확인: 작업표시줄 3창(갤러리/파일/테트리스) 아이콘+라벨 정상,
+  테트리스 창 next 박스에 I 조각 표시. 셀프테스트 1,207 PASS 0 failure.
