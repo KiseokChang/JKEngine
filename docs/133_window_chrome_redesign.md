@@ -45,3 +45,18 @@
 - phone release_20 설치 후 `/shot`·`input mouse -d 2 tap`으로 버튼 실동작 확인.
 - 프로브 `probe_agent_maximize.ps1`·`probe_desktop_resize.ps1` 좌표 갱신
   (maximize 중심 `w-56, 20`).
+
+## 4. 제목 글자 깨짐 수형 (2026-12-22 — release_21/22)
+
+- release_20 폰 실측에서 타이틀 제목이 "왼뺨"처럼 깨짐: 서버 텍스트 래스터가
+  `Utf8ToKssm` → `JKDC::TextOut`(KSSM) 경로인데 Android 에서 `Utf8ToKssm`의
+  직접 변환은 Unicode 인덱스 <2350 음절만 처리하고(표 인덱스 의미 혼동), 나머지
+  ('메·모' 등 다수)는 CP949 iconv leg로 가는데 바이오닉에 CP949가 없어 빈 문자열
+  → 원문 UTF-8 바이트를 KSSM으로 오해석.
+- 수형: 서버 텍스트(타이틀·승인 배너·번호 배지)가 아틀라스 장착 시 UTF-8 코드
+  포인트를 `JKDC::DrawUnicodeGlyph`로 직접 그린다(`ServerTextWidthPx`/
+  `ServerDrawTextPx`). 아틀라스 미장착 시에만 기존 KSSM 비트맵 경로.
+- Android 서버 폰트 후보: 설정 경로(폰에 복원된 `C:\Windows\...\malgun.ttf`
+  실패) → `OneUISansKR-VF.ttf`(한글 cmap 보유) → 플랫폼 기본 → SECCJK(정적이지만
+  cmap 공백). 보조 체인 기본은 `DroidSans.ttf`(ASCII 보충).
+- PC 캡처에서 "메모" 정상 표시 확인(release_22 폰 실측 대기).
