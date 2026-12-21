@@ -47,6 +47,7 @@ namespace state = jk::server::state;  // [P1 — docs/108 1단계] 네임스페�
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <set>
 #include <thread>
@@ -5988,22 +5989,34 @@ void JKWindowServer::EnsureBannerFont() {
         const std::string fp = textFontPath_.empty()
                                    ? jk::text::ResolveDesktopFontPath()
                                    : textFontPath_;
+        // [2026-12-22] 후보 순서: 설정 경로 → (Android) OneUISansKR-VF(한글
+        // cmap 보유·ASCII 부재) → 플랫폼 기본 → (Android) SECCJK(정적이지만
+        // cmap 공백 실측 — 마지막 후보). Init 실패(파일 부재/손상)만 다음으로.
+        std::vector<std::string> candidates;
+        if (!fp.empty()) candidates.push_back(fp);
+#if defined(__ANDROID__)
+        candidates.push_back("/system/fonts/OneUISansKR-VF.ttf");
+#endif
+        const std::string def = jk::text::ResolvePlatformDefaultFontPath();
+        if (!def.empty() && def != fp) candidates.push_back(def);
+#if defined(__ANDROID__)
+        if (def != "/system/fonts/SECCJK-Regular-Extra.ttf")
+            candidates.push_back("/system/fonts/SECCJK-Regular-Extra.ttf");
+#endif
         std::string used = fp;
-        bool atlasOk = !fp.empty() &&
-                       bannerAtlas_->Init(fp, m.engW, m.cellH, m.hanW);
-        // [2026-12-22] 설정 font_path가 이 기기에서 열리지 않으면(예: 폰에
-        // 복원된 Windows 경로) 플랫폼 기본 폰트로 폴백 — 서버 크롬/배너 글자가
-        // 비트맵(또는 KSSM 밖 글자 깨짐)으로 주저앉지 않게.
-        if (!atlasOk) {
-            const std::string def = jk::text::ResolvePlatformDefaultFontPath();
-            if (!def.empty() && def != fp &&
-                bannerAtlas_->Init(def, m.engW, m.cellH, m.hanW)) {
-                used = def;
+        bool atlasOk = false;
+        for (const std::string& cand : candidates) {
+            if (cand.empty()) continue;
+            if (bannerAtlas_->Init(cand, m.engW, m.cellH, m.hanW)) {
+                used = cand;
                 atlasOk = true;
-                std::fprintf(stderr,
-                             "[server] approval banner: font '%s' failed — "
-                             "using platform default '%s'\n",
-                             fp.c_str(), def.c_str());
+                if (cand != fp) {
+                    std::fprintf(stderr,
+                                 "[server] approval banner: font '%s' failed — "
+                                 "using '%s'\n",
+                                 fp.c_str(), cand.c_str());
+                }
+                break;
             }
         }
         if (!atlasOk) {
@@ -6013,8 +6026,16 @@ void JKWindowServer::EnsureBannerFont() {
                          used.c_str());
         } else {
             // 보조 폰트 체인 (docs/63 §6 2단계): 미설정(빈)이면 체인 없음 —
-            // Init 실패는 경고 1줄, 체인 없이 계속(치명 아님).
-            const std::string fb = jk::text::ResolveDesktopFallbackPath();
+            // Init 실패는 경고 1줄, 체인 없이 계속(치명 아님). Android 는
+            // OneUI(한글 전용)의 ASCII 공백을 메우도록 DroidSans 를 기본 체인.
+            std::string fb = jk::text::ResolveDesktopFallbackPath();
+#if defined(__ANDROID__)
+            if (fb.empty()) {
+                std::ifstream probe("/system/fonts/DroidSans.ttf",
+                                    std::ios::binary);
+                if (probe.good()) fb = "/system/fonts/DroidSans.ttf";
+            }
+#endif
             if (!fb.empty() && !bannerAtlas_->InitFallback(fb)) {
                 std::fprintf(stderr,
                              "[server] approval banner: fallback font init "
