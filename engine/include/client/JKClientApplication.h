@@ -172,6 +172,10 @@ private:
     // 데스크탑 벡터 폰트 (docs/63): dc_의 TextOut이 사용. 실패 시 비트맵 경로.
     std::unique_ptr<JKTextAtlas> textAtlas_;
     bool running_ = false;
+    // [2026-12-21] 창 크기 변경(최대화/리사이즈) 후 최소 1프레임 강제 렌더 —
+    // 새 공유 메모리 표면은 첫 커밋 전까지 비어 있고 Android는 렌더러 재생성
+    // 까지 동반한다(사용자 "최대화=빈 화면" 재발 방지 구조선).
+    bool forceRender_ = false;
 
     std::unique_ptr<JKTimerThread> timerThread_;
 

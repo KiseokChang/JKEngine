@@ -325,6 +325,20 @@ private:
     void SetChromeCursor(CursorShape shape);
     static CursorShape ChromeCursorFromEdges(bool left, bool right, bool top, bool bottom);
     void FocusClient(uint32_t surfaceId);
+    // [2026-12-21 docs/131 R1 후속] 서버 소유 시스템 대화상자 모달 배치 —
+    // 요청자 창 위 중앙·최상단 포커스 + 모달 동안 요청자 입력 차단.
+    void PlaceSystemDialogModal(JKClientConnection& dialog);
+    bool SystemDialogModalActive() const {
+        return pendingSystemDialog_.requesterConnId != 0;
+    }
+    // 키/텍스트/휠 라우팅 대상 — 모달 중 요청자로 향하는 입력은 대화상자로
+    // 승계(대화상자 미접속 = 0 → 입력 무시).
+    uint32_t FocusTargetId() const {
+        if (pendingSystemDialog_.requesterConnId != 0 &&
+            focusedClientId_ == pendingSystemDialog_.requesterConnId)
+            return pendingSystemDialog_.dialogConnId;
+        return focusedClientId_;
+    }
     JKClientConnection* HitTestClient(int32_t x, int32_t y);
     JKClientConnection* FindClientById(uint32_t surfaceId);
     void Composite();

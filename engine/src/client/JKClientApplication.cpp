@@ -511,6 +511,12 @@ int JKClientApplication::Run() {
                 return (mainWindow_ && mainWindow_->HasDirtyWindows()) ||
                        (modal && modal->HasDirtyWindows());
             });
+        // [2026-12-21] 크기 변경 직후 1프레임 강제 — activity 계수/앱 dirty
+        // 계약과 무관하게 새 표면을 반드시 채운다(최대화 빈 화면 방지).
+        if (forceRender_) {
+            wantRender = true;
+            forceRender_ = false;
+        }
         // #89 T1 fix r2 — 호출부 이중부정 수리(T3 WSL 실측 [idletrace] 원장):
         // 1번째 인자 자리는 게이트 서명 그대로 `renderedOnce`를 넘겨야 한다.
         // T1은 `!renderedOnce`를 넘겼고(게이트 본문 `!renderedOnce`와 이중
@@ -629,6 +635,7 @@ bool JKClientApplication::ProcessOneEvent(const JKEvent& ev) {
         if (surface_) {
             surface_->ApplyPendingResize();
         }
+        forceRender_ = true;  // [2026-12-21] 새 표면 강제 1프레임
         {
             std::lock_guard<std::mutex> lock(stateMutex_);
             logicalWidth_ = ev.x;

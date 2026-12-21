@@ -50,6 +50,10 @@ struct ImGui_ImplJKWindow_RenderState
 };
 
 void ImGui_ImplJKWindow_DestroyDeviceObjects();
+// [2026-12-21] Init에서도 훅 레지스트리에 명시 등록 — 정적 초기화 등록이
+// 어떤 링크/로드 순서에서도 누락되지 않게 하는 이중 안전판.
+static void ImguiApplyDisplayScaleImpl(float scale);
+static void ImguiRebindRendererImpl(SDL_Renderer* renderer);
 
 // ---------------------------------------------------------------------------
 // Clipboard (docs/23 §4.1): clients run SDL_INIT_VIDEO, so the OS clipboard is
@@ -300,6 +304,9 @@ bool ImGui_ImplJKWindow_Init(SDL_Renderer* renderer)
     io.SetClipboardTextFn = ImGui_ImplJKWindow_SetClipboardText;
     io.GetClipboardTextFn = ImGui_ImplJKWindow_GetClipboardText;
     io.ClipboardUserData = (void*)bd;
+    // 백엔드 초기화 시점 재등록(정적 registrar와 동일 대상 — 멱등).
+    jk::imgui_hooks::Register(&ImguiRebindRendererImpl,
+                              &ImguiApplyDisplayScaleImpl);
 
     return true;
 }

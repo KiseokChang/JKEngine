@@ -80,6 +80,7 @@ extern "C" __declspec(dllimport) int __stdcall closesocket(
 #include <server/JKFrameDirty.h>  // selftest 1p — 더티 계산기 순수 단정 (T1)
 #include <server/JKAgentPermissions.h>  // selftest 108-3 — 권한 매트릭스 불변식
 #include <server/JKAppIntents.h>        // selftest 108-4 — 앱 간 라우팅 필터(docs/131)
+#include <server/JKDialogRect.h>        // selftest 108-5 — 모달 대화상자 중앙 배치
 #include <JKChromeMetrics.h>  // selftest 109-3 — 크롬 기하 계약 등호
 #include <apps/DaySummaryPrompt.h>  // selftest day-1~3 — 하루 정리 리더
 #include <orch/JKOrchCore.h>       // selftest orch-* — 오케스트레이션 코어
@@ -10106,6 +10107,22 @@ int RunAppSelfTest() {
                       jk::server::IntentMatchScore(f, "view", "image/png", "") == 0 &&
                       jk::server::IntentMatchScore(f, "view", "", "") == 0,
                   "108-4 인텐트 필터 매칭 — 정확>와일드·불일치 0·operation 전용");
+        }
+        // [2026-12-21 docs/131 R1] 시스템 대화상자 모달 중앙 배치 — 요청자
+        // 창 중앙 + 작업 영역 클램프(사용자 "이전 창 위에 모달" 피드백).
+        {
+            const auto a = jk::server::CenterDialogRect(400, 200, 1000, 600,
+                                                        480, 220, 1920, 1024);
+            check(a.x == 660 && a.y == 390,
+                  "108-5a 모달 배치 — 요청자 창 중앙");
+            const auto b = jk::server::CenterDialogRect(1700, 900, 1000, 600,
+                                                        480, 220, 1920, 1024);
+            check(b.x == 1440 && b.y == 804,
+                  "108-5b 모달 배치 — 작업 영역 클램프");
+            const auto c = jk::server::CenterDialogRect(0, 0, 100, 100,
+                                                        480, 220, 1920, 1024);
+            check(c.x == 0 && c.y == 0,
+                  "108-5c 모달 배치 — 요청자보다 큰 대화상자는 좌상단");
         }
     }
 

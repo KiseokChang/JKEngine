@@ -2,6 +2,7 @@
 #include <json/JKJson.h>  // JSON 이스케이프 정본(docs/106 §2-5)
 #include <server/JKServerState.h>
 #include <server/JKAgentPermissions.h>  // docs/108 3단계 — 도구·게이트 표
+#include <server/JKDialogRect.h>  // docs/131 R1 — 모달 대화상자 중앙 배치 순수 산식
 #include <server/JKMediaService.h>  // Task 7 — 미디어 인덱스 배선(쿼리/변경/썸네일)
 #include <jkhooks_android.h>  // JNI 훅 단일 ABI(docs/106 §4)
 
@@ -2029,6 +2030,40 @@ bool JKWindowServer::RestoreFromMaximize(JKClientConnection& client,
     return true;
 }
 
+// [2026-12-21 docs/131 R1 후속] 사용자 피드백 "메시지창은 이전 창 위에 모달로
+// 떠야 한다" — 요청자 창 중앙에 대화상자를 배치하고(작업 영역 클램프) 최상단
+// 포커스로 올린다. 대화상자가 활성인 동안 요청자 창의 입력은 HandleSDLEvent의
+// 모달 게이트가 차단한다. 대화상자 자기 리사이즈(높이 조정) 후에도 재호출돼
+// 중앙을 유지한다.
+void JKWindowServer::PlaceSystemDialogModal(JKClientConnection& dialog) {
+    if (!compositor_ || pendingSystemDialog_.requesterConnId == 0) return;
+    int workW = 0, workH = 0;
+    if (window_) SDL_GetWindowSize(window_, &workW, &workH);
+    const int reserve = compositor_->ShellReserveHeight();
+    if (workH > reserve) workH -= reserve;
+    int reqX = 0, reqY = 0, reqW = workW, reqH = workH;
+    if (auto* rl = compositor_->FindLayerById(
+            pendingSystemDialog_.requesterConnId)) {
+        reqX = rl->X();
+        reqY = rl->Y();
+        reqW = static_cast<int>(std::llround(rl->Width() * rl->ScaleX()));
+        reqH = static_cast<int>(std::llround(rl->Height() * rl->ScaleY()));
+    }
+    int dlgW = dialog.Width(), dlgH = dialog.Height();
+    if (auto* dl = compositor_->FindLayerById(dialog.Id())) {
+        dlgW = static_cast<int>(std::llround(dl->Width() * dl->ScaleX()));
+        dlgH = static_cast<int>(std::llround(dl->Height() * dl->ScaleY()));
+    }
+    const DialogRect r = CenterDialogRect(reqX, reqY, reqW, reqH, dlgW, dlgH,
+                                          workW, workH);
+    compositor_->SetLayerPosition(dialog.Id(), r.x, r.y);
+    dialog.SetPosition(r.x, r.y);
+    if (capturedClientId_ == pendingSystemDialog_.requesterConnId) {
+        capturedClientId_ = 0;  // 모달 진입 시 요청자 캡처 해제
+    }
+    FocusClient(dialog.Id());
+}
+
 // vplayer 전체화면(스펙 2026-09-17 vplayer-fullscreen-osd §2.1): maximize
 // 형제. 최대화 중이면 먼저 복원에서 출발(Windows 관례)하고, 전체 출력 크기로
 // CommitChromeResize — 작업 영역 예약 없음(전체화면은 작업표시줄을 덮는다,
@@ -2293,6 +2328,15 @@ void JKWindowServer::HandleSDLEvent(const SDL_Event& ev) {
 
         // Server window chrome (title-bar move / close / border resize)
         // intercepts mouse input before anything reaches the client.
+        // [2026-12-21 docs/131 R1] 시스템 대화상자 모달 — 요청자 창 위의 어떤
+        // 마우스 입력(크롬 포함)도 차단한다. 대화상자 밖은 정상 라우팅.
+        if (SystemDialogModalActive() && compositor_) {
+            JKCompositorLayer* modalHit = compositor_->HitTest(mx, my);
+            if (modalHit &&
+                modalHit->Id() == pendingSystemDialog_.requesterConnId) {
+                return;
+            }
+        }
         if (HandleChromeGrab(ev, mx, my, outputScale)) {
             // [input] 관문 원장: 버튼이 크롬(타이틀 바/리사이즈 보더)에 취식된
             // 케이스 — 클릭 사각지대(예: 마진 위 탭)에서 나오는 대표 소실 모습.
@@ -2425,7 +2469,7 @@ void JKWindowServer::HandleSDLEvent(const SDL_Event& ev) {
 
         SendInputEvent(*client, payload);
     } else if (ev.type == SDL_MOUSEWHEEL) {
-        JKClientConnection* client = FindClientById(focusedClientId_);
+        JKClientConnection* client = FindClientById(FocusTargetId());
         if (!client) {
             if (s_inputGateTrace) ++traceInputs_.btnNoClient;
             return;
@@ -2446,7 +2490,7 @@ void JKWindowServer::HandleSDLEvent(const SDL_Event& ev) {
             TogglePalette();
             return;
         }
-        JKClientConnection* client = FindClientById(focusedClientId_);
+        JKClientConnection* client = FindClientById(FocusTargetId());
         if (!client) {
             if (s_inputGateTrace) ++traceInputs_.keyNoClient;
             return;
@@ -2460,7 +2504,7 @@ void JKWindowServer::HandleSDLEvent(const SDL_Event& ev) {
         payload.option = ev.key.keysym.mod;
         SendInputEvent(*client, payload);
     } else if (ev.type == SDL_TEXTINPUT) {
-        JKClientConnection* client = FindClientById(focusedClientId_);
+        JKClientConnection* client = FindClientById(FocusTargetId());
         if (!client) {
             if (s_inputGateTrace) ++traceInputs_.keyNoClient;
             return;
@@ -2471,7 +2515,7 @@ void JKWindowServer::HandleSDLEvent(const SDL_Event& ev) {
         std::strncpy(payload.text, ev.text.text, sizeof(payload.text) - 1);
         SendInputEvent(*client, payload);
     } else if (ev.type == SDL_TEXTEDITING) {
-        JKClientConnection* client = FindClientById(focusedClientId_);
+        JKClientConnection* client = FindClientById(FocusTargetId());
         if (!client) {
             if (s_inputGateTrace) ++traceInputs_.keyNoClient;
             return;
@@ -2566,6 +2610,12 @@ std::string JKWindowServer::ExecuteSendInputOp(const SendInputOp& op) {
     // click/key가 들어오면 러버밴드·ESC 처리가 오염된다.
     if (client->IsShell() || client->Title() == kCaptureOverlayTitle)
         return "bad_target";
+    // [2026-12-21 docs/131 R1] 시스템 대화상자 모달 — 요청자 창으로의 합성
+    // 입력도 실시간 입력 게이트와 동일하게 차단한다.
+    if (SystemDialogModalActive() &&
+        client->Id() == pendingSystemDialog_.requesterConnId) {
+        return "modal_blocked";
+    }
     ipc::InputEventPayload p{};
     p.surfaceId = client->Id();   // 데스크톱 모드(target=0)에서도 실제 수신자 id
     if (op.op == "click") {
@@ -2701,6 +2751,14 @@ JKClientConnection* JKWindowServer::FindClientById(uint32_t surfaceId) {
 }
 
 void JKWindowServer::FocusClient(uint32_t surfaceId) {
+    // [2026-12-21 docs/131 R1] 시스템 대화상자 모달 — 요청자 창은 활성화할 수
+    // 없고 포커스/레이어 상승은 대화상자로 승계한다(대화상자 미접속 시에도
+    // 요청자 포커스 갱신은 생략).
+    if (surfaceId != 0 &&
+        pendingSystemDialog_.requesterConnId == surfaceId &&
+        pendingSystemDialog_.dialogConnId != 0) {
+        surfaceId = pendingSystemDialog_.dialogConnId;
+    }
     // 무변화 디바운스 (docs/57 §12.6 ⑦): 비교/갱신 대상은 focusedClientId_가
     // 아니라 lastFocusedPushed_ (마지막으로 실제 push한 id). 스폰 인테이크는
     // 클라 테이블 등록 전이라 push 없이 focusedClientId_만 세팅하므로,

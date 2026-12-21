@@ -369,3 +369,32 @@ docs/114(세션 정산).
   "result":{"accepted":true,"id":"1"}}`; music 기동 후 `audio/mpeg` →
   `result.accepted:true`; vplayer 미기동 `video/mp4` → `no_handler`.
 - **폰 반영**: release_17(아래 docs/127 §13).
+
+### 6.2 모달 피드백·메모 최대화 수형 (2026-12-21 오후)
+
+- **사용자 피드백**: ①"메시지창은 이전 창 위에 모달로 떠야 하는 거 아닌가요?"
+  ②"메모 앱도 최대화만 하면 화면 다 날아가네요"(이전 설정 최대화=회색 수형의
+  재발 의심).
+- **모달 수형** — `include/server/JKDialogRect.h`의 순수 `CenterDialogRect`
+  (요청자 창 중앙·작업 영역 클램프, selftest 108-5a/b/c). `system_dialog_params`
+  수락 시·대화상자 자기 리사이즈(`window_resize`) 후 `PlaceSystemDialogModal`이
+  요청자 레이어 중앙에 배치하고 최상단 포커스. 대화상자 활성 동안:
+  - `HandleSDLEvent` 마우스 게이트가 요청자 창(+크롬) 위 입력을 차단,
+  - `FocusClient`가 요청자 활성화를 대화상자로 승계, 키/텍스트/휠은
+    `FocusTargetId()`로 대화상자에 라우팅,
+  - `send_input` 합성 입력도 요청자 대상이면 `modal_blocked`.
+  - 해소(`system_dialog_result`) 또는 만료/닫힘 회수 시 슬롯이 비며 요청자
+    입력이 복원된다.
+- **메모 최대화 수형(구조선 + 레이아웃)**:
+  - `JKClientApplication::forceRender_` — SizeChanged 수신 시 activity 계수와
+    무관하게 최소 1프레임 강제 렌더(새 공유 메모리 표면이 비어 보이는 창 차단).
+  - `ImGui_ImplJKWindow_Init`에서 훅 레지스트리를 재등록(정적 registrar 이중
+    안전판) — Android 렌더러 재생성 시 리바인드가 누락되지 않게.
+  - 메모 하단 입력줄: ImGui 기본 항목 폭(창 폭 65%) 때문에 콤보가 한 줄을
+    먹고 입력/버튼이 화면 밖으로 밀려나던 문제 — 콤보 고정 폭(150px×배율),
+    입력은 남은 폭 계산, 추가/새로고침 버튼 항상 표시(코멘트/백로그 탭 공용).
+- **실측**: PC 셀프테스트 1,206 PASS 0 failure(108-5 포함). PC 서버에서 메모
+  삭제 버튼 클릭 → 대화상자가 메모 창 정중앙에 표시(캡처), 대화상자 활성 중
+  요청자로 `send_input` → `modal_blocked`, 대화상자 취소 클릭 후 요청자 입력
+  복원 확인. 폰 release_18에서 메모 창 하단 입력·버튼 표시와 최대화 렌더 정상
+  확인(새 메모 창 최대화/복원 반복 및 기존 창 배경-only 상태 관찰 기록).

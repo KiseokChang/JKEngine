@@ -945,6 +945,11 @@ void JKWindowServer::HandleAgentQuery(JKClientConnection& client,
                         }
                     }
                     PushWindowListUnsafe();  // 태스크바 크기 표기 동기
+                    // [2026-12-21 docs/131 R1] 시스템 대화상자 자기 리사이즈
+                    // 후에도 요청자 창 중앙 유지(모달 배치 재적용).
+                    if (pendingSystemDialog_.dialogConnId == target->Id()) {
+                        PlaceSystemDialogModal(*target);
+                    }
                     reply = "{\"ok\":true}";
                 }
             }
@@ -3665,6 +3670,8 @@ void JKWindowServer::HandleAgentQuery(JKClientConnection& client,
             reply = out;
             pendingSystemDialog_.dialogConnId = client.Id();
             pendingSystemDialog_.paramsTaken = true;
+            // [2026-12-21 docs/131 R1] 모달 배치 — 요청자 창 중앙·최상단.
+            PlaceSystemDialogModal(client);
         }
     } else if (tool == "system_dialog_result") {
         int request = 0, choice = -1;

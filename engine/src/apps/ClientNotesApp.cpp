@@ -16,6 +16,7 @@
 #include <JKWindow.h>
 #include <SDL.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <ctime>
 
@@ -357,10 +358,14 @@ void ClientNotesApp::BuildCommentsTab() {
     ImGui::EndChild();
 
     // 하단: 창 피커 + 입력 + 추가. Enter로 확정.
+    // [2026-12-21 사용자 "최대화하면 화면 날아감" 수형] ImGui 기본 항목 폭은
+    // 창 폭의 65% — 넓은 창에서 콤보가 한 줄을 먹고 입력/버튼이 화면 밖으로
+    // 밀려났다. 콤보는 고정 폭, 입력은 남은 폭 계산으로 버튼이 항상 보이게.
     const char* preview = winSel_ == 0
         ? (koreanFont_ ? "범용" : "general")
         : (winSel_ <= static_cast<int>(windows_.size())
                ? windows_[winSel_ - 1].second.c_str() : "??");
+    ImGui::SetNextItemWidth(jk::text::ScaleUiPxF(150.0f));
     if (ImGui::BeginCombo("##winpicker", preview)) {
         if (ImGui::Selectable(koreanFont_ ? "범용" : "general",
                               winSel_ == 0)) {
@@ -375,12 +380,23 @@ void ClientNotesApp::BuildCommentsTab() {
         ImGui::EndCombo();
     }
     ImGui::SameLine();
+    const char* addLabel = koreanFont_ ? "추가" : "add";
+    const char* refreshLabel = koreanFont_ ? "새로고침" : "refresh";
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    const float padX = ImGui::GetStyle().FramePadding.x * 2.0f;
+    const float buttonW =
+        ImGui::CalcTextSize(addLabel).x + padX +
+        ImGui::CalcTextSize(refreshLabel).x + padX + spacing * 2.0f;
+    const float inputW = std::max(
+        ImGui::CalcTextSize("MMMMMMMM").x,
+        ImGui::GetContentRegionAvail().x - buttonW);
+    ImGui::SetNextItemWidth(inputW);
     const bool commentEnter = ImGui::InputText("##comment", commentBuf_,
                                                sizeof(commentBuf_)) &&
                                ImGui::IsItemFocused() &&
                                ImGui::IsKeyPressed(ImGuiKey_Enter);
     ImGui::SameLine();
-    const bool addClicked = ImGui::Button(koreanFont_ ? "추가" : "add");
+    const bool addClicked = ImGui::Button(addLabel);
     if ((commentEnter || addClicked) && commentBuf_[0] != '\0') {
         const std::string text = commentBuf_;
         const int win = winSel_ > 0 && winSel_ <= static_cast<int>(windows_.size())
@@ -394,7 +410,7 @@ void ClientNotesApp::BuildCommentsTab() {
     }
     // 수동 새로고침(백로그 탭과 패리티 — 에이전트 노트는 폴링 없음).
     ImGui::SameLine();
-    if (ImGui::Button(koreanFont_ ? "새로고침" : "refresh")) {
+    if (ImGui::Button(refreshLabel)) {
         SendQuery("notes_read", "{}", Query::Read);
     }
 }
@@ -449,13 +465,25 @@ void ClientNotesApp::BuildBacklogTab() {
         ImGui::EndChild();
         ImGui::EndGroup();
     }
-    // 하단 추가 입력 — 대기(0)로 들어간다.
+    // 하단 추가 입력 — 대기(0)로 들어간다. [2026-12-21] 넓은 창에서도 입력과
+    // 버튼이 함께 보이도록 남은 폭을 계산해 배분한다(코멘트 탭 수형과 동일).
+    const char* addLabel = koreanFont_ ? "추가" : "add";
+    const char* refreshLabel = koreanFont_ ? "새로고침" : "refresh";
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    const float padX = ImGui::GetStyle().FramePadding.x * 2.0f;
+    const float buttonW =
+        ImGui::CalcTextSize(addLabel).x + padX +
+        ImGui::CalcTextSize(refreshLabel).x + padX + spacing * 2.0f;
+    const float inputW = std::max(
+        ImGui::CalcTextSize("MMMMMMMM").x,
+        ImGui::GetContentRegionAvail().x - buttonW);
+    ImGui::SetNextItemWidth(inputW);
     const bool backlogEnter = ImGui::InputText("##backlog", backlogBuf_,
                                                sizeof(backlogBuf_)) &&
                                ImGui::IsItemFocused() &&
                                ImGui::IsKeyPressed(ImGuiKey_Enter);
     ImGui::SameLine();
-    const bool addClicked = ImGui::Button(koreanFont_ ? "추가" : "add");
+    const bool addClicked = ImGui::Button(addLabel);
     if ((backlogEnter || addClicked) && backlogBuf_[0] != '\0') {
         const std::string args =
             "{\"op\":\"add_item\",\"text\":\"" +
@@ -465,7 +493,7 @@ void ClientNotesApp::BuildBacklogTab() {
     }
     // 수동 새로고침(스펙 §3 — 폴링 없음).
     ImGui::SameLine();
-    if (ImGui::Button(koreanFont_ ? "새로고침" : "refresh")) {
+    if (ImGui::Button(refreshLabel)) {
         SendQuery("notes_read", "{}", Query::Read);
     }
 }
