@@ -5986,22 +5986,30 @@ void JKWindowServer::EnsureBannerFont() {
         // 셀 메트릭 진실원 (docs/63 §6 text.font_scale) — 기본은
         // DefaultFontScale(Win 1.0 = {8,16,16}, posix 1.5 = {12,24,24}).
         const jk::text::CellMetrics m = jk::text::GetCellMetrics();
-        const std::string fp = textFontPath_.empty()
+        const std::string configured = textFontPath_;
+        const std::string fp = configured.empty()
                                    ? jk::text::ResolveDesktopFontPath()
-                                   : textFontPath_;
-        // [2026-12-22] 후보 순서: 설정 경로 → (Android) OneUISansKR-VF(한글
-        // cmap 보유·ASCII 부재) → 플랫폼 기본 → (Android) SECCJK(정적이지만
-        // cmap 공백 실측 — 마지막 후보). Init 실패(파일 부재/손상)만 다음으로.
+                                   : configured;
+        // [2026-12-22] 후보 순서: (Android) 명시 설정 → OneUISansKR-VF(한글
+        // cmap 보유·ASCII 부재; SECCJK 는 파일은 열리지만 cmap 공백이라 Init
+        // 성공해도 글리프가 없으므로 먼저 시도하지 않는다) → 플랫폼 기본 →
+        // SECCJK. 데스크톱은 설정/해석 경로 우선.
         std::vector<std::string> candidates;
-        if (!fp.empty()) candidates.push_back(fp);
+        auto addCandidate = [&](const std::string& c) {
+            if (c.empty()) return;
+            for (const std::string& x : candidates) if (x == c) return;
+            candidates.push_back(c);
+        };
 #if defined(__ANDROID__)
-        candidates.push_back("/system/fonts/OneUISansKR-VF.ttf");
+        addCandidate(configured);
+        addCandidate("/system/fonts/OneUISansKR-VF.ttf");
+#else
+        addCandidate(fp);
 #endif
         const std::string def = jk::text::ResolvePlatformDefaultFontPath();
-        if (!def.empty() && def != fp) candidates.push_back(def);
+        addCandidate(def);
 #if defined(__ANDROID__)
-        if (def != "/system/fonts/SECCJK-Regular-Extra.ttf")
-            candidates.push_back("/system/fonts/SECCJK-Regular-Extra.ttf");
+        addCandidate("/system/fonts/SECCJK-Regular-Extra.ttf");
 #endif
         std::string used = fp;
         bool atlasOk = false;
