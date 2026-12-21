@@ -22,7 +22,7 @@
 ## 2. 수형
 
 - `JKImguiRebind.h` / `JKImguiHooks.cpp`: `RegisterPendingInput(PendingInputFn)` ·
-  `HasPendingInput()` 레지스트리(qt 미등록 프로세스 = false).
+  `HasPendingInput()` 레지스트리(미등록 프로세스 = false).
 - `imgui_impl_jkwindow.cpp`: `ImguiHasPendingInputImpl()`이 현재 ImGui 컨텍스트의
   `InputEventsQueue.Size > 0`을 반환(정적 registrar + `ImGui_ImplJKWindow_Init`
   이중 등록). trickle 자체는 유지한다 — 끄면 KeyDown/KeyUp이 같은 프레임에

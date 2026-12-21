@@ -241,3 +241,16 @@ CMAKE_BUILD_PARALLEL_LEVEL=1 \
   창 하단 `범용` 콤보·입력란·`추가`·`새로고침` 모두 표시 확인, 최대화 후에도
   탭·목록·하단 입력줄 정상 렌더 확인(1차 release_18 동일 코드에서 최대화
   캡처). PC 셀프테스트 **1,206 PASS** 0 failure.
+
+## 15. 2026-12-22 — release_19 (한글 IME 조합 입력 지연 수형)
+
+- **빌드**: `assembleRelease` 4m37s SUCCESS — `app-release.apk` **61,912,281B**,
+  `BUILD_SHA=819412e7`, `libjkdesk.so`에 pending-input 훅 심볼 확인.
+- **포함**: ImGui trickle 입력 큐 잔여 조회 훅(`JKImguiRebind`/`JKImguiHooks`/
+  `imgui_impl_jkwindow` `InputEventsQueue`) + 클라 렌더 게이트가 잔여 큐가
+  빌 때까지 후속 프레임을 이어 렌더 — Android 한글 IME `setComposingText`가
+  보내는 백스페이스+문자 배치가 다음 입력/5초 폴링까지 큐에 묶이던 지연의
+  구조 수형(docs/132).
+- **설치·실기기**: `/data/local/tmp` push·`pm install -r` Success →
+  `am start --display 2` → logcat `BUILD_SHA=819412e7`, `/talk "메모 열어줘"`
+  실행·`/shot` 정상. 셀프테스트 **1,207 PASS** 0 failure(rebind-3/4 포함).
