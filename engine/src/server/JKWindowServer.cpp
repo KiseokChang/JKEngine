@@ -5988,15 +5988,29 @@ void JKWindowServer::EnsureBannerFont() {
         const std::string fp = textFontPath_.empty()
                                    ? jk::text::ResolveDesktopFontPath()
                                    : textFontPath_;
-        if (fp.empty()) {
-            std::fprintf(stderr,
-                         "[server] approval banner: no vector font configured "
-                         "(text.font_path empty), staying on bitmap glyphs\n");
-        } else if (!bannerAtlas_->Init(fp, m.engW, m.cellH, m.hanW)) {
+        std::string used = fp;
+        bool atlasOk = !fp.empty() &&
+                       bannerAtlas_->Init(fp, m.engW, m.cellH, m.hanW);
+        // [2026-12-22] 설정 font_path가 이 기기에서 열리지 않으면(예: 폰에
+        // 복원된 Windows 경로) 플랫폼 기본 폰트로 폴백 — 서버 크롬/배너 글자가
+        // 비트맵(또는 KSSM 밖 글자 깨짐)으로 주저앉지 않게.
+        if (!atlasOk) {
+            const std::string def = jk::text::ResolvePlatformDefaultFontPath();
+            if (!def.empty() && def != fp &&
+                bannerAtlas_->Init(def, m.engW, m.cellH, m.hanW)) {
+                used = def;
+                atlasOk = true;
+                std::fprintf(stderr,
+                             "[server] approval banner: font '%s' failed — "
+                             "using platform default '%s'\n",
+                             fp.c_str(), def.c_str());
+            }
+        }
+        if (!atlasOk) {
             std::fprintf(stderr,
                          "[server] approval banner: vector font init failed "
                          "(%s), staying on bitmap glyphs\n",
-                         fp.c_str());
+                         used.c_str());
         } else {
             // 보조 폰트 체인 (docs/63 §6 2단계): 미설정(빈)이면 체인 없음 —
             // Init 실패는 경고 1줄, 체인 없이 계속(치명 아님).
@@ -6009,6 +6023,59 @@ void JKWindowServer::EnsureBannerFont() {
             }
         }
     }
+}
+
+
+// [2026-12-22] 서버 텍스트 래스터 공용 — UTF-8을 유니코드 코드포인트로 직접
+// 아틀라스에 그린다(KSSM 2350음절 부분집합 밖 '메·모' 등이 CP949 불가 폰에서
+// 깨지던 문제의 구조 수형). 아틀라스 미장착 시에만 기존 KSSM 비트맵 경로.
+static int ServerUtf8Next(const std::string& s, size_t& i, uint32_t* cp) {
+    const unsigned char c = static_cast<unsigned char>(s[i]);
+    int len = 1;
+    uint32_t v = c;
+    if ((c & 0xE0) == 0xC0) { v = c & 0x1F; len = 2; }
+    else if ((c & 0xF0) == 0xE0) { v = c & 0x0F; len = 3; }
+    else if ((c & 0xF8) == 0xF0) { v = c & 0x07; len = 4; }
+    if (i + static_cast<size_t>(len) > s.size()) len = 1;
+    for (int k = 1; k < len; ++k) {
+        const unsigned char b = static_cast<unsigned char>(s[i + k]);
+        if ((b & 0xC0) != 0x80) { len = 1; v = c; break; }
+        v = (v << 6) | (b & 0x3F);
+    }
+    if (cp) *cp = v;
+    i += static_cast<size_t>(len);
+    return len;
+}
+
+static int ServerTextWidthPx(const std::string& textUtf8) {
+    const jk::text::CellMetrics m = jk::text::GetCellMetrics();
+    int w = 0;
+    for (size_t i = 0; i < textUtf8.size();) {
+        uint32_t cp = 0;
+        ServerUtf8Next(textUtf8, i, &cp);
+        w += (cp < 0x80) ? m.engW : m.hanW;
+    }
+    return w;
+}
+
+static void ServerDrawTextPx(JKDC& dc, int x, int y,
+                             const std::string& textUtf8,
+                             bool useVectorUnicode) {
+    const jk::text::CellMetrics m = jk::text::GetCellMetrics();
+    if (useVectorUnicode) {
+        int cx = x;
+        for (size_t i = 0; i < textUtf8.size();) {
+            uint32_t cp = 0;
+            ServerUtf8Next(textUtf8, i, &cp);
+            const int stride = (cp < 0x80) ? m.engW : m.hanW;
+            (void)dc.DrawUnicodeGlyph(JKPoint{ cx, y }, cp, stride);
+            cx += stride;
+        }
+        return;
+    }
+    std::string kssm = Utf8ToKssm(textUtf8.c_str());
+    if (kssm.empty()) kssm = textUtf8;
+    dc.TextOut(JKPoint{ x, y }, kssm.c_str());
 }
 
 // 배너 텍스트 래스터라이즈 (스펙 2026-09-19-app-tool-hub §5 1단): 크롬 타이틀과
@@ -6046,16 +6113,10 @@ SDL_Texture* JKWindowServer::ApprovalBannerTexture(const std::string& bannerUtf8
         return nullptr;
     }
     EnsureBannerFont();
-    // 크롬 타이틀의 LegacyFontTitle 선례: KSSM 변환이 빈 결과면 원문을 쓴다
-    // (이미 KSSM인 문자열·ASCII 전용 문자열의 이중 변환 방지).
-    std::string kssm = Utf8ToKssm(bannerUtf8.c_str());
-    if (kssm.empty()) {
-        kssm = bannerUtf8;
-    }
-    const JKPoint m = JKDC::MeasureText(kssm.c_str());
+    const jk::text::CellMetrics cm = jk::text::GetCellMetrics();
     constexpr int kPad = 4;
-    const int texW = m.x + kPad * 2;
-    const int texH = m.y > 0 ? m.y : 16;
+    const int texW = ServerTextWidthPx(bannerUtf8) + kPad * 2;
+    const int texH = cm.cellH > 0 ? cm.cellH : 16;
     SDL_Texture* tex = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGBA8888,
                                          SDL_TEXTUREACCESS_TARGET, texW, texH);
     if (!tex) {
@@ -6077,11 +6138,10 @@ SDL_Texture* JKWindowServer::ApprovalBannerTexture(const std::string& bannerUtf8
     // 미장착 — EngPutCh/HanPutCh의 글리프 단위 비트맵 폴백이 그대로 쓰인다.
     // 업로드는 DrawGlyph의 즉시 FlushUploads 폴백이 bannerCache_의 소유 백엔드
     // (bannerBackend_)로 올린다 — 동기 그리기라 별도 플러시 호출은 불요.
-    if (bannerAtlas_ && bannerAtlas_->IsLoaded() && bannerCache_) {
-        dc.SetTextAtlas(bannerAtlas_.get(), bannerCache_.get());
-    }
+    const bool vec = bannerAtlas_ && bannerAtlas_->IsLoaded() && bannerCache_;
+    if (vec) dc.SetTextAtlas(bannerAtlas_.get(), bannerCache_.get());
     dc.SetTextColor(34, 20, 4);  // 호박 밴드 위 진한 갈색 글자 (고정 대비색)
-    dc.TextOut(JKPoint{kPad, kPad}, kssm.c_str());
+    ServerDrawTextPx(dc, kPad, kPad, bannerUtf8, vec);
     SDL_SetRenderTarget(renderer_, prev);
     approvalBannerTexs_[cacheKey] = ApprovalBannerTex{tex, texW, texH};
     w = texW;
@@ -6113,16 +6173,10 @@ SDL_Texture* JKWindowServer::BadgeNumberTexture(const std::string& numUtf8,
         return nullptr;
     }
     EnsureBannerFont();
-    // KSSM 양방향 가드 — 번호는 ASCII지만 배너 변환 루틴과 같은 앞선 원존으로
-    // 간다(다른 경로 조립 금지).
-    std::string kssm = Utf8ToKssm(numUtf8.c_str());
-    if (kssm.empty()) {
-        kssm = numUtf8;
-    }
-    const JKPoint m = JKDC::MeasureText(kssm.c_str());
+    const jk::text::CellMetrics cm = jk::text::GetCellMetrics();
     constexpr int kPad = 2;
-    const int texW = m.x + kPad * 2;
-    const int texH = m.y > 0 ? m.y : 16;
+    const int texW = ServerTextWidthPx(numUtf8) + kPad * 2;
+    const int texH = cm.cellH > 0 ? cm.cellH : 16;
     SDL_Texture* tex = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGBA8888,
                                          SDL_TEXTUREACCESS_TARGET, texW, texH);
     if (!tex) {
@@ -6139,11 +6193,10 @@ SDL_Texture* JKWindowServer::BadgeNumberTexture(const std::string& numUtf8,
     if (approvalFont_) {
         dc.SetHangulManager(approvalFont_.get());
     }
-    if (bannerAtlas_ && bannerAtlas_->IsLoaded() && bannerCache_) {
-        dc.SetTextAtlas(bannerAtlas_.get(), bannerCache_.get());
-    }
+    const bool vec = bannerAtlas_ && bannerAtlas_->IsLoaded() && bannerCache_;
+    if (vec) dc.SetTextAtlas(bannerAtlas_.get(), bannerCache_.get());
     dc.SetTextColor(255, 255, 255);  // D1 — 반투명 검은 바탕 위 흰 숫자
-    dc.TextOut(JKPoint{kPad, kPad}, kssm.c_str());
+    ServerDrawTextPx(dc, kPad, kPad, numUtf8, vec);
     SDL_SetRenderTarget(renderer_, prev);
     badgeNumTexs_[cacheKey] = ApprovalBannerTex{tex, texW, texH};
     w = texW;
@@ -6196,12 +6249,9 @@ SDL_Texture* JKWindowServer::ChromeTitleTexture(const JKCompositorLayer& layer,
     if (e.title.empty() || !SDL_RenderTargetSupported(renderer_))
         return nullptr;
     EnsureBannerFont();
-    std::string kssm = Utf8ToKssm(e.title.c_str());
-    if (kssm.empty()) kssm = e.title;
-    const JKPoint ms = JKDC::MeasureText(kssm.c_str());
     constexpr int kPad = 2;
-    const int texW = ms.x + kPad * 2;
-    const int texH = ms.y > 0 ? ms.y : 16;
+    const int texW = ServerTextWidthPx(e.title) + kPad * 2;
+    const int texH = m.cellH > 0 ? m.cellH : 16;
     SDL_Texture* tex = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGBA8888,
                                          SDL_TEXTUREACCESS_TARGET, texW, texH);
     if (!tex) return nullptr;
@@ -6214,10 +6264,10 @@ SDL_Texture* JKWindowServer::ChromeTitleTexture(const JKCompositorLayer& layer,
     JKSDLRenderBackend backend(renderer_);
     JKDC dc(&backend);
     if (approvalFont_) dc.SetHangulManager(approvalFont_.get());
-    if (bannerAtlas_ && bannerAtlas_->IsLoaded() && bannerCache_)
-        dc.SetTextAtlas(bannerAtlas_.get(), bannerCache_.get());
+    const bool vec = bannerAtlas_ && bannerAtlas_->IsLoaded() && bannerCache_;
+    if (vec) dc.SetTextAtlas(bannerAtlas_.get(), bannerCache_.get());
     dc.SetTextColor(color.r, color.g, color.b);
-    dc.TextOut(JKPoint{ kPad, kPad }, kssm.c_str());
+    ServerDrawTextPx(dc, kPad, kPad, e.title, vec);
     SDL_SetRenderTarget(renderer_, prev);
     e.tex = tex;
     e.w = texW;

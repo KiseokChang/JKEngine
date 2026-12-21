@@ -103,6 +103,10 @@ std::string text::ResolveDesktopFontPath() {
         }
     }
     // 2) platform default (docs/63 §4.1).
+    return ResolvePlatformDefaultFontPath();
+}
+
+std::string text::ResolvePlatformDefaultFontPath() {
 #ifdef _WIN32
     return "C:\\Windows\\Fonts\\malgun.ttf";
 #else

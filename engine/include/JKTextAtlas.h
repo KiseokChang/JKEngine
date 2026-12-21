@@ -34,6 +34,9 @@ namespace text {
 // override the platform default applies (Windows malgun.ttf, Linux Noto CJK
 // candidates). Empty return = caller stays on the bitmap path.
 std::string ResolveDesktopFontPath();
+// [2026-12-22] settings 오버라이드 제외 플랫폼 기본 폰트 경로(Android 시스템
+// 폰트 사다리 등) — 서버 배너/크롬 텍스트가 잘못된 설정 경로 실패 시 폴백.
+std::string ResolvePlatformDefaultFontPath();
 
 // 보조 폰트 체인 경로 (docs/63 §6 2단계): settings.json `text.font_fallback`
 // 직독(ResolveDesktopFontPath의 settings 직독 선례). **기본값 없음** — 빈
