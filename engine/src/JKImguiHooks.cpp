@@ -16,6 +16,10 @@ std::atomic<ScaleFn>& ScaleSlot() {
     static std::atomic<ScaleFn> slot{nullptr};
     return slot;
 }
+std::atomic<PendingInputFn>& PendingSlot() {
+    static std::atomic<PendingInputFn> slot{nullptr};
+    return slot;
+}
 
 }  // namespace
 
@@ -30,6 +34,16 @@ void RebindRenderer(SDL_Renderer* renderer) {
 
 void ApplyDisplayScale(float scale) {
     if (ScaleFn fn = ScaleSlot().load(std::memory_order_acquire)) fn(scale);
+}
+
+void RegisterPendingInput(PendingInputFn fn) {
+    PendingSlot().store(fn, std::memory_order_release);
+}
+
+bool HasPendingInput() {
+    if (PendingInputFn fn = PendingSlot().load(std::memory_order_acquire))
+        return fn();
+    return false;
 }
 
 namespace {

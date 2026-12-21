@@ -517,6 +517,12 @@ int JKClientApplication::Run() {
             wantRender = true;
             forceRender_ = false;
         }
+        // [2026-12-22] ImGui trickle 입력 큐 잔여 — IME 조합 갱신(백스페이스+
+        // 문자)이 키/문자로 나뉘어 소비되는 동안 다음 프레임을 이어 그려
+        // 조합 글자가 즉시 보이게 한다(미등록 프로세스 = false).
+        if (!wantRender && jk::imgui_hooks::HasPendingInput()) {
+            wantRender = true;
+        }
         // #89 T1 fix r2 — 호출부 이중부정 수리(T3 WSL 실측 [idletrace] 원장):
         // 1번째 인자 자리는 게이트 서명 그대로 `renderedOnce`를 넘겨야 한다.
         // T1은 `!renderedOnce`를 넘겼고(게이트 본문 `!renderedOnce`와 이중

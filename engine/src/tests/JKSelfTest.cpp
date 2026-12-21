@@ -11231,6 +11231,12 @@ int RunAppSelfTest() {
         hooks::ApplyDisplayScale(2.0f);
         check(s_rebinds == 1 && s_lastScale == 1.5f,
               "rebind-2 해제 후 무동작(미등록 프로세스 안전)");
+        hooks::RegisterPendingInput([]() { return true; });
+        const bool pendingOn = hooks::HasPendingInput();
+        hooks::RegisterPendingInput(nullptr);
+        const bool pendingOff = hooks::HasPendingInput();
+        check(pendingOn && !pendingOff,
+              "rebind-3/4 pending input 훅 — 등록 전달·해제 후 false");
     }
 
     // [스펙 2026-11-28-media-index-gallery-design §4.5] 스냅샷 영속성 —

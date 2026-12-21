@@ -7,6 +7,7 @@
 #include <imgui_impl_jkwindow.h>
 
 #include "imgui.h"
+#include "imgui_internal.h"  // InputEventsQueue 잔여 조회(IME trickle 후속 프레임)
 #ifndef IMGUI_DISABLE
 
 #include <JKEvent.h>
@@ -54,6 +55,7 @@ void ImGui_ImplJKWindow_DestroyDeviceObjects();
 // 어떤 링크/로드 순서에서도 누락되지 않게 하는 이중 안전판.
 static void ImguiApplyDisplayScaleImpl(float scale);
 static void ImguiRebindRendererImpl(SDL_Renderer* renderer);
+static bool ImguiHasPendingInputImpl();
 
 // ---------------------------------------------------------------------------
 // Clipboard (docs/23 §4.1): clients run SDL_INIT_VIDEO, so the OS clipboard is
@@ -307,6 +309,7 @@ bool ImGui_ImplJKWindow_Init(SDL_Renderer* renderer)
     // 백엔드 초기화 시점 재등록(정적 registrar와 동일 대상 — 멱등).
     jk::imgui_hooks::Register(&ImguiRebindRendererImpl,
                               &ImguiApplyDisplayScaleImpl);
+    jk::imgui_hooks::RegisterPendingInput(&ImguiHasPendingInputImpl);
 
     return true;
 }
@@ -389,6 +392,17 @@ static void ImguiRebindRendererImpl(SDL_Renderer* renderer)
     bd->Renderer = renderer;
 }
 
+// [2026-12-22] Android IME updateText는 조합 글자 갱신을 백스페이스 KeyDown/Up
+// + Char로 보낸다. ImGui trickle 입력 큐는 키와 문자를 프레임 사이로 나눠
+// 소비하므로, 큐에 이벤트가 남아 있으면 클라 렌더 게이트가 다음 프레임을
+// 이어 그려야 조합 글자가 바로 표시된다(남은 이벤트가 다음 입력/5초 폴링까지
+// 묶여 한글 문장이 늦게 보이던 문제).
+static bool ImguiHasPendingInputImpl()
+{
+    ImGuiContext* ctx = ImGui::GetCurrentContext();
+    return ctx != nullptr && ctx->InputEventsQueue.Size > 0;
+}
+
 // [2026-12-16] 레지스트리 등록(jkcore 단일 저장소) — jkclient가 libimgui보다
 // 먼저 적재돼도 훅이 확실히 불린다(약한 심볼 GOT=0 수형 소각).
 namespace {
@@ -396,6 +410,7 @@ struct ImguiHookRegistrar {
     ImguiHookRegistrar() {
         jk::imgui_hooks::Register(&ImguiRebindRendererImpl,
                                   &ImguiApplyDisplayScaleImpl);
+        jk::imgui_hooks::RegisterPendingInput(&ImguiHasPendingInputImpl);
     }
 };
 ImguiHookRegistrar g_imguiHookRegistrar;

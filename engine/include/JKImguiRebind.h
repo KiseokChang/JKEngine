@@ -29,12 +29,19 @@ namespace imgui_hooks {
 
 using RebindFn = void (*)(SDL_Renderer* renderer);
 using ScaleFn = void (*)(float scale);
+// [2026-12-22] ImGui 입력 이벤트 큐 잔여 조회 — IME 조합 갱신이 백스페이스+
+// 문자로 분리돼 trickle 처리될 때 클라 렌더 게이트가 후속 프레임을 이어
+// 그리도록 판정에 쓴다(미등록 프로세스 = false).
+using PendingInputFn = bool (*)();
 
 // ImGui 백엔드가 적재 시 1회 등록(등록 없음 = 무동작). nullptr 허용(해제).
 void Register(RebindFn rebind, ScaleFn scale);
 
 void RebindRenderer(SDL_Renderer* renderer);
 void ApplyDisplayScale(float scale);
+
+void RegisterPendingInput(PendingInputFn fn);
+bool HasPendingInput();
 
 // [2026-12-16 3순위] 폰트 재등록 레지스트리 — 라이브 배율 변경 시 ImGui 1.92
 // ClearFonts() 후 앱이 등록한 폰트를 새 px로 다시 굽기 위해 원래(스케일 전)
