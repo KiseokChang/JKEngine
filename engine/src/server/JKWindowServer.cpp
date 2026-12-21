@@ -332,6 +332,12 @@ bool JKWindowServer::Init(const std::string& title, int width, int height) {
             compositor_->RequestFullPresent();
         }
     });
+    // [2026-12-22 타이틀 바 재설계] 레이어별 창 크롬(밴드·제목·버튼)은 서버가
+    // 그린다 — 레이어 복사 직후 z-order 안에서 호출된다.
+    compositor_->SetLayerChromeHook(
+        [this](const JKCompositorLayer& layer, float outputScale) {
+            DrawWindowChrome(layer, outputScale);
+        });
     UpdateOutputBounds();
 
     // P1 ③: the launcher is the in-process privileged shell (spec D7) — the
@@ -1391,6 +1397,11 @@ void JKWindowServer::Stop() {
         }
     }
     approvalBannerTexs_.clear();
+    // [2026-12-22] 창 크롬 제목 텍스트 캐시 — renderer_ 생존 중 회수.
+    for (auto& kv : chromeTitleTexs_) {
+        if (kv.second.tex) SDL_DestroyTexture(kv.second.tex);
+    }
+    chromeTitleTexs_.clear();
     // 배너 벡터 글리프 캐시 (docs/63 Task 6): 승인 배너 텍스처와 동일 소유
     // 순서 — renderer_가 살아 있을 때 글리프 텍스처를 회수한다(영구
     // bannerBackend_가 플러시 주체 — 캐시 소멸은 그 뒤).
@@ -1803,46 +1814,48 @@ bool JKWindowServer::TryChromeGrab(int mx, int my, float scale, int clicks) {
         (my / scale - layer->Y()) / layer->ScaleY()));
     const int w = layer->Width();
     const int h = layer->Height();
-    // (T3) 타이틀 밴드 높이 — 클라(표면 안의 크롬, JKWindow.cpp kTitle)와 같은
-    // 셀 메트릭 연동 산식. s=1.0에서 구 상수 24와 등호 — Windows 히트테스트
-    // 존 무변, posix 1.5에서는 클라 밴드(32)와 정합.
+    // [2026-12-22 타이틀 바 재설계] 밴드/버튼 기하 = JKChromeMetrics 단일원.
     const int titleBarH = jk::text::ChromeTitleBarHeight();
-    const int btnY = ChromeButtonY(titleBarH);  // 터치 밴드에서 세로 중앙
+    const JKRect closeBox = jk::chrome::CloseButtonBox(w, titleBarH);
+    const JKRect maxBox = jk::chrome::MaximizeButtonBox(w, titleBarH);
+    const JKRect minBox = jk::chrome::MinimizeButtonBox(w, titleBarH);
+    const bool minAllowed = ChromeMinimizeAllowed(layer->Id());
 
-    // 1) Close overlay (top-right of the title bar, server-drawn).
-    const bool inCloseX = (lx >= w - kChromeCloseSize - kChromeCloseMargin) &&
-                          (lx < w - kChromeCloseMargin);
-    const bool inCloseY = (ly >= btnY) && (ly < btnY + kChromeCloseSize);
-    if (inCloseX && inCloseY) {
+    // 1) Close button.
+    if (jk::chrome::BoxContains(closeBox, lx, ly)) {
         FocusClient(client->Id());
         PushWindowList();  // active highlight follows click focus
         client->Send(ipc::MsgType::Close, nullptr, 0);
         return true;
     }
 
-    // 1b) Maximize/restore button (left of the close X, server-drawn — docs/39).
-    const int maxBtnX0 = w - kChromeCloseMargin - kChromeCloseSize -
-                         kChromeMaximizeGap - kChromeMaximizeSize;
-    const bool inMaxX = (lx >= maxBtnX0) && (lx < maxBtnX0 + kChromeMaximizeSize);
-    if (inMaxX && inCloseY) {
+    // 1b) Maximize/restore button.
+    if (jk::chrome::BoxContains(maxBox, lx, ly)) {
         FocusClient(client->Id());
         PushWindowList();  // active highlight follows click focus
         ToggleMaximize(*client, *layer);
         return true;
     }
 
+    // 1c-pre) Minimize button — 모달 대화상자는 제외(숨기면 회수 불가).
+    if (minAllowed && jk::chrome::BoxContains(minBox, lx, ly)) {
+        compositor_->SetLayerVisible(layer->Id(), false);
+        if (focusedClientId_ == client->Id()) {
+            FocusClient(compositor_->TopmostLayerId());
+        }
+        PushWindowList();  // minimized flag follows visibility
+        return true;
+    }
+
     // 1m) 타이틀 바 패스스루 (docs/67 단 2): 클라가 선언한 스트립 사각형 안의
     // 클릭은 크롬 그랩 없이 클라로 흘러간다 — 일반 경로로 복귀하면 포커스/캡처/
     // InputEvent 전부 평소 클릭과 동일하게 따라온다. 선언 수신 시 clamp로 링·
-    // 닫기/최대화를 이미 제외했으므로 containment만 본다. 현재 w로 우변을 다시
-    // 자른다 — 선언 뒤 창이 작아지면 저장 rect가 박스를 침벑할 수 있다. 더블클릭
-    // (clicks==2)도 흘려보낸다 — 콤보 위 빠른 더블클릭이 창을 최대화해선 안 된다
-    // (클릭 수는 payload.detail로 클라가 받는다). zone 1c보다 먼저다(D3).
+    // 버튼을 이미 제외했으므로 containment만 본다. 현재 w로 우변을 다시 자른다.
     const JKRect& pr = client->TitlePassthrough();
     if (!pr.IsEmpty()) {
-        const int maxBtnX0Now = w - kChromeCloseMargin - kChromeCloseSize -
-                                kChromeMaximizeGap - kChromeMaximizeSize;
-        const int right = std::min(pr.x + pr.w, maxBtnX0Now);
+        const int buttonsLeft = (minAllowed ? minBox.x : maxBox.x) -
+                                jk::chrome::kButtonGap;
+        const int right = std::min(pr.x + pr.w, buttonsLeft);
         if (lx >= pr.x && lx < right &&
             ly >= pr.y && ly < std::min(pr.y + pr.h, titleBarH)) {
             return false;
@@ -2166,51 +2179,42 @@ void JKWindowServer::UpdateChromeHoverCursor(int mx, int my, float scale) {
                 (my / scale - layer->Y()) / layer->ScaleY()));
             const int w = layer->Width();
             const int h = layer->Height();
-            // The close overlay and the maximize/restore button (docs/39)
-            // stay a plain arrow even though their corner overlaps the top
-            // resize strip.
-            const bool inCloseX = (lx >= w - kChromeCloseSize - kChromeCloseMargin) &&
-                                  (lx < w - kChromeCloseMargin);
-            const int btnY = ChromeButtonY(jk::text::ChromeTitleBarHeight());
-            const bool inCloseY = (ly >= btnY) && (ly < btnY + kChromeCloseSize);
-            const int maxBtnX0 = w - kChromeCloseMargin - kChromeCloseSize -
-                                 kChromeMaximizeGap - kChromeMaximizeSize;
-            const bool inMaxX = (lx >= maxBtnX0) &&
-                                (lx < maxBtnX0 + kChromeMaximizeSize);
+            const int titleBarH = jk::text::ChromeTitleBarHeight();
+            const JKRect closeBox = jk::chrome::CloseButtonBox(w, titleBarH);
+            const JKRect maxBox = jk::chrome::MaximizeButtonBox(w, titleBarH);
+            const JKRect minBox = jk::chrome::MinimizeButtonBox(w, titleBarH);
+            const bool overButton =
+                jk::chrome::BoxContains(closeBox, lx, ly) ||
+                jk::chrome::BoxContains(maxBox, lx, ly) ||
+                (ChromeMinimizeAllowed(layer->Id()) &&
+                 jk::chrome::BoxContains(minBox, lx, ly));
             // 타이틀 바 패스스루(스트립 위젯, docs/67 단 2) — 리사이즈 커서 대신
-            // 화살표 고정(위젯이 자기 호버를 그린다). clamp로 링을 안 침벑하므로
-            // 링 커서 판정과 무충돌.
+            // 화살표 고정(위젯이 자기 호버를 그린다).
             const JKRect& stripPassthrough = client->TitlePassthrough();
-            if (!stripPassthrough.IsEmpty() &&
-                stripPassthrough.Contains(lx, ly)) {
+            if (overButton ||
+                (!stripPassthrough.IsEmpty() &&
+                 stripPassthrough.Contains(lx, ly))) {
                 SetChromeCursor(CursorShape::Arrow);
                 return;
             }
-            if (!(inCloseX && inCloseY) && !(inMaxX && inCloseY)) {
-                shape = ChromeCursorFromEdges(lx < kResizeHotspot,
-                                              lx >= w - kResizeHotspot,
-                                              ly < kResizeHotspot,
-                                              ly >= h - kResizeHotspot);
-            }
+            shape = ChromeCursorFromEdges(lx < kResizeHotspot,
+                                          lx >= w - kResizeHotspot,
+                                          ly < kResizeHotspot,
+                                          ly >= h - kResizeHotspot);
         }
     }
     SetChromeCursor(shape);
 }
 
-// I4 원장("컴포지터 쪽 closeHover 오버레이 복제") 봉합 — X 버튼 호버를
-// 서버가 그리는 닫기 오버레이에도 흘린다(2026-10-05 사용자 눈확인: 서버
-// 모드에서 호버 무변화). 판정 산식은 TryChromeGrab 존 1(닫기 클릭 존)과
-// 동일 — 클릭이 되는 존과 밝혀지는 존이 한 칸도 어긋나지 않는다. 전이
-// 시에만 Composite() 1회(모션마다 미세 재구성 없음).
-void JKWindowServer::UpdateCloseHover(int mx, int my, float scale) {
-    if (!compositor_) {
-        return;
-    }
+// [2026-12-22 타이틀 바 재설계] 버튼 호버 — 닫기/최대화/최소화 각각의 존을
+// 판정해 서버 크롬 페인트에 흘린다(TryChromeGrab의 버튼 존과 같은 Box 산식).
+// 전이 시에만 전체 프레젠트+합성 1회(모션마다 재구성 없음).
+void JKWindowServer::UpdateChromeHover(int mx, int my, float scale) {
+    if (!compositor_) return;
     uint32_t id = 0;
+    int button = 0;
     if (JKCompositorLayer* layer = compositor_->HitTest(mx, my)) {
         JKClientConnection* client = FindClientById(layer->Id());
-        // DrawCloseOverlay/TryChromeGrab의 면제 규칙과 동일 — 셸·캡처
-        // 오버레이·전체화면 레이어는 X 버튼도 없다.
         if (client && !client->IsShell() &&
             client->Title() != kCaptureOverlayTitle && !layer->IsFullscreen()) {
             const int lx = static_cast<int>(std::llround(
@@ -2218,17 +2222,27 @@ void JKWindowServer::UpdateCloseHover(int mx, int my, float scale) {
             const int ly = static_cast<int>(std::llround(
                 (my / scale - layer->Y()) / layer->ScaleY()));
             const int w = layer->Width();
-            const int btnY = ChromeButtonY(jk::text::ChromeTitleBarHeight());
-            if (lx >= w - kChromeCloseSize - kChromeCloseMargin &&
-                lx < w - kChromeCloseMargin && ly >= btnY &&
-                ly < btnY + kChromeCloseSize) {
+            const int titleBarH = jk::text::ChromeTitleBarHeight();
+            if (jk::chrome::BoxContains(
+                    jk::chrome::CloseButtonBox(w, titleBarH), lx, ly)) {
                 id = layer->Id();
+                button = 1;
+            } else if (jk::chrome::BoxContains(
+                           jk::chrome::MaximizeButtonBox(w, titleBarH), lx, ly)) {
+                id = layer->Id();
+                button = 2;
+            } else if (ChromeMinimizeAllowed(layer->Id()) &&
+                       jk::chrome::BoxContains(
+                           jk::chrome::MinimizeButtonBox(w, titleBarH), lx, ly)) {
+                id = layer->Id();
+                button = 3;
             }
         }
     }
-    if (id != closeHoverLayerId_) {
-        closeHoverLayerId_ = id;
-        compositor_->SetCloseHoverLayer(id);
+    if (id != chromeHoverLayerId_ || button != chromeHoverButton_) {
+        chromeHoverLayerId_ = id;
+        chromeHoverButton_ = button;
+        compositor_->RequestFullPresent();
         Composite();
     }
 }
@@ -2278,9 +2292,10 @@ void JKWindowServer::HandleSDLEvent(const SDL_Event& ev) {
     // — LEAVE에서 확정 소거한다.
     if (ev.type == SDL_WINDOWEVENT &&
         ev.window.event == SDL_WINDOWEVENT_LEAVE &&
-        closeHoverLayerId_ != 0) {
-        closeHoverLayerId_ = 0;
-        compositor_->SetCloseHoverLayer(0);
+        (chromeHoverLayerId_ != 0 || chromeHoverButton_ != 0)) {
+        chromeHoverLayerId_ = 0;
+        chromeHoverButton_ = 0;
+        compositor_->RequestFullPresent();
         Composite();
     }
 
@@ -2350,7 +2365,7 @@ void JKWindowServer::HandleSDLEvent(const SDL_Event& ev) {
         // set at grab start and survives until the next free motion).
         if (ev.type == SDL_MOUSEMOTION) {
             UpdateChromeHoverCursor(mx, my, outputScale);
-            UpdateCloseHover(mx, my, outputScale);   // X 버튼 호버 (컴포지터)
+            UpdateChromeHover(mx, my, outputScale);   // 크롬 버튼 호버
         }
         if (ev.type == SDL_MOUSEBUTTONDOWN &&
             TryChromeGrab(mx, my, outputScale, ev.button.clicks)) {
@@ -3007,8 +3022,9 @@ void JKWindowServer::ProcessPendingMessages() {
 // 해제.
 static JKRect ClampTitlePassthrough(const JKClientConnection& c, JKRect r) {
     const int titleBarH = jk::text::ChromeTitleBarHeight();
-    const int maxBtnX0 = c.Width() - kChromeCloseMargin - kChromeCloseSize -
-                         kChromeMaximizeGap - kChromeMaximizeSize;
+    const int maxBtnX0 =
+        jk::chrome::MinimizeButtonBox(c.Width(), titleBarH).x -
+        jk::chrome::kButtonGap;
     if (r.x < kResizeHotspot) { r.w -= kResizeHotspot - r.x; r.x = kResizeHotspot; }
     if (r.y < kResizeHotspot) { r.h -= kResizeHotspot - r.y; r.y = kResizeHotspot; }
     if (r.y + r.h > titleBarH) r.h = titleBarH - r.y;
@@ -3144,6 +3160,7 @@ void JKWindowServer::ProcessClientMessage(JKClientConnection& client, const ipc:
         // window-list entries.
         if (!msg.payload.empty() && msg.payload.size() <= 96) {
             client.SetTitle(std::string(msg.payload.begin(), msg.payload.end()));
+            if (compositor_) compositor_->MarkDirty(client.Id());  // 크롬 제목 재그리기
             PushWindowListUnsafe();  // taskbar button text follows (mutex held)
         }
     } else if (msg.type == ipc::MsgType::TitlePassthrough) {
@@ -6132,6 +6149,233 @@ SDL_Texture* JKWindowServer::BadgeNumberTexture(const std::string& numUtf8,
     w = texW;
     h = texH;
     return tex;
+}
+
+
+// [2026-12-22 타이틀 바 재설계] 창 크롬 페인트·제목 텍스트 캐시.
+// 레이어 표면 픽셀 위에 서버가 타이틀 밴드(배경·하단 구분선·창 제목)와
+// 닫기/최대화/최소화 버튼을 직접 그린다. WA_CHROMELESS ImGui 앱(대부분)은
+// 종전에 밴드 배경·제목 없이 작은 20px 버튼만 오버레이돼 "타이틀 바"가
+// 사실상 없었다 — 모든 일반 창에 일관된 크롬을 제공한다. 레거시 비크롬리스
+// 앱이 클라 표면 안에 그리는 자체 타이틀 밴드는 이 서버 밴드가 덮는다.
+static SDL_Color ChromeLightenColor(SDL_Color c, float amount) {
+    auto ch = [amount](unsigned char v) -> unsigned char {
+        float f = static_cast<float>(v) + amount * 255.0f;
+        if (f < 0.0f) f = 0.0f;
+        if (f > 255.0f) f = 255.0f;
+        return static_cast<unsigned char>(f + 0.5f);
+    };
+    return SDL_Color{ ch(c.r), ch(c.g), ch(c.b), 255 };
+}
+
+SDL_Texture* JKWindowServer::ChromeTitleTexture(const JKCompositorLayer& layer,
+                                                SDL_Color color, int& w,
+                                                int& h) {
+    w = 0;
+    h = 0;
+    if (!renderer_) return nullptr;
+    const jk::text::CellMetrics m = jk::text::GetCellMetrics();
+    auto& e = chromeTitleTexs_[layer.Id()];
+    if (e.tex && e.title == layer.Title() &&
+        e.color.r == color.r && e.color.g == color.g &&
+        e.color.b == color.b && e.engW == m.engW && e.cellH == m.cellH &&
+        e.hanW == m.hanW) {
+        w = e.w;
+        h = e.h;
+        return e.tex;
+    }
+    if (e.tex) {
+        SDL_DestroyTexture(e.tex);
+        e = ChromeTitleTex{};
+    }
+    e.title = layer.Title();
+    e.color = color;
+    e.engW = m.engW;
+    e.cellH = m.cellH;
+    e.hanW = m.hanW;
+    if (e.title.empty() || !SDL_RenderTargetSupported(renderer_))
+        return nullptr;
+    EnsureBannerFont();
+    std::string kssm = Utf8ToKssm(e.title.c_str());
+    if (kssm.empty()) kssm = e.title;
+    const JKPoint ms = JKDC::MeasureText(kssm.c_str());
+    constexpr int kPad = 2;
+    const int texW = ms.x + kPad * 2;
+    const int texH = ms.y > 0 ? ms.y : 16;
+    SDL_Texture* tex = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGBA8888,
+                                         SDL_TEXTUREACCESS_TARGET, texW, texH);
+    if (!tex) return nullptr;
+    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+    SDL_SetTextureScaleMode(tex, SDL_ScaleModeLinear);  // DPI 배율 확대 시 완만
+    SDL_Texture* prev = SDL_GetRenderTarget(renderer_);
+    SDL_SetRenderTarget(renderer_, tex);
+    SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 0);
+    SDL_RenderClear(renderer_);
+    JKSDLRenderBackend backend(renderer_);
+    JKDC dc(&backend);
+    if (approvalFont_) dc.SetHangulManager(approvalFont_.get());
+    if (bannerAtlas_ && bannerAtlas_->IsLoaded() && bannerCache_)
+        dc.SetTextAtlas(bannerAtlas_.get(), bannerCache_.get());
+    dc.SetTextColor(color.r, color.g, color.b);
+    dc.TextOut(JKPoint{ kPad, kPad }, kssm.c_str());
+    SDL_SetRenderTarget(renderer_, prev);
+    e.tex = tex;
+    e.w = texW;
+    e.h = texH;
+    w = texW;
+    h = texH;
+    return tex;
+}
+
+void JKWindowServer::DrawWindowChrome(const JKCompositorLayer& layer,
+                                      float outputScale) {
+    if (!renderer_) return;
+    const auto& t = jk::theme::current();
+    const int titleBarH = jk::text::ChromeTitleBarHeight();
+    const float lx = layer.X() * outputScale;
+    const float ly = layer.Y() * outputScale;
+    const float sx = layer.ScaleX() * outputScale;
+    const float sy = layer.ScaleY() * outputScale;
+    const SDL_Rect rc{
+        static_cast<int>(lx),
+        static_cast<int>(ly),
+        static_cast<int>(layer.Width() * layer.ScaleX() * outputScale),
+        static_cast<int>(layer.Height() * layer.ScaleY() * outputScale)};
+    if (rc.w <= 0 || rc.h <= 0) return;
+    const int bandH = std::min(
+        static_cast<int>(std::lround(static_cast<float>(titleBarH) *
+                                     layer.ScaleY() * outputScale)),
+        rc.h);
+    if (bandH <= 0) return;
+
+    SDL_BlendMode prevBlend = SDL_BLENDMODE_NONE;
+    SDL_GetRenderDrawBlendMode(renderer_, &prevBlend);
+    SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_NONE);
+
+    // 타이틀 밴드 배경 + 하단 1px 구분선.
+    SDL_Rect band{ rc.x, rc.y, rc.w, bandH };
+    SDL_SetRenderDrawColor(renderer_, t.chromeTitleBg.r, t.chromeTitleBg.g,
+                           t.chromeTitleBg.b, 255);
+    SDL_RenderFillRect(renderer_, &band);
+    SDL_Rect sep{ rc.x, rc.y + bandH - 1, rc.w, 1 };
+    SDL_SetRenderDrawColor(renderer_, t.chromeBorder.r, t.chromeBorder.g,
+                           t.chromeBorder.b, 255);
+    SDL_RenderFillRect(renderer_, &sep);
+
+    const int w = layer.Width();
+    const JKRect closeBox = jk::chrome::CloseButtonBox(w, titleBarH);
+    const JKRect maxBox = jk::chrome::MaximizeButtonBox(w, titleBarH);
+    const JKRect minBox = jk::chrome::MinimizeButtonBox(w, titleBarH);
+    const bool minAllowed = ChromeMinimizeAllowed(layer.Id());
+    const JKRect& buttonsLeftBox = minAllowed ? minBox : maxBox;
+
+    // 창 제목(왼쪽) — 버튼 좌측 여백 전까지 클립. 번호 오버레이가 켜져 있으면
+    // 배지 자리(좌측 44px)를 비워 제목과 겹치지 않게 한다.
+    int tw = 0, th = 0;
+    SDL_Texture* titleTex =
+        ChromeTitleTexture(layer, t.chromeTitleText, tw, th);
+    if (titleTex && tw > 0 && th > 0) {
+        const int padLeft = static_cast<int>(std::lround(14.0f * sx)) +
+                            (overlayNumbers_.on
+                                 ? static_cast<int>(std::lround(44.0f * sx))
+                                 : 0);
+        const int buttonsLeft =
+            static_cast<int>(std::lround(
+                (layer.X() + buttonsLeftBox.x * layer.ScaleX()) *
+                outputScale)) -
+            static_cast<int>(std::lround(jk::chrome::kButtonGap * sx));
+        const int clipX = rc.x + padLeft;
+        const int clipW = buttonsLeft - clipX;
+        if (clipW > 0) {
+            SDL_Rect clip{ clipX, rc.y, clipW, bandH - 1 };
+            SDL_RenderSetClipRect(renderer_, &clip);
+            const int dw = std::max(1, static_cast<int>(std::lround(tw * sx)));
+            const int dh = std::max(1, static_cast<int>(std::lround(th * sy)));
+            SDL_Rect dst{ clipX, rc.y + (bandH - dh) / 2, dw, dh };
+            SDL_RenderCopy(renderer_, titleTex, nullptr, &dst);
+            SDL_RenderSetClipRect(renderer_, nullptr);
+        }
+    }
+
+    // 버튼 3종 — 32px(데스크톱)/40px(터치) + 4px 여백·간격. 호버 시 닫기=빨강,
+    // 최대화/최소화=면 밝게. 글리프 두께는 버튼 크기 비례.
+    auto drawBtn = [&](const JKRect& box, int kind) {
+        SDL_Rect b{
+            static_cast<int>(std::lround(
+                (layer.X() + box.x * layer.ScaleX()) * outputScale)),
+            static_cast<int>(std::lround(
+                (layer.Y() + box.y * layer.ScaleY()) * outputScale)),
+            static_cast<int>(std::lround(box.w * layer.ScaleX() * outputScale)),
+            static_cast<int>(std::lround(box.h * layer.ScaleY() * outputScale))
+        };
+        if (b.w <= 0 || b.h <= 0) return;
+        const bool hover =
+            chromeHoverLayerId_ == layer.Id() && chromeHoverButton_ == kind;
+        SDL_Color face = t.chromeButtonFace;
+        SDL_Color glyph = t.chromeButtonGlyph;
+        if (hover) {
+            if (kind == 1) {
+                face = t.chromeCloseHover;
+                glyph = SDL_Color{ 255, 255, 255, 255 };
+            } else {
+                face = ChromeLightenColor(face, 0.14f);
+            }
+        }
+        SDL_SetRenderDrawColor(renderer_, face.r, face.g, face.b, 255);
+        SDL_RenderFillRect(renderer_, &b);
+        SDL_SetRenderDrawColor(renderer_, t.chromeBorder.r, t.chromeBorder.g,
+                               t.chromeBorder.b, 255);
+        SDL_RenderDrawRect(renderer_, &b);
+        SDL_SetRenderDrawColor(renderer_, glyph.r, glyph.g, glyph.b, 255);
+        const int minDim = std::min(b.w, b.h);
+        const int thick = std::max(1, static_cast<int>(std::lround(minDim / 16.0f)));
+        if (kind == 1) {  // close X
+            const int pad = static_cast<int>(std::lround(minDim * 0.29f));
+            const int x0 = b.x + pad, y0 = b.y + pad;
+            const int x1 = b.x + b.w - pad - 1, y1 = b.y + b.h - pad - 1;
+            for (int i = 0; i < thick; ++i) {
+                SDL_RenderDrawLine(renderer_, x0 + i, y0, x1 + i, y1);
+                SDL_RenderDrawLine(renderer_, x1 - i, y0, x0 - i, y1);
+            }
+        } else if (kind == 2) {  // maximize / restore
+            const int pad = static_cast<int>(std::lround(minDim * 0.25f));
+            const int s = minDim - pad * 2;
+            if (layer.Maximized()) {
+                const int off = std::max(2, thick + 1);
+                const int fs = s - off;
+                SDL_Rect back{ b.x + pad + off, b.y + pad, fs, fs };
+                SDL_Rect front{ b.x + pad, b.y + pad + off, fs, fs };
+                for (int i = 0; i < thick; ++i) {
+                    SDL_Rect r1{ back.x + i, back.y + i, back.w - 2 * i,
+                                 back.h - 2 * i };
+                    if (r1.w > 0 && r1.h > 0)
+                        SDL_RenderDrawRect(renderer_, &r1);
+                    SDL_Rect r2{ front.x + i, front.y + i, front.w - 2 * i,
+                                 front.h - 2 * i };
+                    if (r2.w > 0 && r2.h > 0)
+                        SDL_RenderDrawRect(renderer_, &r2);
+                }
+            } else {
+                for (int i = 0; i < thick; ++i) {
+                    SDL_Rect r{ b.x + pad + i, b.y + pad + i, s - 2 * i,
+                                s - 2 * i };
+                    if (r.w > 0 && r.h > 0)
+                        SDL_RenderDrawRect(renderer_, &r);
+                }
+            }
+        } else {  // minimize bar
+            const int bw = static_cast<int>(std::lround(b.w * 0.42f));
+            const int x0 = b.x + (b.w - bw) / 2;
+            const int y0 = b.y + static_cast<int>(std::lround(b.h * 0.58f));
+            for (int i = 0; i < thick; ++i)
+                SDL_RenderDrawLine(renderer_, x0, y0 + i, x0 + bw - 1, y0 + i);
+        }
+    };
+    drawBtn(closeBox, 1);
+    drawBtn(maxBox, 2);
+    if (minAllowed) drawBtn(minBox, 3);
+
+    SDL_SetRenderDrawBlendMode(renderer_, prevBlend);
 }
 
 void JKWindowServer::CleanupDisconnectedClients() {

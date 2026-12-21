@@ -4387,32 +4387,38 @@ int RunAppSelfTest() {
         // 실측의 산치를 순수 부품으로 잠근다. 소비처 양축 — JKWindow.cpp
         // kTitle(클라 표면 안의 밴드 그리기)·JKWindowServer.cpp 히트테스트 존+
         // 승인 배너 밴드 두께(서버 크롬 — "MUST stay in sync").
-        check(jk::text::ComputeChromeTitleBarHeight(16) == 24,
-              "3b-a s=1.0 셀 16 → 밴드 24 (현행 상수와 정확 등호 — "
-              "Windows 창 타이틀 픽셀동일 산치)");
-        check(jk::text::ComputeChromeTitleBarHeight(24) == 32,
-              "3b-b posix 기본 1.5 셀 24 → 밴드 32 (1.5 타이틀 글리프 클립 방지)");
-        check(jk::text::ComputeChromeTitleBarHeight(8) == 24 &&
-                  jk::text::ComputeChromeTitleBarHeight(48) == 56,
-              "3b-c 최소 현행값 24 보장(하단 방어선) + 상단 s=3.0 셀 48 → 56");
-        // (T3 fix r1) 앱 본문 상단 오프셋 = 밴드 산식 + 본문 여백 6 — ImGui
-        // 앱 9곳+minesweeper의 고정 리터럴(topY 30·밴드 24)의 분해가 소비
-        // 소스로 모였다. s=1.0 항등 단정 — 교체 후 Windows 무변의 산치.
-        check(jk::text::ComputeAppContentTopOffset(16) == 30,
-              "3b-d s=1.0 앱 상단 오프셋 = 밴드 24 + 여백 6 = 30 "
-              "(기존 ImGui topY 리터럴과 정확 등호 — Windows 무변 산치)");
-        check(jk::text::ComputeAppContentTopOffset(24) == 38,
-              "3b-e posix 기본 1.5 앱 상단 오프셋 38 — 본문이 밴드 32와 "
-              "겹치지 않는다(I-2 상단 사각지대 해소 산치)");
-        // 3b-f) 터치 표면 최소 밴드 44(docs/120 44px 히트 규약) — 폰(Android)
-        // 전용. 데스크톱 분기는 무변이어야 한다.
+        // [2026-12-22 타이틀 바 재설계] 밴드 최소 40(데스크톱)/48(터치),
+        // 버튼 32/40px + 4px 여백·간격.
+        check(jk::text::ComputeChromeTitleBarHeight(16) == 40,
+              "3b-a s=1.0 셀 16 → 밴드 40 (마우스 조작 편한 최소 40)");
+        check(jk::text::ComputeChromeTitleBarHeight(24) == 40,
+              "3b-b 셀 24 → 밴드 40 (셀+16 = 40 등호)");
+        check(jk::text::ComputeChromeTitleBarHeight(8) == 40 &&
+                  jk::text::ComputeChromeTitleBarHeight(48) == 64,
+              "3b-c 최소 40 하단 방어선 + s=3.0 셀 48 → 64");
+        check(jk::text::ComputeAppContentTopOffset(16) == 46,
+              "3b-d 셀 16 앱 상단 오프셋 = 밴드 40 + 여백 6 = 46");
+        check(jk::text::ComputeAppContentTopOffset(24) == 46,
+              "3b-e 셀 24 앱 상단 오프셋 46 — 본문이 밴드 40과 겹치지 않음");
         check(jk::text::ApplyTitleBarTouchMin(32, false) == 32 &&
-                  jk::text::ApplyTitleBarTouchMin(32, true) == 44 &&
+                  jk::text::ApplyTitleBarTouchMin(32, true) == 48 &&
                   jk::text::ApplyTitleBarTouchMin(56, true) == 56,
-              "3b-f 터치 밴드 최소 44 (데스크톱 32 무변·터치 32→44·56 유지)");
-        check(jk::text::ComputeAppContentTopOffsetTouch(24, true) == 50 &&
-                  jk::text::ComputeAppContentTopOffsetTouch(24, false) == 38,
-              "3b-g 터치 본문 오프셋 = 44+6 = 50 (데스크톱 38 무변)");
+              "3b-f 터치 밴드 최소 48 (데스크톱 32 무변·터치 32→48·56 유지)");
+        check(jk::text::ComputeAppContentTopOffsetTouch(24, true) == 54 &&
+                  jk::text::ComputeAppContentTopOffsetTouch(24, false) == 46,
+              "3b-g 터치 본문 오프셋 = 48+6 = 54 (데스크톱 46)");
+        {
+            const int th = 40;
+            const JKRect cb = jk::chrome::CloseButtonBox(760, th);
+            const JKRect mb = jk::chrome::MaximizeButtonBox(760, th);
+            const JKRect nb = jk::chrome::MinimizeButtonBox(760, th);
+            check(jk::chrome::ButtonSize(th) == 32 &&
+                      jk::chrome::ButtonSize(48) == 40 &&
+                      jk::chrome::ButtonSize(64) == 48 &&
+                      cb.x == 724 && cb.y == 4 && cb.w == 32 &&
+                      mb.x == 688 && nb.x == 652 && nb.w == 32,
+                  "3b-h 크롬 버튼 박스 — 32px/4px 여백·간격·우측 정렬");
+        }
         // KSSM 쌍 폴백은 반올림 좌표에서 4/9px 오차(8→15px 등 홀수 폭)를
         // 허용한다 — 비트맵 폴백 한계(스펙 fail-safe 명시; 벡터 아틀라스가
         // 정상 경로). 단정치 않고 수용 계약만 여기에 기록한다.

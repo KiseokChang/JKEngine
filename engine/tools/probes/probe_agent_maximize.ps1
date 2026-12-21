@@ -1,4 +1,4 @@
-# Window maximize/restore probe (docs/39 Task 2): the server chrome maximize
+﻿# Window maximize/restore probe (docs/39 Task 2): the server chrome maximize
 # button (left of the close X), the button's restore glyph, and the title-bar
 # double-click toggle - all via synthetic SendInput on the server window.
 # PASS/FAIL via exit code. PowerShell 5.1 compatible. ASCII-only on purpose:
@@ -20,10 +20,9 @@
 #   multiply by the monitor OutputScale on top (docs/35 lesson 8: DPI
 #   virtualization space is 1:1 with ClientToScreen).
 #
-# Chrome geometry (JKCompositor.h): close X = 20x20 at margin 2 from the
-# right edge, maximize/restore button = 20x20 a 2px gap to its left, title
-# bar 24px, top resize strip 6px. Button x0 = w - 2 - 20 - 2 - 20, so its
-# center is (w - 34, 12). Minesweeper is a fit-1:1 surface (320x380 on the
+# Chrome geometry (JKChromeMetrics.h, redesigned 2026-12-22): title bar 40px,
+# buttons 32x32 with 4px margin/gap — close at w-36, maximize at w-72, so the
+# maximize center is (w - 56, 20). (minimize sits left at w-108.) Minesweeper is a fit-1:1 surface (320x380 on the
 # 1280x720 desktop), so surface px == logical display px and the button point
 # maps 1:1 (chrome zones are surface-px and shrink with a fit scale).
 $ErrorActionPreference = "Continue"
@@ -194,13 +193,14 @@ function DblClick-At([int]$sx, [int]$sy) {
     Start-Sleep -Milliseconds 250
 }
 function Get-ButtonPointXY($win) {
-    # Maximize/restore button center: x0 = w - 44, center x = w - 34; y = 12.
-    return (Pt ($win.x + $win.w - 34) ($win.y + 12))
+    # Maximize/restore button center: title bar 40, 32px buttons/4px gap →
+    # x0 = w - 72, center = w - 56; y = 4 + 16 = 20.
+    return (Pt ($win.x + $win.w - 56) ($win.y + 20))
 }
 function Get-TitlePointXY($win) {
-    # Title bar center: (w/2, 14) - inside [kResizeHotspot, kChromeTitleBar)
-    # and clear of both buttons.
-    return (Pt ($win.x + $win.w / 2) ($win.y + 14))
+    # Title bar center: (w/2, 20) - inside [kResizeHotspot, titleBarH)
+    # and clear of the buttons.
+    return (Pt ($win.x + $win.w / 2) ($win.y + 20))
 }
 # One short-lived events job per phase (trust probe convention): job stdout
 # is fully buffered, so the subscriber must already be up BEFORE the click

@@ -1,4 +1,4 @@
-# Desktop resize/maximize probe (docs/39 s8): the SERVER window itself is now
+﻿# Desktop resize/maximize probe (docs/39 s8): the SERVER window itself is now
 # SDL_WINDOW_RESIZABLE + OS-maximizable (ShowWindow SW_MAXIMIZE / SW_RESTORE).
 # Verifies: (1) the server log's "desktop size changed to WxH" line fires on a
 # real logical SIZE change, (2) maximized app layers are re-issued against the
@@ -31,8 +31,8 @@
 #   its mouse pipeline is physical px / outputScale, docs/14 s14.3). Never
 #   multiply by the monitor OutputScale on top (docs/35 lesson 8).
 # - Chrome geometry (JKCompositor.h): close X = 20x20 at margin 2 from the
-#   right edge, maximize/restore button = 20x20 a 2px gap to its left, title
-#   bar 24px. Button center = (w - 34, 12) in the window's LOGICAL desktop
+#   right edge, maximize/restore button = 32x32 with 4px gap to its left, title
+#   bar 40px. Button center = (w - 56, 20) in the window's LOGICAL desktop
 #   space (minesweeper is a fit-1:1 surface, so surface px == logical px).
 # - probe_agent_maximize.ps1 check 2: maximize must land on the EXACT work
 #   area (docs/39 s2): logical desktop minus ShellReserveHeight (the visible
@@ -214,8 +214,9 @@ function Click-At([int]$sx, [int]$sy) {
     Start-Sleep -Milliseconds 250
 }
 function Get-ButtonPointXY($win) {
-    # Maximize/restore button center: x0 = w - 44, center x = w - 34; y = 12.
-    return (Pt ($win.x + $win.w - 34) ($win.y + 12))
+    # Maximize/restore button center: title bar 40, 32px buttons/4px gap →
+    # x0 = w - 72, center = w - 56; y = 4 + 16 = 20.
+    return (Pt ($win.x + $win.w - 56) ($win.y + 20))
 }
 # One short-lived events job per phase (trust probe convention): job stdout
 # is fully buffered, so the subscriber must already be up BEFORE the click

@@ -1,6 +1,7 @@
 #ifndef JKCOMPOSITOR_H
 #define JKCOMPOSITOR_H
 
+#include <JKChromeMetrics.h>
 #include <server/JKCompositorLayer.h>
 #include <server/JKCompositorOutput.h>
 #include <ipc/JKWireProtocol.h>  // (T2) 와이어 DirtyRect 원용 — 신규 와이어 0
@@ -17,31 +18,12 @@
 namespace jk {
 namespace server {
 
-// Server-side window chrome geometry (logical points, surface-local).
-// MUST stay in sync with the frame painted by the client inside its surface:
-// src/JKWindow.cpp OnRectChanged (kBorder=2, title bar =
-// jk::text::ChromeTitleBarHeight() — T3 스펙 2026-10-09-phone-text-scale 셀
-// 메트릭 연동; s=1.0에서 24 등호(Windows 픽셀동일), posix 1.5에서 32) and
-// GetCloseButtonRect (20x20 at 2px inset from the top-right).
-// (T3) 구 kChromeTitleBar=24 상수는 이 산식으로 승격 — 히트테스트 존·승인 배너
-// 밴드 두께가 클라 밴드와 같은 진실원을 쓴다(클라 밴드가 커져도 제목
-// 드래그/더블클릭 존이 어긋나지 않는다).
-constexpr int kChromeBorder = 2;
-constexpr int kChromeCloseSize = 20;
-constexpr int kChromeCloseMargin = 2;
-// docs/39: maximize/restore button — same 20x20 box as the close X, sitting
-// kChromeMaximizeGap px to its left in the title bar.
-constexpr int kChromeMaximizeSize = 20;
-constexpr int kChromeMaximizeGap = 2;
-constexpr int kResizeHotspot = 6;
-
-// 닫기/최대화 버튼의 세로 원점 — 밴드 안 세로 중앙. 데스크톱 밴드 24에서는
-// 2(= 기존 kChromeCloseMargin 상단 여백)와 등호, 터치 밴드 44에서는 12로
-// 내려가 버튼이 위에 붙지 않는다. 그리기·히트테스트·호버가 공유한다.
-inline int ChromeButtonY(int titleBarH) {
-    const int y = (titleBarH - kChromeCloseSize) / 2;
-    return y > 0 ? y : 0;
-}
+// Server-side window chrome geometry lives in JKChromeMetrics.h (single source
+// shared with the client surface paint / single-process hit tests):
+//   TitleHeight() = jk::text::ChromeTitleBarHeight() (40px desktop / 48px touch)
+//   ButtonSize/Boxes = 32px desktop / 40px touch, 4px margin + gap.
+// [2026-12-22 타이틀 바 재설계] 구 20x20 버튼 상수는 JKChromeMetrics로 이동.
+constexpr int kResizeHotspot = jk::chrome::kResizeHotspot;
 
 // docs/35: the rubber-band capture overlay's surface title. The server treats
 // a client with this title as chromeless fullscreen: no close overlay, no
@@ -175,12 +157,13 @@ public:
     // (T2): 호버 전이는 커밋 없는 글리프 변화다 — 보수적 전체 프레젠트
     // (스펙 결정 2: 커밋 없는 변화의 안전망; 전이 시에만 Composite가
     // 실리므로 비용은 기존 관행과 동일).
-    void SetCloseHoverLayer(uint32_t id) {
-        if (closeHoverLayerId_ != id) {
-            closeHoverLayerId_ = id;
-            frameDirty_.ForceFull();
-        }
-    }
+    // [2026-12-22 타이틀 바 재설계] 서버가 레이어별 창 크롬(밴드·제목·버튼)을
+    // 직접 그리는 훅 — Composite의 레이어 루프 안(레이어 복사 직후)에서 불려
+    // z-order가 창 순서와 일치한다. 셸/캡처 오버레이/전체화면 면제 판정은
+    // 컴포지터가 하고, 훅은 그리기+호버만 소유한다. 호버/제목 변화는 서버가
+    // RequestFullPresent+Composite로 제시한다.
+    using LayerChromeHook = std::function<void(const JKCompositorLayer&, float outputScale)>;
+    void SetLayerChromeHook(LayerChromeHook hook) { layerChromeHook_ = std::move(hook); }
 
 private:
     SDL_Renderer* renderer_ = nullptr;
@@ -190,7 +173,6 @@ private:
     std::mutex layersMutex_;
     std::vector<std::unique_ptr<JKCompositorLayer>> layers_;
     uint32_t focusedId_ = 0;
-    uint32_t closeHoverLayerId_ = 0;
 
     // (T2) 더티프레젠트 상태 — 스레드 규약은 위 클래스 주석(서버 Run 스레드
     // 전용, 계산기 락 없음). commitRectsMutex_는 커밋 rect 보류 큐만 본다
@@ -222,12 +204,8 @@ private:
     JKCompositorLayer* FindLayer(uint32_t id);
     void UpdateLayerTexture(JKCompositorLayer& layer);
     void SortLayers();
-    void DrawCloseOverlay(const JKCompositorLayer& layer, float scale);
-    // docs/39: maximize/restore button left of the close X. The glyph
-    // (maximize vs. restore) follows the layer's Maximized() flag — the
-    // server owns the state, the compositor only mirrors it for drawing.
-    void DrawMaximizeButton(const JKCompositorLayer& layer, float scale);
     OverlayHook overlayHook_;
+    LayerChromeHook layerChromeHook_;
 
     // (T2) 레이어 dst 산식 원문의 한 점 추출 — Composite 본체와 T2 보수 사건
     // (이동/표시/alpha/제거)이 같은 산식을 쓴다.

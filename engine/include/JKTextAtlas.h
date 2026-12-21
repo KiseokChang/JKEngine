@@ -173,16 +173,20 @@ const CellMetrics& GetCellMetrics();
 // [16,48] — max()는 바인딩하지 않는 방어선(비정상 셀에서도 현행값 이하로
 // 밴드가 수축하지 않는다).
 inline int ComputeChromeTitleBarHeight(int cellH) {
-    constexpr int kLegacyTitleBar = 24;  // kTitle/kChromeTitleBar의 원문 현행값
-    constexpr int kTitlePad = 8;         // 글리프 셀 위 4px + 아래 4px (16+8=24)
-    return std::max(kLegacyTitleBar, cellH + kTitlePad);
+    // [2026-12-22 타이틀 바 재설계] 최소 40px(구 24px — 20px 버튼이 마우스로
+    // 찍기 불편하다는 사용자 피드백) + 셀 대비 상하 8px×2 여백. 버튼 32~40px가
+    // 4px 여백/간격과 함께 들어가는 높이. 기존 s=1.0 24 등호 단정은 폐기.
+    constexpr int kMinTitleBar = 40;
+    constexpr int kTitlePad = 16;  // 글리프 셀 위 8px + 아래 8px
+    return std::max(kMinTitleBar, cellH + kTitlePad);
 }
 
 // 터치 표면(Android/DeX) 타이틀 밴드 최소 높이 — 44px 히트 규약(docs/120).
 // 순수 함수로 두어 Windows 셀프테스트가 양 분기를 단정한다(플랫폼 상수는
 // 아래 호출부가 공급 — Android 빌드에서만 true).
 inline int ApplyTitleBarTouchMin(int height, bool touchSurface) {
-    constexpr int kTouchTitleBarMin = 44;
+    // [2026-12-22] 터치 밴드 최소 48px(구 44) — 40px 버튼 + 4px 여백.
+    constexpr int kTouchTitleBarMin = 48;
     return (touchSurface && height < kTouchTitleBarMin) ? kTouchTitleBarMin
                                                         : height;
 }

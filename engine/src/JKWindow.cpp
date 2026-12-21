@@ -7,6 +7,7 @@
 #include "theme/JKTheme.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 namespace jk {
@@ -251,14 +252,10 @@ JKRect JKWindow::GetCloseButtonRect() const {
         return JKRect{ 0, 0, 0, 0 };
     }
     const JKRect screenRect = GetScreenRect();
-    constexpr int32_t kButtonSize = 20;
-    constexpr int32_t kMargin = 2;
-    return JKRect{
-        screenRect.x + screenRect.w - kButtonSize - kMargin,
-        screenRect.y + kMargin,
-        kButtonSize,
-        kButtonSize
-    };
+    // [2026-12-22] JKChromeMetrics 단일원 — 서버 크롬 버튼과 같은 Box.
+    const JKRect box =
+        jk::chrome::CloseButtonBox(screenRect.w, jk::chrome::TitleHeight());
+    return JKRect{ screenRect.x + box.x, screenRect.y + box.y, box.w, box.h };
 }
 
 void JKWindow::PaintClient(JKDC& dc) {
@@ -313,11 +310,11 @@ void JKWindow::PaintWindow(JKDC& dc) {
         // 좌측 인셋.
         const JKRect strip = FrameStripScreenRect();
         if (!strip.IsEmpty()) {
-            textRect.x = strip.x + strip.w + 8;
+            textRect.x = strip.x + strip.w + 12;
         } else {
-            textRect.x += 4;
+            textRect.x += 12;
         }
-        const int32_t textEnd = screenRect.x + screenRect.w - 8 - closeReserve;
+        const int32_t textEnd = screenRect.x + screenRect.w - 12 - closeReserve;
         textRect.w = textEnd - textRect.x;
         if (textRect.w < 0) textRect.w = 0;
         dc.TextOutX(textRect, titleKssm.c_str(), ADJ_YCENTER | ADJ_LEFT, false);
@@ -335,14 +332,17 @@ void JKWindow::PaintWindow(JKDC& dc) {
         dc.SetColor(t.chromeBorder.r, t.chromeBorder.g, t.chromeBorder.b, 255);
         dc.DrawRect(closeBtn);
 
-        constexpr int32_t kPad = 5;
+        const int32_t kPad = std::max<int32_t>(
+            5, static_cast<int32_t>(std::lround(closeBtn.w * 0.29)));
         dc.SetColor(t.chromeButtonGlyph.r, t.chromeButtonGlyph.g, t.chromeButtonGlyph.b, 255);
-        dc.DrawLine(closeBtn.x + kPad, closeBtn.y + kPad,
-                    closeBtn.x + closeBtn.w - kPad - 1,
-                    closeBtn.y + closeBtn.h - kPad - 1);
-        dc.DrawLine(closeBtn.x + closeBtn.w - kPad - 1, closeBtn.y + kPad,
-                    closeBtn.x + kPad,
-                    closeBtn.y + closeBtn.h - kPad - 1);
+        for (int32_t i = 0; i < 2; ++i) {
+            dc.DrawLine(closeBtn.x + kPad + i, closeBtn.y + kPad,
+                        closeBtn.x + closeBtn.w - kPad - 1 + i,
+                        closeBtn.y + closeBtn.h - kPad - 1);
+            dc.DrawLine(closeBtn.x + closeBtn.w - kPad - 1 - i, closeBtn.y + kPad,
+                        closeBtn.x + kPad - i,
+                        closeBtn.y + closeBtn.h - kPad - 1);
+        }
     }
 
     // 테두리

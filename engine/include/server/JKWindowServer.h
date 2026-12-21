@@ -364,6 +364,14 @@ private:
     // layer rect에서 재계산(상태 없음 — 창 이동에 배지가 따라가는 원존,
     // DrawSemanticCursorCells의 window_move 추종 선례).
     void DrawWindowNumberBadges(float outputScale);
+    // [2026-12-22 타이틀 바 재설계] 서버 소유 창 크롬 — 타이틀 밴드 배경·창 제목
+    // 텍스트·닫기/최대화/최소화 버튼을 레이어 복사 직후에 그린다(컴포지터의
+    // 레이어 크롬 훅). 호버 상태(chromeHoverLayerId_/chromeHoverButton_)는 서버가
+    // UpdateChromeHover에서 판정한다.
+    void DrawWindowChrome(const JKCompositorLayer& layer, float outputScale);
+    // 창 제목 텍스트 캐시(레이어 id별 1장, 제목·테마색 변화 시 재래스터).
+    SDL_Texture* ChromeTitleTexture(const JKCompositorLayer& layer,
+                                    SDL_Color color, int& w, int& h);
     // (T2) 이번 오버레이 훅이 실제로 그렸는지의 표지 — 훅 람다가 두 그리기
     // 함수 호출 사이에서 지우고, 그리기 함수가 실제 픽셀을 찍을 때 세운다.
     // 훅이 그린 프레임은 사다리의 보수적 전체 프레젠트(스펙 결정 2)로 간다.
@@ -760,8 +768,15 @@ private:
     // 닫기(X) 버튼 호버 레이어 (I4 원장 컴포지터 복제 봉합): 0 = 호버 없음.
     // 판정은 서버 몫(TryChromeGrab 존 1과 동일 존 산식)이고 컴포지터는
     // 칠하는 것만 — 전이 시에만 Composite() 1회.
-    uint32_t closeHoverLayerId_ = 0;
-    void UpdateCloseHover(int mx, int my, float scale);
+    uint32_t chromeHoverLayerId_ = 0;
+    int chromeHoverButton_ = 0;  // 0=none 1=close 2=maximize 3=minimize
+    void UpdateChromeHover(int mx, int my, float scale);
+    // 시스템 대화상자(모달)에는 최소화 버튼을 그리지 않는다 — 숨기면 요청자가
+    // 모달에 막힌 채 회수 불가가 되기 때문(작업표시줄에도 노출되지 않음).
+    bool ChromeMinimizeAllowed(uint32_t layerId) const {
+        return pendingSystemDialog_.dialogConnId == 0 ||
+               pendingSystemDialog_.dialogConnId != layerId;
+    }
     // Grab-start mouse position (logical points) — the deferred drag-restore
     // fires only past kResizeHotspot of accumulated motion from here, so a
     // hand's ~1px jitter between a double-click's clicks stays a click.
@@ -886,6 +901,17 @@ private:
     // 매 호출 수거(꺼짐 = 즉시 전부 해제).
     OverlayNumbersState overlayNumbers_;
     std::map<std::string, ApprovalBannerTex> badgeNumTexs_;
+    // [2026-12-22] 창 크롬 제목 텍스트 캐시(레이어 id별) — ApprovalBannerTex
+    // 규약과 별개 소유(제목·테마색·셀 메트릭이 바뀔 때만 재래스터).
+    struct ChromeTitleTex {
+        std::string title;
+        SDL_Color color{0, 0, 0, 255};
+        int engW = 0, cellH = 0, hanW = 0;
+        SDL_Texture* tex = nullptr;
+        int w = 0;
+        int h = 0;
+    };
+    std::map<uint32_t, ChromeTitleTex> chromeTitleTexs_;
 
     // Throttle launcher icon double-clicks / rapid spawns to one per app per
     // 500 ms. Stores the last spawn time keyed by app name.

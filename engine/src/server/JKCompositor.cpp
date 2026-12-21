@@ -428,21 +428,13 @@ void JKCompositor::Composite(bool present) {
 
             SDL_RenderCopy(renderer_, layer->Texture(), nullptr, &dst);
 
-            // The client paints the title bar inside its surface, but a
-            // parentless main window paints no close button — the server
-            // draws the close overlay at the top-right of every layer.
-            // Shell layers have no chrome at all (docs/28); neither does the
-            // capture overlay (docs/35) — a grey X would end up in the
-            // user's face for the lifetime of the drag. Fullscreen layers
-            // (vplayer spec §2.1) have no chrome either — the app owns the
-            // whole surface including the top strip.
+            // [2026-12-22 타이틀 바 재설계] 서버가 레이어별 크롬(타이틀 밴드+
+            // 제목+버튼)을 그린다 — 레이어 z-order 안에서 복사 직후라 겹친 창의
+            // 크롬이 다음 창 아래로 정확히 깔린다. 면제: 셸(docs/28), 캡처
+            // 오버레이(docs/35), 전체화면(vplayer §2.1 — 앱이 상단 스트립 소유).
             if (!layer->IsShell() && layer->Title() != kCaptureOverlayTitle &&
-                !layer->IsFullscreen()) {
-                DrawCloseOverlay(*layer, outputScale);
-                // docs/39: the maximize/restore button shares the close
-                // overlay's guard — shell layers and the capture overlay get
-                // neither button.
-                DrawMaximizeButton(*layer, outputScale);
+                !layer->IsFullscreen() && layerChromeHook_) {
+                layerChromeHook_(*layer, outputScale);
             }
         }
     }
@@ -640,90 +632,6 @@ bool JKCompositor::PresentPartialSurface(const std::vector<SDL_Rect>& dirty) {
         return false;  // 업로드 실패 = 전체 프레젠트(fail-safe)
     }
     return true;
-}
-
-void JKCompositor::DrawCloseOverlay(const JKCompositorLayer& layer, float scale) {
-    if (!renderer_) {
-        return;
-    }
-    // Mirrors JKWindow::GetCloseButtonRect / close-button painting
-    // (src/JKWindow.cpp): 20x20 at 2px inset from the top-right, 5px X pad.
-    // colors: jk::theme::current() (P2)
-    // The rect lives in SURFACE px like the chrome hit-test zones
-    // (JKWindowServer::TryChromeGrab), so it shrinks proportionally on
-    // fit-scaled layers — Width()*ScaleX() is the on-screen width.
-    const SDL_Rect btn{
-        static_cast<int>((layer.X() + (layer.Width() - kChromeCloseSize - kChromeCloseMargin) * layer.ScaleX()) * scale),
-        static_cast<int>((layer.Y() +
-                          ChromeButtonY(jk::text::ChromeTitleBarHeight()) *
-                              layer.ScaleY()) *
-                         scale),
-        static_cast<int>(kChromeCloseSize * layer.ScaleX() * scale),
-        static_cast<int>(kChromeCloseSize * layer.ScaleY() * scale)
-    };
-    const int pad = static_cast<int>(5 * layer.ScaleX() * scale);
-    const auto& t = jk::theme::current();
-
-    // 호버면 chromeCloseHover로 치환(JKWindow.cpp 클라 페인트와 동일 계약 —
-    // 글리프 X 색은 유지). 상태 판정은 JKWindowServer::UpdateCloseHover.
-    const auto& face = (layer.Id() == closeHoverLayerId_)
-                           ? t.chromeCloseHover : t.chromeButtonFace;
-    SDL_SetRenderDrawColor(renderer_, face.r, face.g, face.b, 255);
-    SDL_RenderFillRect(renderer_, &btn);
-    SDL_SetRenderDrawColor(renderer_, t.chromeBorder.r, t.chromeBorder.g, t.chromeBorder.b, 255);
-    SDL_RenderDrawRect(renderer_, &btn);
-    SDL_SetRenderDrawColor(renderer_, t.chromeButtonGlyph.r, t.chromeButtonGlyph.g, t.chromeButtonGlyph.b, 255);
-    SDL_RenderDrawLine(renderer_, btn.x + pad, btn.y + pad,
-                       btn.x + btn.w - pad - 1, btn.y + btn.h - pad - 1);
-    SDL_RenderDrawLine(renderer_, btn.x + btn.w - pad - 1, btn.y + pad,
-                       btn.x + pad, btn.y + btn.h - pad - 1);
-}
-
-// docs/39: maximize/restore button — the same 20x20 grey box as the close X
-// (DrawCloseOverlay), sitting kChromeMaximizeGap px to its left. Hit zone is
-// JKWindowServer::TryChromeGrab zone 1b, mirrored surface-px like the close
-// zone so both shrink proportionally on fit-scaled layers.
-void JKCompositor::DrawMaximizeButton(const JKCompositorLayer& layer, float scale) {
-    if (!renderer_) {
-        return;
-    }
-    const SDL_Rect btn{
-        static_cast<int>((layer.X() +
-            (layer.Width() - kChromeCloseSize - kChromeCloseMargin -
-             kChromeMaximizeGap - kChromeMaximizeSize) * layer.ScaleX()) * scale),
-        static_cast<int>((layer.Y() +
-                          ChromeButtonY(jk::text::ChromeTitleBarHeight()) *
-                              layer.ScaleY()) *
-                         scale),
-        static_cast<int>(kChromeMaximizeSize * layer.ScaleX() * scale),
-        static_cast<int>(kChromeMaximizeSize * layer.ScaleY() * scale)
-    };
-    const auto& t = jk::theme::current();
-
-    SDL_SetRenderDrawColor(renderer_, t.chromeButtonFace.r, t.chromeButtonFace.g, t.chromeButtonFace.b, 255);
-    SDL_RenderFillRect(renderer_, &btn);
-    SDL_SetRenderDrawColor(renderer_, t.chromeBorder.r, t.chromeBorder.g, t.chromeBorder.b, 255);
-    SDL_RenderDrawRect(renderer_, &btn);
-    SDL_SetRenderDrawColor(renderer_, t.chromeButtonGlyph.r, t.chromeButtonGlyph.g, t.chromeButtonGlyph.b, 255);
-    if (layer.Maximized()) {
-        // Restore glyph: two overlapping white outlines — a big square pad 7
-        // with a smaller square pad 3 in front (the window + its shadow).
-        const int padOuter = static_cast<int>(7 * layer.ScaleX() * scale);
-        SDL_Rect r{btn.x + padOuter, btn.y + padOuter,
-                   btn.w - 2 * padOuter, btn.h - 2 * padOuter};
-        SDL_RenderDrawRect(renderer_, &r);
-        const int padInner = static_cast<int>(3 * layer.ScaleX() * scale);
-        r.x = btn.x + padInner;
-        r.y = btn.y + padInner;
-        r.w = btn.w - 2 * padInner;
-        r.h = btn.h - 2 * padInner;
-        SDL_RenderDrawRect(renderer_, &r);
-    } else {
-        // Maximize glyph: one white outline with a 5px pad (like the X pad).
-        const int pad = static_cast<int>(5 * layer.ScaleX() * scale);
-        SDL_Rect r{btn.x + pad, btn.y + pad, btn.w - 2 * pad, btn.h - 2 * pad};
-        SDL_RenderDrawRect(renderer_, &r);
-    }
 }
 
 JKCompositorLayer* JKCompositor::HitTest(int x, int y) {
