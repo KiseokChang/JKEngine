@@ -226,3 +226,18 @@ CMAKE_BUILD_PARALLEL_LEVEL=1 \
   tcp:8091` → `GET /shot/latest` 200(1,050,218B) 캡처에서 런처·작업표시줄·
   테트리스 창 정상(기존 상태 보존). `GET /shot` 단독은 404(엔드포인트는
   `/shot/latest`) — 부기.
+
+## 14. 2026-12-21 오후 — release_18 (모달 시스템 대화상자·최대화 강제 렌더·메모 입력줄 수형)
+
+- **빌드**: 1차 `assembleRelease` 5m21s SUCCESS → 커밋 `c9f12428` 뒤 SHA
+  반영 재빌드 증분 1m15s SUCCESS — `app-release.apk` **61,912,297B**,
+  `classes.dex` `BUILD_SHA=c9f12428`, `libjkdesk.so`에 `modal_blocked` 확인.
+- **포함**: 시스템 대화상자 모달 배치(요청자 창 중앙·최상단, 요청자 입력/
+  포커스/`send_input` 차단 `modal_blocked`, 크기조정 후 재중앙), SizeChanged
+  후 1프레임 강제 렌더 + ImGui 리바인드 훅 Init 재등록, 메모 하단 입력줄
+  폭 수형(콤보 고정 폭·입력 남은 폭·추가/새로고침 항상 표시).
+- **설치·실기기**: `/data/local/tmp` push(5.3s)·`pm install -r` Success →
+  `am start --display 2` → logcat `BUILD_SHA=c9f12428`. 폰 `/shot`에서 메모
+  창 하단 `범용` 콤보·입력란·`추가`·`새로고침` 모두 표시 확인, 최대화 후에도
+  탭·목록·하단 입력줄 정상 렌더 확인(1차 release_18 동일 코드에서 최대화
+  캡처). PC 셀프테스트 **1,206 PASS** 0 failure.
