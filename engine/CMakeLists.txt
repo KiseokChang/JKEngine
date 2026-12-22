@@ -446,10 +446,14 @@ add_executable(jkdesktop
     src/apps/JangoApp.cpp
     src/apps/JangoUI.cpp
     src/apps/Equip24App.cpp
+    src/apps/Equip24Data.cpp
     src/apps/EquipApp.cpp
+    src/apps/EquipData.cpp
     src/apps/InsaApp.cpp
+    src/apps/InsaData.cpp
     src/apps/OccApp.cpp
     src/apps/OccUI.cpp
+    src/apps/OccData.cpp
     src/apps/PcxApp.cpp
     src/apps/VectorApp.cpp
     src/apps/IconEditApp.cpp
@@ -513,24 +517,24 @@ target_compile_definitions(jkapp_testwin PRIVATE JKAPP_MODULE_BUILD)
 target_link_libraries(jkapp_testwin PRIVATE jkclient)
 set_target_properties(jkapp_testwin PROPERTIES PREFIX "")
 
-# JANGO launcher module: reuses the shared JangoUI plus the ported WINDBASE
-# dialogs (Equip24/Equip/Insa) that JangoUI opens.
+# JANGO launcher module: ImGui client UI + data managers only (no legacy
+# WINDBASE dialog TUs).
 add_library(jkapp_jango SHARED
     src/apps/JKAppModule_jango.cpp
     src/apps/ClientJangoApp.cpp
-    src/apps/Equip24App.cpp
-    src/apps/EquipApp.cpp
-    src/apps/InsaApp.cpp
+    src/apps/Equip24Data.cpp
+    src/apps/EquipData.cpp
+    src/apps/InsaData.cpp
 )
 target_compile_definitions(jkapp_jango PRIVATE JKAPP_MODULE_BUILD)
 target_link_libraries(jkapp_jango PRIVATE jkclient imgui)
 set_target_properties(jkapp_jango PROPERTIES PREFIX "")
 
-# OCC (2CAOCC C2) module: data model + UI live in OccUI.cpp.
+# OCC (2CAOCC C2) module: ImGui client UI + data managers only.
 add_library(jkapp_occ SHARED
     src/apps/JKAppModule_occ.cpp
     src/apps/ClientOccApp.cpp
-    src/apps/OccUI.cpp
+    src/apps/OccData.cpp
 )
 target_compile_definitions(jkapp_occ PRIVATE JKAPP_MODULE_BUILD)
 target_link_libraries(jkapp_occ PRIVATE jkclient imgui)

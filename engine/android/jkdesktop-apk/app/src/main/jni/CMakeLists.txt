@@ -236,10 +236,14 @@ add_library(jkdesk SHARED
     ${ENG}/src/apps/JangoApp.cpp
     ${ENG}/src/apps/JangoUI.cpp
     ${ENG}/src/apps/Equip24App.cpp
+    ${ENG}/src/apps/Equip24Data.cpp
     ${ENG}/src/apps/EquipApp.cpp
+    ${ENG}/src/apps/EquipData.cpp
     ${ENG}/src/apps/InsaApp.cpp
+    ${ENG}/src/apps/InsaData.cpp
     ${ENG}/src/apps/OccApp.cpp
     ${ENG}/src/apps/OccUI.cpp
+    ${ENG}/src/apps/OccData.cpp
     ${ENG}/src/apps/PcxApp.cpp
     ${ENG}/src/apps/VectorApp.cpp
     ${ENG}/src/apps/IconEditApp.cpp
@@ -267,10 +271,14 @@ add_executable(jkc
     ${ENG}/src/apps/JangoApp.cpp
     ${ENG}/src/apps/JangoUI.cpp
     ${ENG}/src/apps/Equip24App.cpp
+    ${ENG}/src/apps/Equip24Data.cpp
     ${ENG}/src/apps/EquipApp.cpp
+    ${ENG}/src/apps/EquipData.cpp
     ${ENG}/src/apps/InsaApp.cpp
+    ${ENG}/src/apps/InsaData.cpp
     ${ENG}/src/apps/OccApp.cpp
     ${ENG}/src/apps/OccUI.cpp
+    ${ENG}/src/apps/OccData.cpp
     ${ENG}/src/apps/PcxApp.cpp
     ${ENG}/src/apps/VectorApp.cpp
     ${ENG}/src/apps/IconEditApp.cpp
@@ -366,16 +374,16 @@ set_target_properties(jkapp_testwin PROPERTIES PREFIX "lib")
 add_library(jkapp_jango SHARED
     ${ENG}/src/apps/JKAppModule_jango.cpp
     ${ENG}/src/apps/ClientJangoApp.cpp
-    ${ENG}/src/apps/Equip24App.cpp
-    ${ENG}/src/apps/EquipApp.cpp
-    ${ENG}/src/apps/InsaApp.cpp)
+    ${ENG}/src/apps/Equip24Data.cpp
+    ${ENG}/src/apps/EquipData.cpp
+    ${ENG}/src/apps/InsaData.cpp)
 target_compile_definitions(jkapp_jango PRIVATE JKAPP_MODULE_BUILD)
 target_link_libraries(jkapp_jango PRIVATE jkclient imgui)
 set_target_properties(jkapp_jango PROPERTIES PREFIX "lib")
 add_library(jkapp_occ SHARED
     ${ENG}/src/apps/JKAppModule_occ.cpp
     ${ENG}/src/apps/ClientOccApp.cpp
-    ${ENG}/src/apps/OccUI.cpp)
+    ${ENG}/src/apps/OccData.cpp)
 target_compile_definitions(jkapp_occ PRIVATE JKAPP_MODULE_BUILD)
 target_link_libraries(jkapp_occ PRIVATE jkclient imgui)
 set_target_properties(jkapp_occ PROPERTIES PREFIX "lib")
