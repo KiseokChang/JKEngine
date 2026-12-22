@@ -281,3 +281,24 @@ CMAKE_BUILD_PARALLEL_LEVEL=1 \
 - **설치**: `/data/local/tmp` push(38.4s)·`pm install -r` Success →
   `am start --display 2` 기동. (폰 화면 실측은 release_23 타이틀 바 검증 승계;
   release_24 차이는 AgentMgr 대화상자뿐.)
+
+## 18. 2026-12-23 — release_25 (레거시 JKDC 6앱 디자인 시스템 전환분)
+
+- **빌드**: §3 저메모리 명령으로 `assembleRelease` **2m28s SUCCESS** —
+  `app-release.apk` **61,978,113B**, SHA-256
+  `2008bfb9…f471a538d9`(파일 해시; 서명 지문은 release_24와 동일 키).
+  `classes.dex` `BUILD_SHA=a4805bd1`, APK 내
+  `lib/arm64-v8a/libjkapp_{iconedit,recog,vector,pcx,jango,occ}.so` 6종이
+  모두 새 ImGui 구현 마커(`##iconedit` 등)를 포함함을 zip 검사로 확인.
+- **포함**: 아이콘 편집기·벡터·인식·JANGO·OCC·PCX 뷰어의 테마 토큰/ImGui/
+  UI 키트 전환(docs/116 §18). 모듈 CMake는 레거시 UI 소스를 제거하고
+  `imgui`를 링크한다.
+- **폰 반영**: 빌드 시점에 adb 무선 디버깅 기기가 연결돼 있지 않아
+  (`adb devices` 0대, `_adb-tls-connect._tcp` resolve 실패) **설치·실기기
+  확인은 미완**. APK는
+  `engine/android/jkdesktop-apk/app/build/outputs/apk/release/app-release.apk`에
+  산출됨 — 기기 연결 후 `adb push /data/local/tmp` → `pm install -r` →
+  `am start --display 2 -n chang.jkdesktop/.MainActivity`.
+- **PC 게이트**: 전체 `cmake --build engine/build -j3` RC=0(168/168),
+  `jkdesktop.exe test` **1,208 PASS 0 failure**. 격리 서버 캡처로 6개 앱
+  렌더 확인 + OCC 목표 추가 모달, PCX 잘못된 경로 오류 배너(모달 내) 실측.

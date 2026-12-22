@@ -346,3 +346,51 @@ Focus(리모컨): 2px 링, 방향키 이동, Enter=활성
   푸시(WindowPadding/BorderSize)는 End 뒤에 팝. End 뒤에 모두 팝하면
   "Missing PopStyleColor()/PopStyleVar()" 어서션 실측.
 - 셀프테스트 1,202~1,207 PASS 0 failure.
+
+## 18. 2026-12-23 — 레거시 JKDC 잔여 앱 디자인 시스템 전환 (아이콘·벡터·인식·JANGO·OCC·PCX)
+
+사용자 지시: "레거시 JKDC 앱 잔여분(아이콘 편집기·벡터·recog·jango 등) 디자인 시스템 전환".
+대상은 서버 모드 클라 모듈(`jkapp_*`)이 아직 레거시 JKDC 위젯/고정 Win95 팔레트로
+화면을 만드는 앱들이다. 원칙은 docs/120 그대로 — `theme::current()` 토큰, ImGui 한글
+폰트(`JKImGuiFont`), `ui::` 부품, 10-foot 치수(주요 버튼 40px+), 결과는 배너 토큰.
+데이터 모델·파일 형식·순수 로직은 재작성하지 않고 보존했다.
+
+- **아이콘 편집기(`ClientIconEditApp`, iconedit)** — 레거시 JKDialog 색 대화상자와
+  `JKDC` 픽셀 보드를 대체. `.spr`(4바이트 헤더+image/mask) 저장/불러오기와 16색
+  EGA 기능 팔레트는 그대로. 캔버스는 체커 투명 배경+테마 격자, 우클릭 팔레트,
+  파일/이름 입력·불러오기/저장/지우기/색 선택, 미리보기·현재 색·크기·배율.
+  저장/열기 성공·실패는 배너 토큰으로 표시.
+- **벡터(`ClientVectorApp`, vector)** — `BezierPlane` U/V 34×2 메쉬를 ImDrawList로
+  직접 샘플링. 컨트롤 포인트 16개 드래그(캔버스 안으로 클램프), 방향키 전체 이동,
+  초기화/K-Bez 모드/변환 버튼. 사이드바·상태 띠.
+- **인식(`ClientRecogApp`, recog)** — 종이 카드 캔버스에 획 드로잉, 점 4px 필터와
+  유지 점 수 코드 규칙 보존. 획/문자 기록 패널, 지우기/인식, 우클릭(진행 획 취소→
+  없으면 문자 확정) 동작 유지.
+- **JANGO(`ClientJangoApp`, jango)** — 좌측 내비(홈·인사·2.4G·장비·파일·부대)와
+  카드형 홈, 표 기반 CRUD, 모달 입력 폼, 합계·삭제 확인·저장. 기존
+  `Equip24DataManager`/`BombManager`/`PersonManager`와 EQP24/EQBOMB/INSA 파일
+  형식을 그대로 링크해 사용한다. 인사 관리 비밀번호 게이트(1234)도 유지.
+- **OCC(`ClientOccApp`, occ)** — 헤더 상태 칩(목표·유닛·명령·T+초), 목표/유닛 목록과
+  추가·수정·삭제, 토큰 파생 지도(격자·세계좌표·유형별 도형 심볼·유닛 원·범례·
+  선택 십자선/지도 클릭 선택), 사격 명령 목록+입력 모달, 30초 주기 점검 배너.
+  기존 `OccDataManager`/`OccUnitManager`/`OccFireManager` 접속, 타이머 1초 틱 유지.
+- **PCX 뷰어(`ClientPcxApp`, pcx)** — 빈 상태(`ui::EmptyState`)·열기 경로 모달·
+  맞춤/1:1/줌 사다리(25~800%)·휠 줌·드래그 팬·하단 배너. PCX RLE/팔레트와
+  PNG/JPEG/BMP 디코더 계약 유지, SDL 텍스처는 렌더러 변경(Android 재생성) 시
+  재업로드한다. 한글 폰트 범위 밖 기호(U+2212/U+2014/U+2713)는 ASCII로 교체.
+- **모듈/빌드** — Windows·Android `jkapp_iconedit/recog/vector/pcx/jango/occ`에서
+  레거시 UI 소스 링크를 제거(단 JANGO/OCC는 데이터 매니저 소스인 Equip*/Insa*,
+  OccUI.cpp를 유지)하고 `imgui`를 링크. 단일 프로세스 `jkdesktop <app>` 레거시
+  뷰는 하네스/CLI 호환용으로 불변.
+- **의도적 예외**: `vfont`/`vpres`는 `JKVectorFont`의 JKDC 래스터 데모라 ImGui
+  전환을 하려면 벡터 래스터 자체를 ImDrawList로 옮겨야 한다(별도 과제).
+  `testwin`은 레거시 컨트롤 자가검증 하네스라 의도 유지.
+- **실측(PC)**: 전체 `cmake --build engine/build -j3` RC=0(168/168),
+  `jkdesktop.exe test` **1,208 PASS 0 failure**. 격리 서버 캡처로 6개 앱 화면
+  렌더 확인(아이콘 보드/팔레트 버튼, 벡터 메쉬, 인식 보드, JANGO 홈 카드·내비,
+  OCC 지도·목록·헤더, PCX 빈 상태·모달). 합성 입력으로 OCC 목표 추가 모달과
+  PCX 잘못된 경로 오류 배너(모달 내) 동작 확인. PCX `-`/`+`/맞춤/1:1과 빈 상태
+  모달 겹침 정상.
+- **폰 빌드**: release_25 `assembleRelease` SUCCESS — `app-release.apk`
+  61,978,113B, `classes.dex` `BUILD_SHA=a4805bd1`(docs/127 §18). adb 무선
+  디버깅 기기 미연결로 설치·실기기 확인은 미완(다음 연결 시 설치).
