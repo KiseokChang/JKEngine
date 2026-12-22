@@ -826,6 +826,59 @@ ClientMusicApp::DirRemoveManaged(const std::string& path) {
     return r;
 }
 
+// [2026-12-23 docs/131 R1] 파괴 조작 확인 — 서버 소유 공용 대화상자.
+// 대상은 요청 시점 경로 스냅샷(행 루프의 해제 전에 사본)이고, choice 0일
+// 때만 실제 동작(DirRemoveManaged/SaveTagEdit)을 수행한다.
+void ClientMusicApp::RequestDirRemoveConfirm(const std::string& path) {
+    if (dialogId_ != 0) return;
+    jk::client::JKClientSurface* surface = Surface();
+    if (!surface || !surface->IsConnected()) {
+        status_ = "[!] 서버에 연결되어 있지 않습니다";
+        frameDirty_ = true;
+        return;
+    }
+    const uint32_t qid = nextQueryId_++;
+    if (!surface->SendSystemDialogAsync(
+            qid, "폴더 제거 확인",
+            "\"" + path +
+                "\" 폴더를 목록에서 제거할까요? 파일은 삭제되지 않습니다.",
+            "[\"제거\",\"취소\"]")) {
+        status_ = "[!] 확인 대화상자를 열 수 없습니다";
+        frameDirty_ = true;
+        return;
+    }
+    pending_.push_back(qid);
+    dialogId_ = qid;
+    dialogKind_ = DialogKind::RemoveDir;
+    dialogArg_ = path;
+    frameDirty_ = true;
+}
+
+void ClientMusicApp::RequestTagSaveConfirm() {
+    if (dialogId_ != 0 || editPath_.empty()) return;
+    jk::client::JKClientSurface* surface = Surface();
+    if (!surface || !surface->IsConnected()) {
+        editSaveErr_ = "서버에 연결되어 있지 않습니다";
+        frameDirty_ = true;
+        return;
+    }
+    const uint32_t qid = nextQueryId_++;
+    if (!surface->SendSystemDialogAsync(
+            qid, "태그 덮어쓰기 확인",
+            "\"" + LastPathSegment(editPath_) +
+                "\" 파일의 태그를 덮어쓸까요? 기존 태그와 커버가 변경됩니다.",
+            "[\"저장\",\"취소\"]")) {
+        editSaveErr_ = "확인 대화상자를 열 수 없습니다";
+        frameDirty_ = true;
+        return;
+    }
+    pending_.push_back(qid);
+    dialogId_ = qid;
+    dialogKind_ = DialogKind::SaveTag;
+    dialogArg_ = editPath_;
+    frameDirty_ = true;
+}
+
 // ---- 폴더 브라우저 (#97 T2 — 플랜 2026-10-11-music-dir-browser) ----
 
 void ClientMusicApp::BuildFolderBrowser() {
@@ -991,6 +1044,32 @@ void ClientMusicApp::PollReplies() {
     if (!surface) return;
     jk::client::AgentReply reply;
     while (surface->PollAgentReply(reply)) {
+        if (dialogId_ != 0 && reply.queryId == dialogId_) {
+            const uint32_t qid = dialogId_;
+            dialogId_ = 0;
+            for (auto it = pending_.begin(); it != pending_.end(); ++it) {
+                if (*it == qid) { pending_.erase(it); break; }
+            }
+            const DialogKind dk = dialogKind_;
+            dialogKind_ = DialogKind::None;
+            const std::string arg = dialogArg_;
+            dialogArg_.clear();
+            jk::agent::AgentJson r(reply.json);
+            if (!r.ok()) {
+                status_ = "[!] 대화상자가 닫혔거나 사용할 수 없습니다";
+            } else {
+                int choice = -1;
+                r.GetInt("choice", choice);
+                if (choice == 0) {
+                    if (dk == DialogKind::RemoveDir) DirRemoveManaged(arg);
+                    else if (dk == DialogKind::SaveTag) SaveTagEdit();
+                } else {
+                    status_ = "취소했습니다";
+                }
+            }
+            frameDirty_ = true;
+            continue;
+        }
         bool mine = false;
         for (auto it = pending_.begin(); it != pending_.end(); ++it) {
             if (*it == reply.queryId) {
@@ -1555,7 +1634,7 @@ void ClientMusicApp::BuildUi(int w, int h) {
                     ImGui::BulletText("%s", row.c_str());
                     ImGui::SameLine();
                     if (ImGui::SmallButton("제거")) {
-                        DirRemoveManaged(row);
+                        RequestDirRemoveConfirm(row);
                         ImGui::PopID();
                         break;  // 제거 1회/프레임 — 남은 행은 다음 프레임의
                     }           //   갱신된 userDirs_에서 다시 그린다(목록이
@@ -2236,11 +2315,11 @@ void ClientMusicApp::BuildTagEditPanel() {
                           " 폴더를 눌러 탐색");
     ImGui::SameLine();
     ImGui::BeginDisabled(!canSave);
-    if (ImGui::Button("저장") && editOpen_) SaveTagEdit();
+    if (ImGui::Button("저장") && editOpen_) RequestTagSaveConfirm();
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("파일에 직접 씁니다(원자적 tmp→rename) — 성공 시"
-                          " 목록 재스캔");
+        ImGui::SetTooltip("확인 대화상자 후 파일에 직접 씁니다(원자적"
+                          " tmp→rename) — 성공 시 목록 재스캔");
     ImGui::SameLine();
     if (ImGui::Button("취소") && editOpen_) CloseEditor();
     if (scanBusy_ || !canSave) {

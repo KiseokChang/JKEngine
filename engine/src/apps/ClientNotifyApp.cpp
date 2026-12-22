@@ -105,6 +105,10 @@ void ClientNotifyApp::OnFrameCommitted() {
     frameDirty_ = false;
 }
 
+void ClientNotifyApp::OnIdle() {
+    PollDialogReply();
+}
+
 void ClientNotifyApp::RenderOverlay(SDL_Renderer* renderer, int w, int h) {
     if (!imguiReady_) {
         if (!ImGui_ImplJKWindow_Init(renderer))
@@ -149,23 +153,10 @@ void ClientNotifyApp::BuildUi(int w, int h) {
         if (ImGui::Button(koreanFont_ ? "모두 읽음" : "Mark read") && unread_ > 0)
             MarkAllRead();
         ImGui::SameLine();
-        // [2026-11-28 감사] 파괴 조작 2단계 확인 — 5초 내 재클릭 시에만 지운다.
-        if (ImGui::Button(confirmClear_ ? (koreanFont_ ? "정말 지우기" : "Confirm")
-                                        : (koreanFont_ ? "지우기" : "Clear")) &&
+        // [2026-12-23 docs/131 R1] 파괴 조작 확인 — 서버 소유 공용 대화상자.
+        if (ImGui::Button(koreanFont_ ? "지우기" : "Clear") &&
             !history_.empty()) {
-            const uint64_t nowMs = static_cast<uint64_t>(SDL_GetTicks());
-            if (!confirmClear_ || nowMs > confirmClearUntil_) {
-                confirmClear_ = true;
-                confirmClearUntil_ = nowMs + 5000;
-                frameDirty_ = true;
-            } else {
-                confirmClear_ = false;
-                ClearHistory();
-            }
-        }
-        if (confirmClear_ &&
-            static_cast<uint64_t>(SDL_GetTicks()) > confirmClearUntil_) {
-            confirmClear_ = false;
+            RequestClearConfirm();
         }
         ImGui::Separator();
         // History, newest first; unread entries highlighted amber
@@ -266,6 +257,45 @@ void ClientNotifyApp::MarkAllRead() {
     SaveHistory();
     UpdateBadge();
     frameDirty_ = true;
+}
+
+void ClientNotifyApp::RequestClearConfirm() {
+    if (history_.empty() || dialogPending_) return;
+    jk::client::JKClientSurface* surface = Surface();
+    if (!surface || !surface->IsConnected()) return;
+    const uint32_t qid = nextQueryId_++;
+    const std::string title =
+        koreanFont_ ? "알림 기록 삭제" : "Clear notifications";
+    const std::string message =
+        koreanFont_
+            ? ("알림 기록 " + std::to_string(history_.size()) +
+               "개를 모두 지울까요? 되돌릴 수 없습니다.")
+            : "Clear all notification history? This cannot be undone.";
+    const char* buttons = koreanFont_ ? "[\"지우기\",\"취소\"]"
+                                      : "[\"Clear\",\"Cancel\"]";
+    if (!surface->SendSystemDialogAsync(qid, title, message, buttons)) return;
+    dialogPending_ = true;
+    dialogId_ = qid;
+    frameDirty_ = true;
+}
+
+void ClientNotifyApp::PollDialogReply() {
+    if (!dialogPending_) return;
+    jk::client::JKClientSurface* surface = Surface();
+    if (!surface) return;
+    jk::client::AgentReply reply;
+    while (surface->PollAgentReply(reply)) {
+        if (reply.queryId != dialogId_) continue;
+        dialogPending_ = false;
+        dialogId_ = 0;
+        agent::AgentJson r(reply.json);
+        if (r.ok()) {
+            int choice = -1;
+            r.GetInt("choice", choice);
+            if (choice == 0) ClearHistory();
+        }
+        frameDirty_ = true;
+    }
 }
 
 void ClientNotifyApp::ClearHistory() {

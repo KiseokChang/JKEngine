@@ -228,6 +228,9 @@ private:
     // 표기 변화 수령 프레임에만 더티(#89 — 응답 수령 = 이번 틱 내용 변화).
     void PollReplies();
     uint32_t SendQuery(const char* tool, const std::string& args);
+    // 파괴 조작 확인 — 서버 소유 공용 대화상자(system_dialog) 후에만 실행.
+    void RequestDirRemoveConfirm(const std::string& path);
+    void RequestTagSaveConfirm();
 
     // ---- spatial 재생 leg (T2 — 스펙 2026-10-10 §2, T1 MusicSpatialLeg.h 소비) ----
     // 행 [spatial] 버튼과 spatial_play 도구의 단일 발사 경로. M-3 가드(경로
@@ -316,6 +319,10 @@ private:
     std::vector<uint32_t> pending_;    // AgentQueryReply 라운트트립 체(원문)
     uint32_t launchId_ = 0;            // ① launch_app 답신 식별 → open 1발 트리거
     uint32_t openId_ = 0;              // ② app_tool open 답신 식별
+    enum class DialogKind { None, RemoveDir, SaveTag };
+    uint32_t dialogId_ = 0;            // 공용 대화상자 질의 id(0=없음)
+    DialogKind dialogKind_ = DialogKind::None;
+    std::string dialogArg_;            // 확인 후 실행할 대상(폴더/태그 경로)
     std::string openPath_;             // 재청구에 다시 전달할 경로(Track.full 사본
                                        //   — 핸들 시점의 행 참조 죽음 무관)
     int openRetries_ = 0;              // open 재청구 잔여(콜드 부팅 경기 폴백)
