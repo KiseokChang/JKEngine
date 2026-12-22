@@ -394,3 +394,7 @@ Focus(리모컨): 2px 링, 방향키 이동, Enter=활성
 - **폰 빌드**: release_25 `assembleRelease` SUCCESS — `app-release.apk`
   61,978,113B, `classes.dex` `BUILD_SHA=a4805bd1`(docs/127 §18). adb 무선
   디버깅 기기 미연결로 설치·실기기 확인은 미완(다음 연결 시 설치).
+- **후속 소소한 정리(같은 날)**: 벡터는 창 리사이즈 시 제어점을 비율 보존해
+  편집 내용을 유지, PCX는 열기 모달 입력 자동 포커스·현재 경로 프리필·Enter
+  열기와 미사용 include/상태 제거, JANGO 비밀번호/검색 모달 Enter 제출.
+  전체 incremental build RC=0, 셀프테스트 1,208 PASS 0 failure.

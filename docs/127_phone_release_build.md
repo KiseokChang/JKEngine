@@ -302,3 +302,14 @@ CMAKE_BUILD_PARALLEL_LEVEL=1 \
 - **PC 게이트**: 전체 `cmake --build engine/build -j3` RC=0(168/168),
   `jkdesktop.exe test` **1,208 PASS 0 failure**. 격리 서버 캡처로 6개 앱
   렌더 확인 + OCC 목표 추가 모달, PCX 잘못된 경로 오류 배너(모달 내) 실측.
+
+## 19. 2026-12-23 — release_26 (디자인 시스템 6앱 소소한 후속 정리분)
+
+- **빌드**: §3 저메모리 명령으로 `assembleRelease` **6m15s SUCCESS** —
+  `app-release.apk` **61,978,693B**, SHA-256
+  `ba91af42…6f33e74a`, `classes.dex` `BUILD_SHA=b4d71861`.
+- **포함**: 벡터 창 리사이즈 제어점 비율 보존, PCX 열기 모달 자동 포커스·
+  경로 프리필·Enter 열기·미사용 상태 제거, JANGO 비밀번호/검색 모달 Enter 제출.
+- **PC 게이트**: incremental full build RC=0, 셀프테스트 **1,208 PASS 0 failure**.
+- **폰 반영**: 여전히 adb 무선 디버깅 기기 미연결 — 설치 미완(기기 연결 후
+  `adb push` → `pm install -r` → `am start --display 2`).
