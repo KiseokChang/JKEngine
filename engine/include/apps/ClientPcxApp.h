@@ -2,28 +2,37 @@
 #define APPS_CLIENTPCXAPP_H
 
 #include <client/JKClientApplication.h>
+#include <JKEvent.h>
+
+#include <memory>
+
+struct SDL_Renderer;
 
 namespace jk {
 
-// Separate-process image viewer client (pcx module). Renders into a
-// server-managed surface via JKClientApplication instead of owning a visible
-// SDL window. Reuses the single-process viewer construction through
-// CreatePcxViewerWindow; OnIdle opens the startup file dialog and
-// PreProcessMessage forwards wheel events (no hit target) to the canvas.
+// Separate-process image viewer client (pcx module).
+// [2026-12-23 docs/120] 레거시 JKDC 뷰어/파일 대화상자를 디자인 시스템 ImGui로
+// 재작성. PCX(8비트 RLE+팔레트)와 PNG/JPEG/BMP 디코딩은 원형 그대로.
 class ClientPcxApp : public JKClientApplication {
 public:
-    ClientPcxApp() = default;
-    ~ClientPcxApp() override = default;
+    ClientPcxApp();
+    ~ClientPcxApp() override;
 
 protected:
     void OnInit() override;
-    void OnIdle() override;
+    void OnClose() override;
+    void OnThemeChanged() override;
+    void OnDisplayScaleChanged() override;
     bool PreProcessMessage(const JKEvent& ev) override;
+    bool IsFrameDirty() const override;
+    void OnFrameCommitted() override;
+    void RenderOverlay(SDL_Renderer* renderer, int w, int h) override;
 
 private:
-    bool startupDone_ = false;
+    class Impl;
+    std::unique_ptr<Impl> impl_;
 };
 
-} // namespace jk
+}  // namespace jk
 
-#endif // APPS_CLIENTPCXAPP_H
+#endif  // APPS_CLIENTPCXAPP_H

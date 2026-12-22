@@ -518,13 +518,12 @@ set_target_properties(jkapp_testwin PROPERTIES PREFIX "")
 add_library(jkapp_jango SHARED
     src/apps/JKAppModule_jango.cpp
     src/apps/ClientJangoApp.cpp
-    src/apps/JangoUI.cpp
     src/apps/Equip24App.cpp
     src/apps/EquipApp.cpp
     src/apps/InsaApp.cpp
 )
 target_compile_definitions(jkapp_jango PRIVATE JKAPP_MODULE_BUILD)
-target_link_libraries(jkapp_jango PRIVATE jkclient)
+target_link_libraries(jkapp_jango PRIVATE jkclient imgui)
 set_target_properties(jkapp_jango PROPERTIES PREFIX "")
 
 # OCC (2CAOCC C2) module: data model + UI live in OccUI.cpp.
@@ -534,43 +533,39 @@ add_library(jkapp_occ SHARED
     src/apps/OccUI.cpp
 )
 target_compile_definitions(jkapp_occ PRIVATE JKAPP_MODULE_BUILD)
-target_link_libraries(jkapp_occ PRIVATE jkclient)
+target_link_libraries(jkapp_occ PRIVATE jkclient imgui)
 set_target_properties(jkapp_occ PROPERTIES PREFIX "")
 
 add_library(jkapp_pcx SHARED
     src/apps/JKAppModule_pcx.cpp
     src/apps/ClientPcxApp.cpp
-    src/apps/PcxApp.cpp
 )
 target_compile_definitions(jkapp_pcx PRIVATE JKAPP_MODULE_BUILD)
-target_link_libraries(jkapp_pcx PRIVATE jkclient)
+target_link_libraries(jkapp_pcx PRIVATE jkclient imgui)
 set_target_properties(jkapp_pcx PROPERTIES PREFIX "")
 
 add_library(jkapp_vector SHARED
     src/apps/JKAppModule_vector.cpp
     src/apps/ClientVectorApp.cpp
-    src/apps/VectorApp.cpp
 )
 target_compile_definitions(jkapp_vector PRIVATE JKAPP_MODULE_BUILD)
-target_link_libraries(jkapp_vector PRIVATE jkclient)
+target_link_libraries(jkapp_vector PRIVATE jkclient imgui)
 set_target_properties(jkapp_vector PROPERTIES PREFIX "")
 
 add_library(jkapp_iconedit SHARED
     src/apps/JKAppModule_iconedit.cpp
     src/apps/ClientIconEditApp.cpp
-    src/apps/IconEditApp.cpp
 )
 target_compile_definitions(jkapp_iconedit PRIVATE JKAPP_MODULE_BUILD)
-target_link_libraries(jkapp_iconedit PRIVATE jkclient)
+target_link_libraries(jkapp_iconedit PRIVATE jkclient imgui)
 set_target_properties(jkapp_iconedit PROPERTIES PREFIX "")
 
 add_library(jkapp_recog SHARED
     src/apps/JKAppModule_recog.cpp
     src/apps/ClientRecogApp.cpp
-    src/apps/RecogApp.cpp
 )
 target_compile_definitions(jkapp_recog PRIVATE JKAPP_MODULE_BUILD)
-target_link_libraries(jkapp_recog PRIVATE jkclient)
+target_link_libraries(jkapp_recog PRIVATE jkclient imgui)
 set_target_properties(jkapp_recog PROPERTIES PREFIX "")
 
 add_library(jkapp_vfont SHARED
