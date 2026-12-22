@@ -398,3 +398,6 @@ Focus(리모컨): 2px 링, 방향키 이동, Enter=활성
   편집 내용을 유지, PCX는 열기 모달 입력 자동 포커스·현재 경로 프리필·Enter
   열기와 미사용 include/상태 제거, JANGO 비밀번호/검색 모달 Enter 제출.
   전체 incremental build RC=0, 셀프테스트 1,208 PASS 0 failure.
+- **폰 실기기 확인(release_26)**: 무선 디버깅 연결 후 설치·기동, `/talk`로
+  6개 앱 전부 실행 성공(`ok:true`), `/shot`로 아이콘 편집기·OCC·JANGO·PCX
+  화면 및 작업표시줄 6창 라벨/아이콘 렌더 확인(docs/127 §19).

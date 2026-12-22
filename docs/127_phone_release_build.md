@@ -311,5 +311,9 @@ CMAKE_BUILD_PARALLEL_LEVEL=1 \
 - **포함**: 벡터 창 리사이즈 제어점 비율 보존, PCX 열기 모달 자동 포커스·
   경로 프리필·Enter 열기·미사용 상태 제거, JANGO 비밀번호/검색 모달 Enter 제출.
 - **PC 게이트**: incremental full build RC=0, 셀프테스트 **1,208 PASS 0 failure**.
-- **폰 반영**: 여전히 adb 무선 디버깅 기기 미연결 — 설치 미완(기기 연결 후
-  `adb push` → `pm install -r` → `am start --display 2`).
+- **폰 반영(2026-12-23, 무선 디버깅 연결 후)**: `adb push` → `pm install -r`
+  `Success`(lastUpdateTime 07:57:31), `am start --display 2` 기동(pid 20518),
+  서버 로그(`files/jk_srv.err.log`) 폰트/모델 초기화 확인. `/talk`로 6개 앱
+  (iconedit·occ·jango·vector·recog·pcx) 모두 Launch `{"ok":true}` 확인,
+  `/shot` 캡처로 아이콘 편집기·OCC·JANGO·PCX 화면과 작업표시줄 6개 창 버튼
+  (한글 라벨·아이콘) 렌더 확인. PCX 빈 상태 모달 입력 자동 포커스 확인.
