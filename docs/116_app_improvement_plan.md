@@ -401,3 +401,9 @@ Focus(리모컨): 2px 링, 방향키 이동, Enter=활성
 - **폰 실기기 확인(release_26)**: 무선 디버깅 연결 후 설치·기동, `/talk`로
   6개 앱 전부 실행 성공(`ok:true`), `/shot`로 아이콘 편집기·OCC·JANGO·PCX
   화면 및 작업표시줄 6창 라벨/아이콘 렌더 확인(docs/127 §19).
+- **데이터 계층 분리(release_27)**: JANGO/OCC 모듈이 더 이상 레거시 UI
+  소스(`Equip24App`/`EquipApp`/`InsaApp`/`OccUI`)를 링크하지 않도록 매니저를
+  `Equip24Data.cpp`·`EquipData.cpp`·`InsaData.cpp`·`OccData.cpp`로 분리했다.
+  단일 프로세스 `jkdesktop`은 레거시 UI + 공용 데이터 TU를 함께 링크한다.
+  전체 PC 빌드 RC=0, 셀프테스트 1,208 PASS 0 failure, release_27 폰 설치·
+  JANGO/OCC 실행 확인(docs/127 §20).

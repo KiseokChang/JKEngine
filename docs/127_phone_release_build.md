@@ -317,3 +317,18 @@ CMAKE_BUILD_PARALLEL_LEVEL=1 \
   (iconedit·occ·jango·vector·recog·pcx) 모두 Launch `{"ok":true}` 확인,
   `/shot` 캡처로 아이콘 편집기·OCC·JANGO·PCX 화면과 작업표시줄 6개 창 버튼
   (한글 라벨·아이콘) 렌더 확인. PCX 빈 상태 모달 입력 자동 포커스 확인.
+
+## 20. 2026-12-23 — release_27 (JANGO/OCC 데이터 계층 분리분)
+
+- **빌드**: `assembleRelease` **5m50s SUCCESS** — `app-release.apk`
+  **61,908,553B**(release_26 대비 약 70KB 감소), SHA-256
+  `9354ea22…6ee1c82b`, `classes.dex` `BUILD_SHA=6f974bff`.
+- **포함**: JANGO/OCC 모듈에서 레거시 UI 소스 제거 — 데이터 매니저를
+  `Equip24Data.cpp`·`EquipData.cpp`·`InsaData.cpp`·`OccData.cpp`로 분리하고
+  ImGui 모듈은 데이터 TU만 링크. APK 내 `libjkapp_jango.so` 171,688B·
+  `libjkapp_occ.so` 128,144B로 축소.
+- **폰 반영**: 무선 adb 연결 상태에서 `pm install -r` Success, 기동 후
+  `/talk`로 JANGO·OCC 실행 `{"ok":true}`, `/shot`에서 두 창(한글 UI·지도)
+  및 작업표시줄 라벨 렌더 확인.
+- **PC 게이트**: 전체 `cmake --build engine/build -j3` RC=0(213/213),
+  셀프테스트 **1,208 PASS 0 failure**.
