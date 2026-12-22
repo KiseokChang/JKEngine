@@ -398,3 +398,15 @@ docs/114(세션 정산).
   요청자로 `send_input` → `modal_blocked`, 대화상자 취소 클릭 후 요청자 입력
   복원 확인. 폰 release_18에서 메모 창 하단 입력·버튼 표시와 최대화 렌더 정상
   확인(새 메모 창 최대화/복원 반복 및 기존 창 배경-only 상태 관찰 기록).
+
+### 6.3 공용 대화상자 적용 확장 — 에이전트 관리자 (2026-12-23)
+
+- 에이전트 관리자의 파괴적 조작 2단 버튼 확인(5초)을 서버 소유
+  `system_dialog`로 대체: 권한 탭의 allow/ask/deny 변경(`DialogPerm`, arg
+  `tool|decision`)과 신뢰 탭의 [해지](`DialogRevoke`, arg fingerprint).
+  선택 0일 때만 `permission_set`/`trust_revoke` 전송, 취소/오류는 상태줄 표기.
+- `probe_agent_maximize.ps1`·`probe_desktop_resize.ps1` 마감(한국어 창 제목
+  이후 id·기하 독립 파싱, 새 버튼 중심 `w-56,20`, taskbar 예약 56px,
+  launch_app 중복 포커스 계약 반영해 두 번째 앱 notes, re-fullscreened 로그
+  정규식) — 둘 다 PASS. classic/light 테마 타이틀 밴드 대비 캡처 확인.
+- 셀프테스트 1,208 PASS 0 failure.

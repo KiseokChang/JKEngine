@@ -97,6 +97,26 @@ void ClientAgentMgrApp::SendQuery(const char* tool, const std::string& args,
     pending_.emplace_back(id, PendingQuery{ kind, arg });
 }
 
+void ClientAgentMgrApp::ConfirmAction(const std::string& title,
+                                      const std::string& message,
+                                      const std::string& okLabel, Query kind,
+                                      const std::string& arg) {
+    jk::client::JKClientSurface* surface = Surface();
+    if (!surface || !surface->IsConnected()) {
+        status_ = koreanFont_ ? "[!] 서버에 연결되어 있지 않습니다"
+                              : "[!] not connected";
+        return;
+    }
+    const uint32_t qid = nextQueryId_++;
+    const std::string buttons = "[\"" + EscapeJson(okLabel) + "\",\"" +
+                                (koreanFont_ ? "취소" : "Cancel") + "\"]";
+    if (!surface->SendSystemDialogAsync(qid, title, message, buttons)) {
+        status_ = "[!] send failed";
+        return;
+    }
+    pending_.emplace_back(qid, PendingQuery{ kind, arg });
+}
+
 void ClientAgentMgrApp::Refresh(int tab) {
     switch (tab) {
         case 0: SendQuery("agent_permissions", "{}", Query::Perms); break;
@@ -131,23 +151,26 @@ void ClientAgentMgrApp::PollReplies() {
     jk::client::AgentReply reply;
     while (surface->PollAgentReply(reply)) {
         Query kind = Query::Perms;
+        std::string arg;
         bool found = false;
         for (auto it = pending_.begin(); it != pending_.end(); ++it) {
             if (it->first == reply.queryId) {
                 kind = it->second.kind;
+                arg = it->second.arg;
                 pending_.erase(it);
                 found = true;
                 break;
             }
         }
         if (found) {
-            ApplyReply(kind, reply.json);
+            ApplyReply(kind, reply.json, arg);
             frameDirty_ = true;   // #89 T2 — 수령한 응답 = 이번 틱 내용 변화
         }
     }
 }
 
-void ClientAgentMgrApp::ApplyReply(Query kind, const std::string& json) {
+void ClientAgentMgrApp::ApplyReply(Query kind, const std::string& json,
+                                   const std::string& arg) {
     jk::agent::AgentJson r(json);
     switch (kind) {
         case Query::Perms: {
@@ -275,6 +298,38 @@ void ClientAgentMgrApp::ApplyReply(Query kind, const std::string& json) {
                 status_ = "[!] " + json;
             }
             break;
+        case Query::DialogPerm:
+        case Query::DialogRevoke: {
+            // [2026-12-22 docs/131 R1] 서버 소유 시스템 대화상자 회신.
+            if (!r.ok()) {
+                status_ = "[!] " + json;
+                break;
+            }
+            int choice = -1;
+            r.GetInt("choice", choice);
+            if (choice != 0) {
+                status_ = koreanFont_ ? "취소했습니다" : "cancelled";
+                break;
+            }
+            if (kind == Query::DialogPerm) {
+                const size_t sep = arg.find('|');
+                if (sep == std::string::npos) break;
+                const std::string tool = arg.substr(0, sep);
+                const std::string dec = arg.substr(sep + 1);
+                pendingPerm_ = tool + " -> " + dec + " " +
+                               (koreanFont_ ? "(승인 대기)" : "(await)");
+                SendQuery("permission_set",
+                          std::string("{\"tool\":\"") + EscapeJson(tool) +
+                              "\",\"decision\":\"" + dec + "\"}",
+                          Query::PermissionSet, tool);
+            } else {
+                SendQuery("trust_revoke",
+                          std::string("{\"fingerprint\":\"") +
+                              EscapeJson(arg) + "\"}",
+                          Query::TrustRevoke);
+            }
+            break;
+        }
     }
 }
 
@@ -386,27 +441,16 @@ void ClientAgentMgrApp::BuildPermissionsTab() {
                     if (row.effective == kDec[d]) continue;
                     ImGui::PushID((row.tool + kDec[d]).c_str());
                     if (ImGui::SmallButton(kDec[d])) {
-                        // [2026-11-25 감사] 파괴적 조작 2단계 확인 — 같은 버튼을
-                        // 5초 내 재클릭해야 실행(권한 변경은 되돌리기 어렵다).
-                        const std::string ck = "perm:" + row.tool + kDec[d];
-                        const uint64_t nowMs = static_cast<uint64_t>(SDL_GetTicks());
-                        if (confirmKey_ != ck || nowMs > confirmUntilMs_) {
-                            confirmKey_ = ck;
-                            confirmUntilMs_ = nowMs + 5000;
-                            pendingPerm_ = row.tool + " → " + kDec[d] +
-                                           (koreanFont_ ? "  (한 번 더 누르면 적용)"
-                                                        : "  (click again)");
-                            frameDirty_ = true;
-                            continue;
-                        }
-                        confirmKey_.clear();
-                        pendingPerm_ = row.tool + " -> " + kDec[d] + " " +
-                                      (koreanFont_ ? "(승인 대기)" : "(await)");
-                        SendQuery("permission_set",
-                                  std::string("{\"tool\":\"") +
-                                      EscapeJson(row.tool) +
-                                      "\",\"decision\":\"" + kDec[d] + "\"}",
-                                  Query::PermissionSet, row.tool);
+                        // [2026-12-22 docs/131 R1] 파괴적 조작 확인 = 서버 소유
+                        // 시스템 대화상자(2단 버튼 확인 대체).
+                        ConfirmAction(
+                            koreanFont_ ? "권한 변경 확인" : "Confirm permission",
+                            koreanFont_
+                                ? (row.tool + " 권한을 " + kDec[d] +
+                                   "로 변경할까요?")
+                                : (row.tool + " -> " + kDec[d] + " ?"),
+                            koreanFont_ ? "변경" : "Change", Query::DialogPerm,
+                            row.tool + "|" + kDec[d]);
                     }
                     ImGui::PopID();
                     ImGui::SameLine();
@@ -482,20 +526,15 @@ void ClientAgentMgrApp::BuildTrustTab() {
             ImGui::PushID(("rv" + row.shortFp).c_str());
             if (ImGui::SmallButton(koreanFont_ ? "해지" : "revoke") &&
                 !row.fp.empty()) {
-                // [2026-11-25 감사] 2단계 확인(5초).
-                const std::string ck = "trust:" + row.fp;
-                const uint64_t nowMs = static_cast<uint64_t>(SDL_GetTicks());
-                if (confirmKey_ != ck || nowMs > confirmUntilMs_) {
-                    confirmKey_ = ck;
-                    confirmUntilMs_ = nowMs + 5000;
-                    frameDirty_ = true;
-                    continue;
-                }
-                confirmKey_.clear();
-                SendQuery("trust_revoke",
-                          std::string("{\"fingerprint\":\"") + row.fp +
-                              "\"}",
-                          Query::TrustRevoke);
+                // [2026-12-22 docs/131 R1] 해지 확인 = 서버 시스템 대화상자.
+                ConfirmAction(
+                    koreanFont_ ? "신뢰 해지 확인" : "Revoke trust",
+                    (koreanFont_ ? (row.name + " 신뢰를 해지할까요?\n" +
+                                    row.shortFp)
+                                 : (row.name + " revoke trust?\n" +
+                                    row.shortFp)),
+                    koreanFont_ ? "해지" : "Revoke", Query::DialogRevoke,
+                    row.fp);
             }
             ImGui::PopID();
         }
