@@ -62,7 +62,7 @@ function Get-DesktopSizeLines {
     # far. Redirected logs can read STALE (memory: re-read before concluding
     # an event was lost) - the caller re-reads after extra sleeps if needed.
     return (Get-Content $srvLog -ErrorAction SilentlyContinue |
-        Select-String -Pattern 'desktop size changed to (\d+)x(\d+) \(re-maximized (\d+) layer')
+        Select-String -Pattern 'desktop size changed to (\d+)x(\d+) \(re-maximized (\d+)')
 }
 function Get-LastDesktopSize {
     # Last [w,h,maxN] from the log (or $null). Two-pass with a sleep: the
@@ -71,7 +71,7 @@ function Get-LastDesktopSize {
         $lines = Get-DesktopSizeLines
         if ($lines) {
             $last = $lines | Select-Object -Last 1
-            if ($last.Line -match 'desktop size changed to (\d+)x(\d+) \(re-maximized (\d+) layer') {
+            if ($last.Line -match 'desktop size changed to (\d+)x(\d+) \(re-maximized (\d+)') {
                 return @([int]$Matches[1], [int]$Matches[2], [int]$Matches[3])
             }
         }
@@ -103,20 +103,27 @@ function Get-AllWindows {
     $r = Invoke-Mcp '{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"list_windows","arguments":{}}}'
     $script:lastList = $r
     $out = @()
-    foreach ($m in [regex]::Matches($r, '\\"id\\":(\d+),\\"title\\":\\"([^"\\]*)\\",\\"pid\\":(\d+),' +
-                                   '\\"x\\":(-?\d+),\\"y\\":(-?\d+),\\"w\\":(\d+),\\"h\\":(\d+)')) {
+    # [2026-12-22] 제목 필드는 인코딩에서 깨질 수 있어(한국어 표시명) 통째로
+    # 매칭하지 않고 id 와 pid/기하만 판독한다(오브젝트 경계 [^}], 제목 통과).
+    foreach ($idM in [regex]::Matches($r, '\\"id\\":(\d+),')) {
+        $tail = $r.Substring($idM.Index, [Math]::Min(512, $r.Length - $idM.Index))
+        $pidM = [regex]::Match($tail, '\\"pid\\":(\d+),\\"x\\":(-?\d+),\\"y\\":(-?\d+),' +
+                                      '\\"w\\":(\d+),\\"h\\":(\d+)')
+        if (-not $pidM.Success) { continue }
         $out += [pscustomobject]@{
-            id = [int]$m.Groups[1].Value; title = $m.Groups[2].Value
-            pid = [int]$m.Groups[3].Value; x = [int]$m.Groups[4].Value
-            y = [int]$m.Groups[5].Value;   w = [int]$m.Groups[6].Value
-            h = [int]$m.Groups[7].Value
+            id = [int]$idM.Groups[1].Value; title = 'window'
+            pid = [int]$pidM.Groups[1].Value; x = [int]$pidM.Groups[2].Value
+            y = [int]$pidM.Groups[3].Value;   w = [int]$pidM.Groups[4].Value
+            h = [int]$pidM.Groups[5].Value
         }
     }
     return $out
 }
 function Get-MineByExclude([int]$excludeId) {
     # The minesweeper window whose id is NOT excludeId (0 = any).
-    return (Get-AllWindows | Where-Object { $_.title -match 'Mine' -and $_.id -ne $excludeId } |
+    # [2026-12-22] 한국어 표시명(지뢰찾기) 이후 — 제외 id 로만 고른다(probe 서버
+    # 안에서 지뢰찾기만 추가 스폰되는 계약, list_windows 는 셸을 뺀다).
+    return (Get-AllWindows | Where-Object { $_.id -ne $excludeId } |
         Select-Object -First 1)
 }
 
@@ -292,7 +299,9 @@ if ($ok) {
 # re-dock is what made that area available again).
 if ($ok) {
     $dsz = Get-LastDesktopSize
-    [void](Invoke-Mcp '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"launch_app","arguments":{"app":"minesweeper"}}}')
+    # [2026-12-22] launch_app 중복 창 = 기존 창 포커스(8e27143c 계약)라 같은 앱
+    # 재호출로는 두 번째 창이 안 생긴다 — 다른 앱(notes)을 스폰한다.
+    [void](Invoke-Mcp '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"launch_app","arguments":{"app":"notes"}}}')
     Start-Sleep -Seconds 3
     $mineB = Get-MineByExclude $mineA.id
     $fits = ($mineB -ne $null -and $dsz -ne $null -and
@@ -329,7 +338,7 @@ if ($ok) {
         $im = [regex]::Match($line.Value, '"id\\?":\s*(\d+)')
         if ($im.Success) { $evId = [int]$im.Groups[1].Value }
     }
-    $workW = $dsz[0]; $workH = $dsz[1] - 40
+    $workW = $dsz[0]; $workH = $dsz[1] - 56
     $rectOk = ($bMax -ne $null -and $bMax.x -eq 0 -and $bMax.y -eq 0 -and
                $bMax.w -eq $workW -and $bMax.h -eq $workH)
     if ($nMax -eq 1 -and $evId -eq $mineB.id -and $rectOk -and $workW -gt 1280) {
@@ -360,7 +369,7 @@ if ($ok) {
     $nRes = ([regex]::Matches($evB, 'window\.restored')).Count
     $bBack = Get-MineByExclude $mineA.id
     $rectOk = ($bBack -ne $null -and $bBack.x -eq 0 -and $bBack.y -eq 0 -and
-               $bBack.w -eq 1280 -and $bBack.h -eq 680)
+               $bBack.w -eq 1280 -and $bBack.h -eq (720 - 56))
     $dsz = Get-LastDesktopSize
     $logOk = ($dsz -ne $null -and $dsz[0] -eq 1280 -and $dsz[1] -eq 720 -and $dsz[2] -ge 1)
     if ($nMax -eq 0 -and $nRes -eq 0 -and $rectOk -and $logOk) {
@@ -368,7 +377,7 @@ if ($ok) {
             $dsz[0], $dsz[1], $dsz[2], $bBack.w, $bBack.h)
     } else {
         $ok = $false
-        Write-Host ("os-restore-remaximize: FAIL (maximized={0}, restored={1}, rect={2} want 1280x680@0,0, log={3}, events={4})" -f
+        Write-Host ("os-restore-remaximize: FAIL (maximized={0}, restored={1}, rect={2} want 1280x664@0,0, log={3}, events={4})" -f
             $nMax, $nRes, $bBack, ($dsz -join 'x'), $evB)
     }
 }

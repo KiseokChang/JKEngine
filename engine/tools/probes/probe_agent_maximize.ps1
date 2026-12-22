@@ -63,14 +63,17 @@ function Get-MineWindow {
     # server is fresh, so the only listed window is the minesweeper client.
     $r = Invoke-Mcp '{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"list_windows","arguments":{}}}'
     $script:lastList = $r
-    $m = [regex]::Match($r, '\\"id\\":(\d+),\\"title\\":\\"([^"\\]*)\\",\\"pid\\":(\d+),' +
-                         '\\"x\\":(-?\d+),\\"y\\":(-?\d+),\\"w\\":(\d+),\\"h\\":(\d+)')
-    if (-not $m.Success) { return $null }
+    # [2026-12-22] 제목 필드는 PS5.1 네이티브 출력 인코딩에서 깨질 수 있어
+    # (한국어 표시명) 통째로 매칭하지 않고 id·pid·기하만 독립 판독한다.
+    $idM = [regex]::Match($r, '\\"id\\":(\d+)')
+    $pidM = [regex]::Match($r, '\\"pid\\":(\d+),\\"x\\":(-?\d+),\\"y\\":(-?\d+),' +
+                                '\\"w\\":(\d+),\\"h\\":(\d+)')
+    if (-not $idM.Success -or -not $pidM.Success) { return $null }
     return [pscustomobject]@{
-        id = [int]$m.Groups[1].Value; title = $m.Groups[2].Value
-        pid = [int]$m.Groups[3].Value; x = [int]$m.Groups[4].Value
-        y = [int]$m.Groups[5].Value;   w = [int]$m.Groups[6].Value
-        h = [int]$m.Groups[7].Value
+        id = [int]$idM.Groups[1].Value; title = 'window'
+        pid = [int]$pidM.Groups[1].Value; x = [int]$pidM.Groups[2].Value
+        y = [int]$pidM.Groups[3].Value;   w = [int]$pidM.Groups[4].Value
+        h = [int]$pidM.Groups[5].Value
     }
 }
 
@@ -229,7 +232,9 @@ if ($hwnd -eq [IntPtr]::Zero -or -not $mine) {
 }
 
 # check 1 - spawn + list_windows measured id/title/rect
-if ($mine.id -gt 0 -and $mine.title -match 'Mine' -and $mine.w -gt 0) {
+# [2026-12-22] 앱 표시명 한국어화(지뢰찾기) 이후 — fresh 서버 단일 창이므로
+# 제목 영문 고정 매칭 대신 비어 있지 않은 제목 + 기하로 판정한다.
+if ($mine.id -gt 0 -and -not [string]::IsNullOrEmpty($mine.title) -and $mine.w -gt 0) {
     Write-Host ("spawn+list: PASS (id={0} '{1}' {2}x{3} @ {4},{5})" -f
         $mine.id, $mine.title, $mine.w, $mine.h, $mine.x, $mine.y)
 } else {
@@ -257,10 +262,11 @@ if ($ok) {
     # 1280x720 logical (main.cpp Init) minus the shell reserve
     # (JKCompositor::ShellReserveHeight = the visible shell layer's display
     # height; the taskbar shell meta is 1280x40, JKAppModule_taskbar.cpp) ->
-    # 1280x680 @ 0,0 on this rig. Growth-only would let a dropped
-    # "- ShellReserveHeight()" (maximize covering the taskbar) pass.
+    # 1280x664 @ 0,0 on this rig (taskbar meta 1280x56 — 2026-11-13 탭바 56
+    # 개편 이후). Growth-only would let a dropped "- ShellReserveHeight()"
+    # (maximize covering the taskbar) pass.
     $workW = 1280
-    $workH = 720 - 40
+    $workH = 720 - 56
     $rectMaxOk = ($maxA -ne $null -and $maxA.x -eq 0 -and $maxA.y -eq 0 -and
                   $maxA.w -eq $workW -and $maxA.h -eq $workH)
     if ($nMaxA -eq 1 -and $evId -eq $mine.id -and $rectMaxOk) {

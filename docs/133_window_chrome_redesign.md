@@ -60,3 +60,18 @@
   실패) → `OneUISansKR-VF.ttf`(한글 cmap 보유) → 플랫폼 기본 → SECCJK(정적이지만
   cmap 공백). 보조 체인 기본은 `DroidSans.ttf`(ASCII 보충).
 - PC 캡처에서 "메모" 정상 표시 확인(release_22 폰 실측 대기).
+
+## 5. 마감 검증 (2026-12-22/23)
+
+- **폰 release_23(`001dfa47`)**: 제목 "메모" 정상(깨짐·누락 없음), 밴드 48px·
+  버튼 40px [최소화][최대화][닫기]. `input mouse` 탭으로 최소화→작업표시줄 복원→
+  최대화(1920x1024) 실동작, 최대화 캡처 정상.
+- **프로브 재실행(PASS)**:
+  - `probe_agent_maximize.ps1`: spawn+list / button-maximize(1280x664) /
+    button-restore / dblclick-maximize / dblclick-restore / minimize 전부 PASS.
+    (한국어 표시명 이후 제목 매칭을 id·기하 독립 판독으로, taskbar 예약 56px 반영.)
+  - `probe_desktop_resize.ps1`: os-maximize+log(1536x793) / spawn-while-maximized
+    (두 번째 앱은 launch_app 중복 포커스 계약 때문에 notes 사용, 760x520 inside) /
+    app-maximize-on-big-desktop(1536x737) / os-restore-remaximize(1280x664, 무이벤트)
+    전부 PASS. re-maximized 로그 정규식은 re-fullscreened 추가 형식 수용.
+- 셀프테스트 1,208 PASS 0 failure.
