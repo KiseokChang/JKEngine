@@ -271,3 +271,13 @@ CMAKE_BUILD_PARALLEL_LEVEL=1 \
   - `input mouse -d 2 tap`으로 최소화(1458,186) → list_windows minimized:true →
     작업표시줄 복원 → minimized:false, 최대화(1502,186) → 1920x1024 실동작 확인.
   - 최대화 캡처에서도 타이틀 "메모"·[최소화][최대화/복원][닫기] 정상 렌더.
+
+## 17. 2026-12-23 — release_24 (에이전트 관리자 공용 대화상자 적용분)
+
+- **빌드**: `assembleRelease` 4m48s SUCCESS — `app-release.apk` **61,923,337B**,
+  `BUILD_SHA=c41cdad7`. 포함: 에이전트 관리자 권한 변경·신뢰 해지 확인을 서버
+  소유 `system_dialog`로 대체(docs/131 §6.3), 타이틀 바 재설계·제목 글자 수형·
+  한글 IME 수형 포함.
+- **설치**: `/data/local/tmp` push(38.4s)·`pm install -r` Success →
+  `am start --display 2` 기동. (폰 화면 실측은 release_23 타이틀 바 검증 승계;
+  release_24 차이는 AgentMgr 대화상자뿐.)
