@@ -254,3 +254,20 @@ CMAKE_BUILD_PARALLEL_LEVEL=1 \
 - **설치·실기기**: `/data/local/tmp` push·`pm install -r` Success →
   `am start --display 2` → logcat `BUILD_SHA=819412e7`, `/talk "메모 열어줘"`
   실행·`/shot` 정상. 셀프테스트 **1,207 PASS** 0 failure(rebind-3/4 포함).
+
+## 16. 2026-12-22 — release_20..23 (타이틀 바 재설계·제목 글자 수형)
+
+- **release_20**(`b211c1e9`): 타이틀 바 재설계(밴드 40/터치 48·버튼 32/40·최소화
+  추가·서버 공통 크롬·창 제목) 1차 빌드 — 폰에서 제목이 "왼뺨"처럼 깨짐 확인.
+- **release_21/22**(`babef781`/`b6dd0238` 코드 `e6b26dec`): 서버 텍스트를 Unicode
+  코드포인트 직접(`DrawUnicodeGlyph`)으로 바꿔 PC 에서는 "메모" 정상, 폰은
+  제목이 아예 안 보임 — `ResolveDesktopFontPath`가 Android 에서 SECCJK
+  (파일은 열리지만 cmap 공백)를 골라 Init은 성공하나 글리프가 0.
+- **release_23**(`001dfa47`): Android 서버 텍스트 폰트 후보 순서를 명시 설정 →
+  OneUISansKR-VF(한글 cmap) → 플랫폼 기본/SECCJK로 고치고 DroidSans를 ASCII
+  보조 체인으로. `app-release.apk` **61,921,077B**, `BUILD_SHA=001dfa47`,
+  `pm install -r` Success·`am start --display 2`. 폰 `/shot` 실측:
+  - 메모 창 타이틀 제목 "메모" 정상 표시(밴드 48px·버튼 40px).
+  - `input mouse -d 2 tap`으로 최소화(1458,186) → list_windows minimized:true →
+    작업표시줄 복원 → minimized:false, 최대화(1502,186) → 1920x1024 실동작 확인.
+  - 최대화 캡처에서도 타이틀 "메모"·[최소화][최대화/복원][닫기] 정상 렌더.
