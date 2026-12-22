@@ -18,7 +18,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -207,7 +206,6 @@ public:
     float panStartX = 0.0f, panStartY = 0.0f;
 
     bool openDialogRequested = false;
-    bool openDialogOpen = false;
     char pathInput[512] = "";
     bool startupDialogShown = false;
 
@@ -364,7 +362,12 @@ void ClientPcxApp::Impl::BuildUi(float w, float h, SDL_Renderer* renderer) {
 
     const float openW = jk::text::ScaleUiPxF(88.0f);
     float bx = margin;
-    if (accentButton("열기", bx, openW)) openDialogRequested = true;
+    if (accentButton("열기", bx, openW)) {
+        if (!path_.empty()) {
+            std::snprintf(pathInput, sizeof(pathInput), "%s", path_.c_str());
+        }
+        openDialogRequested = true;
+    }
     bx += openW + gap;
 
     // 파일명/정보 칩.
@@ -548,7 +551,6 @@ void ClientPcxApp::Impl::BuildUi(float w, float h, SDL_Renderer* renderer) {
     if (openDialogRequested) {
         ImGui::OpenPopup("##openimg");
         openDialogRequested = false;
-        openDialogOpen = true;
     }
     const float popW = std::min(w - margin * 2.0f,
                                 jk::text::ScaleUiPxF(560.0f));
@@ -559,8 +561,11 @@ void ClientPcxApp::Impl::BuildUi(float w, float h, SDL_Renderer* renderer) {
         ImGui::TextUnformatted("이미지 열기");
         ImGui::Separator();
         ImGui::TextUnformatted("파일 경로");
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         ImGui::SetNextItemWidth(popW - jk::text::ScaleUiPxF(32.0f));
-        ImGui::InputText("##path", pathInput, sizeof(pathInput));
+        const bool enterOpen = ImGui::InputText(
+            "##path", pathInput, sizeof(pathInput),
+            ImGuiInputTextFlags_EnterReturnsTrue);
         ui::SecondaryText("PCX · PNG · JPG · BMP");
         if (statusKind_ == ui::BannerKind::Err && !status_.empty()) {
             ImGui::Spacing();
@@ -568,18 +573,16 @@ void ClientPcxApp::Impl::BuildUi(float w, float h, SDL_Renderer* renderer) {
         }
         ImGui::Spacing();
         const float bw2 = jk::text::ScaleUiPxF(120.0f);
-        if (ImGui::Button("열기", ImVec2(bw2, rowH))) {
-            const std::string p(pathInput);
-            OpenPath(p);
+        auto tryOpen = [&]() {
+            OpenPath(std::string(pathInput));
             if (!status_.empty() && statusKind_ != ui::BannerKind::Err) {
                 ImGui::CloseCurrentPopup();
-                openDialogOpen = false;
             }
-        }
+        };
+        if (ImGui::Button("열기", ImVec2(bw2, rowH)) || enterOpen) tryOpen();
         ImGui::SameLine();
         if (ImGui::Button("취소", ImVec2(bw2, rowH))) {
             ImGui::CloseCurrentPopup();
-            openDialogOpen = false;
         }
         ImGui::EndPopup();
     }

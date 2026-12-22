@@ -833,7 +833,7 @@ void ClientJangoApp::Impl::BuildUi(float w, float h) {
     const float popW = std::min(w - margin * 2.0f,
                                 jk::text::ScaleUiPxF(480.0f));
     ImGui::SetNextWindowSize(ImVec2(popW, 0.0f));
-    auto beginModal = [&](const char* id, bool autoOpen) -> bool {
+    auto beginModal = [&](const char* id) -> bool {
         if (modalRequested) {
             ImGui::OpenPopup(id);
             modalRequested = false;
@@ -862,7 +862,7 @@ void ClientJangoApp::Impl::BuildUi(float w, float h) {
     };
 
     // 2.4G form
-    if (modal == MM24Form && beginModal("##m24form", true)) {
+    if (modal == MM24Form && beginModal("##m24form")) {
         ImGui::TextUnformatted(formModify ? "2.4G 장비 수정" : "2.4G 장비 추가");
         ImGui::Separator();
         formRow("장비 명칭", [&]() {
@@ -904,7 +904,7 @@ void ClientJangoApp::Impl::BuildUi(float w, float h) {
     }
 
     // Bomb form
-    if (modal == MBombForm && beginModal("##mbombform", true)) {
+    if (modal == MBombForm && beginModal("##mbombform")) {
         ImGui::TextUnformatted(formModify ? "장비 재고 수정" : "장비 재고 추가");
         ImGui::Separator();
         formRow("탄약 종류", [&]() {
@@ -935,7 +935,7 @@ void ClientJangoApp::Impl::BuildUi(float w, float h) {
     }
 
     // Insa form
-    if (modal == MInsaForm && beginModal("##minsaform", true)) {
+    if (modal == MInsaForm && beginModal("##minsaform")) {
         ImGui::TextUnformatted(formModify ? "인사 정보 수정" : "인사 정보 추가");
         ImGui::Separator();
         formRow("성명", [&]() { ImGui::InputText("##iname", fName, sizeof(fName)); });
@@ -964,17 +964,17 @@ void ClientJangoApp::Impl::BuildUi(float w, float h) {
     }
 
     // Password
-    if (modal == MPassword && beginModal("##mpass", true)) {
+    if (modal == MPassword && beginModal("##mpass")) {
         ImGui::TextUnformatted("인사 관리 잠금 해제");
         ImGui::Separator();
         ImGui::TextUnformatted("비밀번호를 입력하세요");
         ImGui::SetNextItemWidth(popW - jk::text::ScaleUiPxF(32.0f));
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-        ImGui::InputText("##pass", fPassword, sizeof(fPassword),
-                         ImGuiInputTextFlags_Password |
-                             ImGuiInputTextFlags_EnterReturnsTrue);
+        const bool enterPass = ImGui::InputText(
+            "##pass", fPassword, sizeof(fPassword),
+            ImGuiInputTextFlags_Password | ImGuiInputTextFlags_EnterReturnsTrue);
         ImGui::Spacing();
-        modalButtons("확인", 1, [&]() {
+        auto submitPass = [&]() {
             if (BufStr(fPassword) == kStubPassword) {
                 insaUnlocked = true;
                 screen = Insa;
@@ -985,7 +985,9 @@ void ClientJangoApp::Impl::BuildUi(float w, float h) {
                 fPassword[0] = '\0';
                 ShowMessage("Error", "Incorrect password.");
             }
-        });
+        };
+        if (enterPass) submitPass();
+        modalButtons("확인", 1, submitPass);
         if (modal != MPassword) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     } else if (modal == MPassword) {
@@ -993,15 +995,17 @@ void ClientJangoApp::Impl::BuildUi(float w, float h) {
     }
 
     // Search
-    if (modal == MSearch && beginModal("##msearch", true)) {
+    if (modal == MSearch && beginModal("##msearch")) {
         ImGui::TextUnformatted("인원 검색");
         ImGui::Separator();
         ImGui::TextUnformatted("성명");
         ImGui::SetNextItemWidth(popW - jk::text::ScaleUiPxF(32.0f));
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-        ImGui::InputText("##fsearch", fSearch, sizeof(fSearch));
+        const bool enterSearch = ImGui::InputText(
+            "##fsearch", fSearch, sizeof(fSearch),
+            ImGuiInputTextFlags_EnterReturnsTrue);
         ImGui::Spacing();
-        modalButtons("검색", 1, [&]() {
+        auto submitSearch = [&]() {
             const int idx = persons.FindIndexByName(BufStr(fSearch));
             if (idx < 0) {
                 modal = MNone;
@@ -1013,7 +1017,9 @@ void ClientJangoApp::Impl::BuildUi(float w, float h) {
                 SetStatus(std::string("선택: ") + BufStr(fSearch),
                           ui::BannerKind::Info);
             }
-        });
+        };
+        if (enterSearch) submitSearch();
+        modalButtons("검색", 1, submitSearch);
         if (modal != MSearch) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     } else if (modal == MSearch) {
@@ -1021,7 +1027,7 @@ void ClientJangoApp::Impl::BuildUi(float w, float h) {
     }
 
     // Unit change
-    if (modal == MUnit && beginModal("##munit", true)) {
+    if (modal == MUnit && beginModal("##munit")) {
         ImGui::TextUnformatted("부대 변경");
         ImGui::Separator();
         for (const char* u : kUnits) {
@@ -1041,7 +1047,7 @@ void ClientJangoApp::Impl::BuildUi(float w, float h) {
     }
 
     // File select
-    if (modal == MFile && beginModal("##mfile", true)) {
+    if (modal == MFile && beginModal("##mfile")) {
         ImGui::TextUnformatted("파일 선택");
         ImGui::Separator();
         ImGui::TextUnformatted("경로");
@@ -1063,7 +1069,7 @@ void ClientJangoApp::Impl::BuildUi(float w, float h) {
     auto genericModal = [&](const char* id, Modal match, const char* title,
                             const std::string& body, const char* okLabel,
                             int okKind, const std::function<void()>& onOk) {
-        if (modal == match && beginModal(id, true)) {
+        if (modal == match && beginModal(id)) {
             ImGui::TextUnformatted(title);
             ImGui::Separator();
             ImGui::TextUnformatted(body.c_str());

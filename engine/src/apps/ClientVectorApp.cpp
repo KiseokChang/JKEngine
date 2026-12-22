@@ -189,13 +189,30 @@ void ClientVectorApp::Impl::BuildUi(float w, float h) {
                              static_cast<int>(canvasY),
                              static_cast<int>(canvasW),
                              static_cast<int>(canvasH) };
-    if (!initialized || lastCanvasX != canvasX || lastCanvasY != canvasY ||
-        lastCanvasW != canvasW || lastCanvasH != canvasH) {
+    if (!initialized) {
         lastCanvasX = canvasX;
         lastCanvasY = canvasY;
         lastCanvasW = canvasW;
         lastCanvasH = canvasH;
         Reset(canvasRect);
+    } else if (lastCanvasX != canvasX || lastCanvasY != canvasY ||
+               lastCanvasW != canvasW || lastCanvasH != canvasH) {
+        // 리사이즈 중 제어점의 상대 위치를 보존한다(편집 내용 소실 방지).
+        const float oldW = std::max(1.0f, lastCanvasW);
+        const float oldH = std::max(1.0f, lastCanvasH);
+        for (int i = 0; i < 4; ++i) {
+            for (int j = 0; j < 4; ++j) {
+                const float fx = (ctrl[i][j].x - lastCanvasX) / oldW;
+                const float fy = (ctrl[i][j].y - lastCanvasY) / oldH;
+                ctrl[i][j].x = static_cast<int>(canvasX + fx * canvasW);
+                ctrl[i][j].y = static_cast<int>(canvasY + fy * canvasH);
+            }
+        }
+        lastCanvasX = canvasX;
+        lastCanvasY = canvasY;
+        lastCanvasW = canvasW;
+        lastCanvasH = canvasH;
+        frameDirty_ = true;
     }
 
     dl->AddRectFilled(ImVec2(canvasX, canvasY),
