@@ -352,3 +352,17 @@ CMAKE_BUILD_PARALLEL_LEVEL=1 \
 - **폰 반영**: `pm install -r` Success, `/talk`로 vfont·vpres 실행 `{"ok":true}`,
   `/shot`에서 두 창(그리기 캔버스·글리프 "I92Run 장기석"·작업표시줄 V폰트/
   프레젠) 렌더 확인.
+
+## 22. 2026-12-24 — release_31 (서버 제목 자연 자간 수정분)
+
+- **빌드**: `assembleRelease` **5m38s SUCCESS** — `app-release.apk`
+  **61,928,097B**, SHA-256 `f1977ee9…bef8e0165`, `classes.dex`
+  `BUILD_SHA=bebf2a78`.
+- **포함**: 서버 크롬 제목/승인 배너/배지 텍스트를 고정 셀 전진(한글 24px)이
+  아니라 `JKTextAtlas::GlyphAdvance`(폰트 자연 전진×스케일)로 배치 — Android
+  OneUI VF의 em 높이 클램프(실제 전진 ~15px) 때문에 생기던 "아 이 콘  편 집 기"
+  과대 자간 소멸. Windows 제목도 자연 자간으로 정렬.
+- **PC 게이트**: 전체 빌드 RC=0(152 targets incremental), 셀프테스트
+  **1,208 PASS 0 failure**; 캡처에서 "아이콘 편집기" 정상 자간 확인.
+- **폰 반영**: `pm install -r` Success, `/talk`로 아이콘 편집기 실행, `/shot`에서
+  제목 "아이콘 편집기" 자연 자간 렌더 확인.

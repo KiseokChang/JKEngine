@@ -75,3 +75,18 @@
     app-maximize-on-big-desktop(1536x737) / os-restore-remaximize(1280x664, 무이벤트)
     전부 PASS. re-maximized 로그 정규식은 re-fullscreened 추가 형식 수용.
 - 셀프테스트 1,208 PASS 0 failure.
+
+## 6. 제목 자연 자간 수정 (2026-12-24)
+
+- **증상**: 폰 제목이 "아 이 콘  편 집 기"처럼 음절 사이가 벌어짐. PC도 셀
+  전진(16px) 대비 글리프 자연 전진(12px) 차이로 약간 벌어짐.
+- **진원**: 서버 텍스트(`ServerTextWidthPx`/`ServerDrawTextPx`)가 글리프 래스터
+  스케일과 무관하게 셀 폭(`engW`/`hanW`)을 전진으로 사용. OneUI VF는
+  `hanScale=24/860` 뒤 em 높이(1336 units > 24px) 클램프로 실제 전진이
+  ~15.4px로 줄지만 전진은 24px 고정 — 음절당 ~8.6px 공백.
+- **수형**: `JKTextAtlas::GlyphAdvance(cp)` — 1차/보조 폰트 커버리지 선택 후
+  `advance × engScale/hanScale`(클램프 반영) 반올림. 서버 제목/배너/배지
+  텍스트 폭과 커서 전진을 이 값으로 계산(블릿 폭은 셀 폭 유지 — 글리프 비율
+  왜곡 없음). 미장착/미커버는 셀 폭 폴백, 비정상 메트릭은 2셀 상한 가드.
+- **실측**: PC 캡처 "아이콘 편집기" 자연 자간, 셀프테스트 1,208 PASS 0 failure,
+  폰 release_31 캡처 제목 정상.

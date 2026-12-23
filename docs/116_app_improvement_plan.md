@@ -409,3 +409,6 @@ Focus(리모컨): 2px 링, 방향키 이동, Enter=활성
   단일 프로세스 `jkdesktop`은 레거시 UI + 공용 데이터 TU를 함께 링크한다.
   전체 PC 빌드 RC=0, 셀프테스트 1,208 PASS 0 failure, release_27 폰 설치·
   JANGO/OCC 실행 확인(docs/127 §20).
+- **제목 자간 다듬기(2026-12-24)**: 서버 크롬/배너 텍스트 전진을 셀 폭에서
+  `JKTextAtlas::GlyphAdvance`(자연 전진)로 전환 — 폰 "아 이 콘" 과대 자간 소멸
+  (docs/133 §6, release_31).
