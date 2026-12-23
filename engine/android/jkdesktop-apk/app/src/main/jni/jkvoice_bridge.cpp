@@ -705,6 +705,39 @@ extern "C" int JkVideoCommand(const char* cmd) {
     return (int) rc;
 }
 
+extern "C" int JkOpenWithView(const char* uri, const char* mime) {
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    jobject activity = static_cast<jobject>(SDL_AndroidGetActivity());
+    if (!env || !activity) return 0;
+    jclass cls = FetchAppClass(env, activity,
+                               "chang.jkdesktop.ViewLauncher", "[view]");
+    if (!cls) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(activity);
+        return 0;
+    }
+    jmethodID mid = env->GetStaticMethodID(
+        cls, "open",
+        "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)I");
+    if (!mid) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(cls);
+        env->DeleteLocalRef(activity);
+        return 0;
+    }
+    jstring ju = env->NewStringUTF(uri ? uri : "");
+    jstring jm = env->NewStringUTF(mime ? mime : "");
+    const jint rc = env->CallStaticIntMethod(cls, mid, activity, ju, jm);
+    env->ExceptionClear();
+    env->DeleteLocalRef(jm);
+    env->DeleteLocalRef(ju);
+    env->DeleteLocalRef(cls);
+    env->DeleteLocalRef(activity);
+    std::fprintf(stderr, "[jkdesk] view intent -> %s [%s] rc=%d\n",
+                 uri ? uri : "", mime ? mime : "", (int) rc);
+    return (int) rc;
+}
+
 extern "C" int JkPlayVideo(const char* path) {
     JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
     jobject activity = static_cast<jobject>(SDL_AndroidGetActivity());

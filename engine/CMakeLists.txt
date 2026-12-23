@@ -575,19 +575,17 @@ set_target_properties(jkapp_recog PROPERTIES PREFIX "")
 add_library(jkapp_vfont SHARED
     src/apps/JKAppModule_vfont.cpp
     src/apps/ClientVectorFontApp.cpp
-    src/apps/VectorFontApp.cpp
 )
 target_compile_definitions(jkapp_vfont PRIVATE JKAPP_MODULE_BUILD)
-target_link_libraries(jkapp_vfont PRIVATE jkclient)
+target_link_libraries(jkapp_vfont PRIVATE jkclient imgui)
 set_target_properties(jkapp_vfont PROPERTIES PREFIX "")
 
 add_library(jkapp_vpres SHARED
     src/apps/JKAppModule_vpres.cpp
     src/apps/ClientVectorPresApp.cpp
-    src/apps/VectorPresApp.cpp
 )
 target_compile_definitions(jkapp_vpres PRIVATE JKAPP_MODULE_BUILD)
-target_link_libraries(jkapp_vpres PRIVATE jkclient)
+target_link_libraries(jkapp_vpres PRIVATE jkclient imgui)
 set_target_properties(jkapp_vpres PROPERTIES PREFIX "")
 
 # Terminal (ConPTY) module — docs/22. View + client app live in the module;

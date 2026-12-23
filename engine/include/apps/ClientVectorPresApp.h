@@ -2,14 +2,17 @@
 #define APPS_CLIENTVECTORPRESAPP_H
 
 #include <client/JKClientApplication.h>
-#include <JKVectorFont.h>
+#include <JKEvent.h>
+
 #include <memory>
+
+struct SDL_Renderer;
 
 namespace jk {
 
-// Separate-process Vector Presentation client. Reuses the shared
-// PresentWindow (chrome-less, dock-filled under the root window) and pumps
-// the same 500 ms timer the single-process VectorPresApp uses.
+// Separate-process Vector Presentation client.
+// [2026-12-23] 디자인 시스템 ImGui 전환 — 500ms 타이머 회전/색 순환 데모와
+// JKVectorFont 래스터를 ui::ImGuiDrawBackend로 유지한다.
 class ClientVectorPresApp : public JKClientApplication {
 public:
     ClientVectorPresApp();
@@ -17,11 +20,19 @@ public:
 
 protected:
     void OnInit() override;
+    void OnClose() override;
+    void OnThemeChanged() override;
+    void OnDisplayScaleChanged() override;
+    bool PreProcessMessage(const JKEvent& ev) override;
+    bool IsFrameDirty() const override;
+    void OnFrameCommitted() override;
+    void RenderOverlay(SDL_Renderer* renderer, int w, int h) override;
 
 private:
-    std::unique_ptr<JKVectorFont> vfont_;
+    class Impl;
+    std::unique_ptr<Impl> impl_;
 };
 
-} // namespace jk
+}  // namespace jk
 
-#endif // APPS_CLIENTVECTORPRESAPP_H
+#endif  // APPS_CLIENTVECTORPRESAPP_H

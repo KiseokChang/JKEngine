@@ -578,6 +578,51 @@ bool TryPlatformAppOpen(const std::string& uri, const std::string& mime,
             return true;
         }
     }
+    // [2026-12-23 docs/131] generic ACTION_VIEW 브리지 — 이미지·문서·오디오
+    // 등 엔진 핸들러가 없는 view 요청을 플랫폼 기본 앱에 위임한다.
+    if (localPath && !local.empty()) {
+        std::string vtype = mime;
+        if (vtype.empty()) {
+            const size_t vd = local.find_last_of('.');
+            if (vd != std::string::npos) {
+                std::string vext;
+                for (size_t i = vd; i < local.size() && vext.size() < 8; ++i) {
+                    char ch = local[i];
+                    if (ch >= 'A' && ch <= 'Z')
+                        ch = static_cast<char>(ch - 'A' + 'a');
+                    vext += ch;
+                }
+                if (vext == ".png") vtype = "image/png";
+                else if (vext == ".jpg" || vext == ".jpeg") vtype = "image/jpeg";
+                else if (vext == ".gif") vtype = "image/gif";
+                else if (vext == ".webp") vtype = "image/webp";
+                else if (vext == ".bmp") vtype = "image/bmp";
+                else if (vext == ".heic" || vext == ".heif") vtype = "image/heif";
+                else if (vext == ".pdf") vtype = "application/pdf";
+                else if (vext == ".txt" || vext == ".md" || vext == ".log")
+                    vtype = "text/plain";
+                else if (vext == ".json") vtype = "application/json";
+                else if (vext == ".mp3") vtype = "audio/mpeg";
+                else if (vext == ".flac") vtype = "audio/flac";
+                else if (vext == ".wav") vtype = "audio/wav";
+                else if (vext == ".ogg" || vext == ".oga") vtype = "audio/ogg";
+                else if (vext == ".m4a" || vext == ".aac") vtype = "audio/mp4";
+            }
+        }
+        if (vtype.empty()) vtype = "*/*";
+        if (JkOpenWithView &&
+            JkOpenWithView(local.c_str(), vtype.c_str())) {
+            reply = "{\"ok\":true,\"via\":\"platform\",\"handler\":\"view\"}";
+            return true;
+        }
+    }
+    if (!localPath && !uri.empty() && JkOpenWithView) {
+        const std::string vtype = mime.empty() ? std::string("*/*") : mime;
+        if (JkOpenWithView(uri.c_str(), vtype.c_str())) {
+            reply = "{\"ok\":true,\"via\":\"platform\",\"handler\":\"view\"}";
+            return true;
+        }
+    }
 #else
     (void)uri;
     (void)mime;

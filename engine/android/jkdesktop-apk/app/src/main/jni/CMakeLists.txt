@@ -413,17 +413,15 @@ target_link_libraries(jkapp_recog PRIVATE jkclient imgui)
 set_target_properties(jkapp_recog PROPERTIES PREFIX "lib")
 add_library(jkapp_vfont SHARED
     ${ENG}/src/apps/JKAppModule_vfont.cpp
-    ${ENG}/src/apps/ClientVectorFontApp.cpp
-    ${ENG}/src/apps/VectorFontApp.cpp)
+    ${ENG}/src/apps/ClientVectorFontApp.cpp)
 target_compile_definitions(jkapp_vfont PRIVATE JKAPP_MODULE_BUILD)
-target_link_libraries(jkapp_vfont PRIVATE jkclient)
+target_link_libraries(jkapp_vfont PRIVATE jkclient imgui)
 set_target_properties(jkapp_vfont PROPERTIES PREFIX "lib")
 add_library(jkapp_vpres SHARED
     ${ENG}/src/apps/JKAppModule_vpres.cpp
-    ${ENG}/src/apps/ClientVectorPresApp.cpp
-    ${ENG}/src/apps/VectorPresApp.cpp)
+    ${ENG}/src/apps/ClientVectorPresApp.cpp)
 target_compile_definitions(jkapp_vpres PRIVATE JKAPP_MODULE_BUILD)
-target_link_libraries(jkapp_vpres PRIVATE jkclient)
+target_link_libraries(jkapp_vpres PRIVATE jkclient imgui)
 set_target_properties(jkapp_vpres PROPERTIES PREFIX "lib")
 add_library(jkapp_terminal SHARED
     ${ENG}/src/apps/JKAppModule_terminal.cpp
