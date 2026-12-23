@@ -366,3 +366,32 @@ CMAKE_BUILD_PARALLEL_LEVEL=1 \
   **1,208 PASS 0 failure**; 캡처에서 "아이콘 편집기" 정상 자간 확인.
 - **폰 반영**: `pm install -r` Success, `/talk`로 아이콘 편집기 실행, `/shot`에서
   제목 "아이콘 편집기" 자연 자간 렌더 확인.
+
+## 23. 2026-12-24 — release_32 (DeX 자유창 설정·구두 파이프라인 점검분)
+
+- **빌드**: `assembleRelease` **12m58s SUCCESS** —
+  `app-release.apk` **61,932,261B**, SHA-256
+  `44a93c7a…5d80fa21`, `classes.dex` `BUILD_SHA=343d9dfd`.
+- **DeX 자유창 옵트인**: 서버 부팅이 `JK_WINDOW_DEX_FREEFORM` env 또는
+  `state/settings.json`의 `jk.window_dex_freeform`(점 표기/중첩 `jk` 객체)을
+  읽어 풀스크린 요청을 건너뛴다. `settings_read`/`settings_set`에 키 노출
+  (원자적 쓰기·타 키 원문 보존, 재시작 적용), Android 설정 앱 '디스플레이'
+  섹션 체크박스 추가.
+  - PC 실측: `settings_set` `{"applied":{"jk.window_dex_freeform":1},
+    "note":"applies_on_restart"}` → `settings_read` value=1, 기존
+    `gallery.dirs`/`text`/`audio`/`retention` 키 보존 확인.
+  - 폰 실측: 시작 로그 `phone fit-to-display 1920x1080` +
+    `[jkdesk] Dex fullscreen requested` + `fit-scale ... equal` 확인, 설정
+    앱 캡처에서 '디스플레이 / DeX 자유창 모드 (재시작 적용)' 표시 확인.
+- **구두 파이프라인 점검**:
+  - `/voice` 개시 `{"ok":true,"kind":"Voice"}` + logcat `voice: listening start`
+    확인(RECORD_AUDIO 부여 후 code=9 권한 오류 소거, 무발화 타임아웃 code=7).
+  - `/talk` 타이핑 표면은 AppTool을 안내문으로만 처리하고 `X-JK-Voice: 1`
+    표면은 실제 `app_tool`을 전송함을 원문 대조 확인(`정지` → 타이핑 안내문 vs
+    구두 `vplayer` `player_not_open` 응답). 구두 표면 Launch
+    `{"text":"아이콘 열어줘"}` → `{"ok":true,"app":"iconedit"}` 확인.
+  - `HttpPostTalk` 응답을 4096B 루프로 전체 수취하도록 수정(512B 1회 recv
+    절단으로 긴 안내/오류 JSON의 TTS reply 파서가 조용히 실패하던 잠재 결함).
+  - 실제 마이크 발화 종단은 사람 목소리 입력이 필요해 미실시(개시·라우팅·
+    앱 실행 경로까지 실측).
+- **PC 게이트**: 전체 빌드 RC=0, 셀프테스트 **1,208 PASS 0 failure**.
