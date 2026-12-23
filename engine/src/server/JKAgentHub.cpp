@@ -2190,6 +2190,11 @@ void JKWindowServer::HandleAgentQuery(JKClientConnection& client,
                       "\"value\":\"%s\"}",
                       JsonEsc(textFontScale_).c_str());
         out += item;
+        std::snprintf(item, sizeof(item),
+                      ",{\"key\":\"jk.window_dex_freeform\",\"kind\":\"bool\","
+                      "\"value\":%d}",
+                      state::DexFreeformPreferred() ? 1 : 0);
+        out += item;
         // triggers: state/triggers.json 플래그(trigger_toggle의 진실원).
         {
             std::FILE* f =
@@ -2488,6 +2493,45 @@ void JKWindowServer::HandleAgentQuery(JKClientConnection& client,
                 reply = std::string("{\"ok\":true,\"applied\":{"
                                     "\"text_font_scale\":\"") +
                         JsonEsc(valStr) + "\"},\"note\":\"applies_live\"}";
+            }
+        } else if (key == "jk.window_dex_freeform") {
+            // [2026-12-24] DeX 자유창 옵트인(재시작 적용) — settings.json
+            // 최상위 점 표기 키로 저장(다른 키 원문 보존 합성).
+            if (!hasInt || (val64 != 0 && val64 != 1)) {
+                reply = "{\"ok\":false,\"error\":\"bad_value\"}";
+            } else {
+                std::string original;
+                const bool had = jk::music::store::ReadAll(
+                    SettingsKvPath(), original);
+                std::string out;
+                bool ok = true;
+                if (had && !original.empty() &&
+                    !jk::agent::AgentJson(original).ok()) {
+                    ok = false;
+                } else {
+                    const std::string raw = val64 ? "true" : "false";
+                    std::vector<jk::music::store::JsonField> fields;
+                    if (had && !original.empty() &&
+                        jk::music::store::ScanTopLevelFields(original, fields)) {
+                        out = jk::music::store::ComposeKeyed(
+                            fields,
+                            std::vector<jk::music::store::JsonField>{
+                                {"jk.window_dex_freeform", raw}});
+                    } else {
+                        out = "{\"jk.window_dex_freeform\":" + raw + "}";
+                    }
+                }
+                std::string werr;
+                if (!ok ||
+                    !jk::music::store::WriteSettingsAtomic(SettingsKvPath(),
+                                                           out, werr)) {
+                    reply = "{\"ok\":false,\"error\":\"write_failed\"}";
+                } else {
+                    reply = std::string("{\"ok\":true,\"applied\":{"
+                                        "\"jk.window_dex_freeform\":") +
+                            std::to_string(val64 ? 1 : 0) +
+                            "},\"note\":\"applies_on_restart\"}";
+                }
             }
         } else if (key == "capture_allow") {
             // §2.2 키별 Ask: value 1=allow, 0=ask. 승인 시점에 두 캡처 도구를

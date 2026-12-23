@@ -3,7 +3,9 @@
 #include <server/JKServerState.h>
 
 #include <fs/JKFs.h>
+#include <agent/JKAgentJson.h>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <set>
 #include <string>
@@ -128,6 +130,33 @@ bool ValidFingerprint(const std::string& fp) {
         if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
     }
     return true;
+}
+
+// [2026-12-24] DeX 자유창 설정 리더 — env 우선(기존 계약), 없으면
+// settings.json. spec 키 jk.window_dex_freeform(점 표기) + 중첩 jk 객체 둘 다 수용.
+bool DexFreeformPreferred() {
+    if (const char* env = std::getenv("JK_WINDOW_DEX_FREEFORM")) {
+        if (env[0]) return env[0] == '1';
+    }
+    std::FILE* f = std::fopen(SettingsKvPath().c_str(), "rb");
+    if (!f) return false;
+    std::string text;
+    char chunk[2048];
+    size_t n = 0;
+    while ((n = std::fread(chunk, 1, sizeof(chunk), f)) > 0)
+        text.append(chunk, n);
+    std::fclose(f);
+    jk::agent::AgentJson json(text);
+    if (!json.ok()) return false;
+    std::string raw;
+    if (!json.GetRaw("jk.window_dex_freeform", raw) &&
+        !json.GetObjRaw("jk", "window_dex_freeform", raw))
+        return false;
+    size_t lo = 0, hi = raw.size();
+    while (lo < hi && (raw[lo] == ' ' || raw[lo] == '\t' || raw[lo] == '\n' || raw[lo] == '\r')) ++lo;
+    while (hi > lo && (raw[hi - 1] == ' ' || raw[hi - 1] == '\t' || raw[hi - 1] == '\n' || raw[hi - 1] == '\r')) --hi;
+    raw = raw.substr(lo, hi - lo);
+    return raw == "true" || raw == "1" || raw == "\"true\"" || raw == "\"1\"";
 }
 
 }  // namespace state

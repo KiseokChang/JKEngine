@@ -493,6 +493,28 @@ void ClientSettingsApp::BuildUi(int w, int h) {
         }
     }
 
+#if defined(__ANDROID__)
+    // ---- 2.5 디스플레이 (DeX 자유창 옵트인 — 재시작 적용) ----
+    jk::ui::SectionHeader(koreanFont_ ? "디스플레이" : "Display");
+    {
+        const bool cur = KvStr("jk.window_dex_freeform", "0") == "1";
+        bool on = cur;
+        if (ImGui::Checkbox(
+                koreanFont_ ? "DeX 자유창 모드 (재시작 적용)"
+                            : "DeX freeform window (restart)",
+                &on)) {
+            SendQuery("settings_set",
+                      std::string("{\"key\":\"jk.window_dex_freeform\","
+                                  "\"value\":") +
+                          (on ? "1" : "0") + "}",
+                      Query::Set, "jk.window_dex_freeform");
+        }
+        jk::ui::SecondaryText(koreanFont_
+                                  ? "기본은 DeX 전체화면입니다. 자유창은 재시작 후 적용됩니다."
+                                  : "Default is DeX fullscreen; freeform applies after restart.");
+    }
+#endif
+
     // ---- 3. 데이터 ----
     jk::ui::SectionHeader(koreanFont_ ? "데이터" : "Data");
     {

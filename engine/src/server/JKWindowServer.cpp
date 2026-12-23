@@ -242,8 +242,7 @@ bool JKWindowServer::Init(const std::string& title, int width, int height) {
         // SurfaceView 부팅 크기 고정·surfaceChanged 이력 0)이라 풀스크린이
         // 기본 UX이며 maximize 의존을 제거한다. 자유창 모드 = 설정 토글
         // jk.window_dex_freeform=1(spec).
-        const char* freeform = ::getenv("JK_WINDOW_DEX_FREEFORM");
-        if (!(freeform && freeform[0] == '1')) {
+        if (!state::DexFreeformPreferred()) {
             if (SDL_SetWindowFullscreen(window_, SDL_WINDOW_FULLSCREEN_DESKTOP) == 0) {
                 std::fprintf(stderr, "[jkdesk] Dex fullscreen requested\n");
             } else {

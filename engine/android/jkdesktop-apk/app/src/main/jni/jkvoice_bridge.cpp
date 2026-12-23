@@ -379,12 +379,18 @@ static std::string HttpPostTalk(const std::string& body) {
         ::close(fd);
         return "";
     }
-    char buf[512];
-    const ssize_t n = ::recv(fd, buf, sizeof(buf) - 1, 0);
+    // [2026-12-24] 응답 전체 수취(4096 루프) — 512 1회 recv는 긴 안내/오류
+    // JSON을 잘라 TTS reply 파서가 조용히 실패했다.
+    std::string resp;
+    char buf[4096];
+    for (;;) {
+        const ssize_t n = ::recv(fd, buf, sizeof(buf), 0);
+        if (n <= 0) break;
+        resp.append(buf, static_cast<size_t>(n));
+        if (resp.size() > 65536) break;
+    }
     ::close(fd);
-    if (n <= 0) return "";
-    buf[std::min<size_t>((size_t)n, sizeof(buf) - 1)] = '\0';
-    return std::string(buf);
+    return resp;
 }
 
 // --- T1.5: 앱 자체 브라우저 개봉(jkweb AmpkOpen 소비 leg) -----------------

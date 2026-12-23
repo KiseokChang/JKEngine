@@ -33,6 +33,11 @@ int MigrateLegacyStateDir(const std::string& newDir);
 // 지문 형식: 정확히 "sha256:" + 64 소문자 hex(로더 형식 — docs/37).
 bool ValidFingerprint(const std::string& fp);
 
+// [2026-12-24] DeX 자유창 옵트인 — env JK_WINDOW_DEX_FREEFORM 또는
+// state/settings.json의 jk.window_dex_freeform(true/1). 기본 = false
+// (= DeX 풀스크린 요청, 스펙 2026-11-01-jkdesktop-apk-unified §3).
+bool DexFreeformPreferred();
+
 }  // namespace state
 }  // namespace server
 }  // namespace jk
