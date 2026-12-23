@@ -229,8 +229,14 @@ inline std::unique_ptr<JKVectorFont> LoadVectorAppFonts(const char* logTag) {
         "."
 #endif
     );
-    if (!vfont->LoadFont("english.vft", JKVectorFont::English, 0) ||
-        !vfont->LoadFont("hanmoon.vft", JKVectorFont::Hangul, 0)) {
+    // Android assets = 대문자(ENGLISH.VFT/HANMOON.VFT) + ext4 대소문자 구분:
+    // 소문자만 시도하면 폰에서 실패한다(2026-12-23 실측 — vfont/vpres 빈 화면).
+    // Windows/posix 공용으로 소문자 -> 대문자 순 폴백.
+    const bool en = vfont->LoadFont("english.vft", JKVectorFont::English, 0) ||
+                    vfont->LoadFont("ENGLISH.VFT", JKVectorFont::English, 0);
+    const bool hm = vfont->LoadFont("hanmoon.vft", JKVectorFont::Hangul, 0) ||
+                    vfont->LoadFont("HANMOON.VFT", JKVectorFont::Hangul, 0);
+    if (!en || !hm) {
         std::fprintf(stderr, "%s: failed to load one or more fonts\n", logTag);
     }
     return vfont;
