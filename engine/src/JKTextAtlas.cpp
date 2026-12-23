@@ -270,6 +270,26 @@ int JKTextAtlas::StrideOf(uint32_t cp) const {
     return cp < 0x80 ? engCellW_ : hanCellW_;   // KSSM 전진 규칙과 동일
 }
 
+int JKTextAtlas::GlyphAdvance(uint32_t cp) const {
+    auto hasGlyph = [cp](const Face& f) {
+        if (!f.info) return false;
+        if (cp == 0x20) return true;
+        return stbtt_FindGlyphIndex(f.info.get(), static_cast<int>(cp)) != 0;
+    };
+    const Face* face = nullptr;
+    if (hasGlyph(primary_)) face = &primary_;
+    else if (hasGlyph(fallback_)) face = &fallback_;
+    if (!face) return StrideOf(cp);
+    int adv = 0, lsb = 0;
+    stbtt_GetCodepointHMetrics(face->info.get(), static_cast<int>(cp), &adv,
+                               &lsb);
+    if (adv <= 0) return StrideOf(cp);
+    const float scale = cp < 0x80 ? face->engScale : face->hanScale;
+    const int px =
+        static_cast<int>(std::lround(static_cast<double>(adv) * scale));
+    return std::max(1, px);
+}
+
 bool JKTextAtlas::Init(const std::string& fontPath, int engCellW, int cellH,
                        int hanCellW) {
     engCellW_ = std::max(4, engCellW);

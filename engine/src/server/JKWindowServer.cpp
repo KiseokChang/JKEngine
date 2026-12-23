@@ -6076,29 +6076,43 @@ static int ServerUtf8Next(const std::string& s, size_t& i, uint32_t* cp) {
     return len;
 }
 
-static int ServerTextWidthPx(const std::string& textUtf8) {
+static int ServerGlyphAdvance(uint32_t cp, const jk::text::CellMetrics& m,
+                              const JKTextAtlas* atlas) {
+    const int cellW = (cp < 0x80) ? m.engW : m.hanW;
+    if (atlas) {
+        const int adv = atlas->GlyphAdvance(cp);
+        // 방어선: 비정상 폰트 메트릭이 제목 폭을 폭주시키지 않게 2셀 상한.
+        if (adv > 0 && adv <= cellW * 2) return adv;
+    }
+    return cellW;
+}
+
+static int ServerTextWidthPx(const std::string& textUtf8,
+                             const JKTextAtlas* atlas = nullptr) {
     const jk::text::CellMetrics m = jk::text::GetCellMetrics();
     int w = 0;
     for (size_t i = 0; i < textUtf8.size();) {
         uint32_t cp = 0;
         ServerUtf8Next(textUtf8, i, &cp);
-        w += (cp < 0x80) ? m.engW : m.hanW;
+        w += ServerGlyphAdvance(cp, m, atlas);
     }
     return w;
 }
 
 static void ServerDrawTextPx(JKDC& dc, int x, int y,
                              const std::string& textUtf8,
-                             bool useVectorUnicode) {
+                             bool useVectorUnicode,
+                             const JKTextAtlas* atlas = nullptr) {
     const jk::text::CellMetrics m = jk::text::GetCellMetrics();
     if (useVectorUnicode) {
         int cx = x;
         for (size_t i = 0; i < textUtf8.size();) {
             uint32_t cp = 0;
             ServerUtf8Next(textUtf8, i, &cp);
-            const int stride = (cp < 0x80) ? m.engW : m.hanW;
-            (void)dc.DrawUnicodeGlyph(JKPoint{ cx, y }, cp, stride);
-            cx += stride;
+            const int blitW = (cp < 0x80) ? m.engW : m.hanW;
+            const int adv = ServerGlyphAdvance(cp, m, atlas);
+            (void)dc.DrawUnicodeGlyph(JKPoint{ cx, y }, cp, blitW);
+            cx += adv;
         }
         return;
     }
@@ -6143,8 +6157,12 @@ SDL_Texture* JKWindowServer::ApprovalBannerTexture(const std::string& bannerUtf8
     }
     EnsureBannerFont();
     const jk::text::CellMetrics cm = jk::text::GetCellMetrics();
+    const JKTextAtlas* atlas =
+        (bannerAtlas_ && bannerAtlas_->IsLoaded() && bannerCache_)
+            ? bannerAtlas_.get()
+            : nullptr;
     constexpr int kPad = 4;
-    const int texW = ServerTextWidthPx(bannerUtf8) + kPad * 2;
+    const int texW = ServerTextWidthPx(bannerUtf8, atlas) + kPad * 2;
     const int texH = cm.cellH > 0 ? cm.cellH : 16;
     SDL_Texture* tex = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGBA8888,
                                          SDL_TEXTUREACCESS_TARGET, texW, texH);
@@ -6167,10 +6185,10 @@ SDL_Texture* JKWindowServer::ApprovalBannerTexture(const std::string& bannerUtf8
     // 미장착 — EngPutCh/HanPutCh의 글리프 단위 비트맵 폴백이 그대로 쓰인다.
     // 업로드는 DrawGlyph의 즉시 FlushUploads 폴백이 bannerCache_의 소유 백엔드
     // (bannerBackend_)로 올린다 — 동기 그리기라 별도 플러시 호출은 불요.
-    const bool vec = bannerAtlas_ && bannerAtlas_->IsLoaded() && bannerCache_;
+    const bool vec = atlas != nullptr;
     if (vec) dc.SetTextAtlas(bannerAtlas_.get(), bannerCache_.get());
     dc.SetTextColor(34, 20, 4);  // 호박 밴드 위 진한 갈색 글자 (고정 대비색)
-    ServerDrawTextPx(dc, kPad, kPad, bannerUtf8, vec);
+    ServerDrawTextPx(dc, kPad, kPad, bannerUtf8, vec, atlas);
     SDL_SetRenderTarget(renderer_, prev);
     approvalBannerTexs_[cacheKey] = ApprovalBannerTex{tex, texW, texH};
     w = texW;
@@ -6203,8 +6221,12 @@ SDL_Texture* JKWindowServer::BadgeNumberTexture(const std::string& numUtf8,
     }
     EnsureBannerFont();
     const jk::text::CellMetrics cm = jk::text::GetCellMetrics();
+    const JKTextAtlas* atlas =
+        (bannerAtlas_ && bannerAtlas_->IsLoaded() && bannerCache_)
+            ? bannerAtlas_.get()
+            : nullptr;
     constexpr int kPad = 2;
-    const int texW = ServerTextWidthPx(numUtf8) + kPad * 2;
+    const int texW = ServerTextWidthPx(numUtf8, atlas) + kPad * 2;
     const int texH = cm.cellH > 0 ? cm.cellH : 16;
     SDL_Texture* tex = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGBA8888,
                                          SDL_TEXTUREACCESS_TARGET, texW, texH);
@@ -6222,10 +6244,10 @@ SDL_Texture* JKWindowServer::BadgeNumberTexture(const std::string& numUtf8,
     if (approvalFont_) {
         dc.SetHangulManager(approvalFont_.get());
     }
-    const bool vec = bannerAtlas_ && bannerAtlas_->IsLoaded() && bannerCache_;
+    const bool vec = atlas != nullptr;
     if (vec) dc.SetTextAtlas(bannerAtlas_.get(), bannerCache_.get());
     dc.SetTextColor(255, 255, 255);  // D1 — 반투명 검은 바탕 위 흰 숫자
-    ServerDrawTextPx(dc, kPad, kPad, numUtf8, vec);
+    ServerDrawTextPx(dc, kPad, kPad, numUtf8, vec, atlas);
     SDL_SetRenderTarget(renderer_, prev);
     badgeNumTexs_[cacheKey] = ApprovalBannerTex{tex, texW, texH};
     w = texW;
@@ -6278,8 +6300,12 @@ SDL_Texture* JKWindowServer::ChromeTitleTexture(const JKCompositorLayer& layer,
     if (e.title.empty() || !SDL_RenderTargetSupported(renderer_))
         return nullptr;
     EnsureBannerFont();
+    const JKTextAtlas* atlas =
+        (bannerAtlas_ && bannerAtlas_->IsLoaded() && bannerCache_)
+            ? bannerAtlas_.get()
+            : nullptr;
     constexpr int kPad = 2;
-    const int texW = ServerTextWidthPx(e.title) + kPad * 2;
+    const int texW = ServerTextWidthPx(e.title, atlas) + kPad * 2;
     const int texH = m.cellH > 0 ? m.cellH : 16;
     SDL_Texture* tex = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGBA8888,
                                          SDL_TEXTUREACCESS_TARGET, texW, texH);
@@ -6293,10 +6319,10 @@ SDL_Texture* JKWindowServer::ChromeTitleTexture(const JKCompositorLayer& layer,
     JKSDLRenderBackend backend(renderer_);
     JKDC dc(&backend);
     if (approvalFont_) dc.SetHangulManager(approvalFont_.get());
-    const bool vec = bannerAtlas_ && bannerAtlas_->IsLoaded() && bannerCache_;
+    const bool vec = atlas != nullptr;
     if (vec) dc.SetTextAtlas(bannerAtlas_.get(), bannerCache_.get());
     dc.SetTextColor(color.r, color.g, color.b);
-    ServerDrawTextPx(dc, kPad, kPad, e.title, vec);
+    ServerDrawTextPx(dc, kPad, kPad, e.title, vec, atlas);
     SDL_SetRenderTarget(renderer_, prev);
     e.tex = tex;
     e.w = texW;

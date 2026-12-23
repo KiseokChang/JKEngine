@@ -279,6 +279,12 @@ public:
     JKRect GlyphSrc(uint32_t fg, uint32_t cp,
                     bool useFallbackPage = false) const;
 
+    // [2026-12-24] 글리프의 자연 전진 폭(px) — 셀 격자(engCellW/hanCellW)가
+    // 아니라 실제 폰트 advance x scale(em 높이 클램프 반영)을 돌려준다. 서버
+    // 크롬/배너 텍스트가 고정 셀 전진으로 인한 과대 자간("아 이 콘")을 없앨 때
+    // 사용. 미커버 cp는 보조 폰트 체인 기준, 둘 다 없으면 셀 폭 폴백.
+    int GlyphAdvance(uint32_t cp) const;
+
     // Test hook: rasterizes the single glyph into stride x cellH RGBA,
     // no resource cache involved. False when the font has no glyph.
     bool RasterizeGlyphForTest(uint32_t fg, uint32_t cp,
