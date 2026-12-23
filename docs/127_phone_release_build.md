@@ -332,3 +332,23 @@ CMAKE_BUILD_PARALLEL_LEVEL=1 \
   및 작업표시줄 라벨 렌더 확인.
 - **PC 게이트**: 전체 `cmake --build engine/build -j3` RC=0(213/213),
   셀프테스트 **1,208 PASS 0 failure**.
+
+## 21. 2026-12-23 — release_30 (공용 대화상자 확장·ACTION_VIEW 브리지·vfont/vpres ImGui)
+
+- **빌드**: §3 저메모리 명령 `assembleRelease` **2m44s SUCCESS** —
+  `app-release.apk` **61,927,537B**, SHA-256
+  `3d349e2b…0bb517fb`, `classes.dex` `BUILD_SHA=3b4cfa35`.
+  (release_28 `ff3261c9` = 음악·알림 대화상자, release_29 `d6f6eafd` =
+  ACTION_VIEW+vfont/vpres 전환 빌드는 모두 성공, 본 빌드가 VFT 대문자 폴백
+  수리 포함 최종본.)
+- **포함**:
+  - 음악 폴더 제거/태그 저장, 알림 기록 지우기 → 서버 소유 공용 대화상자
+    (docs/131 §6.4).
+  - Android generic `ACTION_VIEW` 브리지: `JkOpenWithView` JNI + `ViewLauncher`
+    + `FileProvider` (docs/131 §6.5).
+  - vfont/vpres 클라 모듈을 `ui::ImGuiDrawBackend` 기반 디자인 시스템 ImGui로
+    전환 + Android 대문자 `.VFT` 폴백 수리.
+- **PC 게이트**: 전체 빌드 RC=0(325 targets), 셀프테스트 **1,208 PASS 0 failure**.
+- **폰 반영**: `pm install -r` Success, `/talk`로 vfont·vpres 실행 `{"ok":true}`,
+  `/shot`에서 두 창(그리기 캔버스·글리프 "I92Run 장기석"·작업표시줄 V폰트/
+  프레젠) 렌더 확인.

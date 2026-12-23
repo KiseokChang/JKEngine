@@ -265,9 +265,9 @@ dark/light 캡처 파일명이 한 칸 어긋났다(서버+클라 500ms 폴링�
    `JKUIKit`으로 전환. 파일 형식·매니저(.spr, EQP24/EQBOMB/INSA, OCCDATA/
    OCCUNIT/OCCFIRE)와 순수 기하/획 인식 규칙은 불변. 모듈만 `imgui`를 링크하고
    단일 프로세스 `jkdesktop <app>` 레거시 뷰는 하네스용으로 유지한다.
-   - **의도적 예외**: `vfont`/`vpres`는 `JKVectorFont`의 JKDC 래스터 데모라
-     ImGui 전환에 벡터 래스터 재구현이 선행돼야 한다. `testwin`은 레거시 컨트롤
-     자가검증 하네스라 JKDC 의도를 유지한다.
+   - **vfont/vpres** — `ui::ImGuiDrawBackend`(JKDC/JKVectorFont → ImDrawList)로
+     전환 완료(2026-12-23). **의도적 예외**: `testwin`만 레거시 컨트롤 자가검증
+     하네스라 JKDC 의도를 유지한다.
 
 한 번에 한 앱, 한 커밋. 각 단계는 셀프테스트 + UI 키트 캡처로 게이트한다.
 

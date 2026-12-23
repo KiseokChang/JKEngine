@@ -410,3 +410,34 @@ docs/114(세션 정산).
   launch_app 중복 포커스 계약 반영해 두 번째 앱 notes, re-fullscreened 로그
   정규식) — 둘 다 PASS. classic/light 테마 타이틀 밴드 대비 캡처 확인.
 - 셀프테스트 1,208 PASS 0 failure.
+
+### 6.4 공용 대화상자 적용 확장 — 음악·알림 (2026-12-23)
+
+- **음악**: [폴더 관리] 사용자 폴더 행 [제거]와 태그 편집 [저장]을
+  `SendSystemDialogAsync` 확인 후 choice 0일 때만 실행(`RequestDirRemoveConfirm`
+  /`RequestTagSaveConfirm`, `DialogKind`+경로 스냅샷, `PollReplies`에서 대화상자
+  질의 id 우선 소비). 폴더 메시지는 파일이 삭제되지 않음을 명시. 자동화 도구
+  `music_dir_remove`/`music_tag_write` 경로는 직접 실행 유지.
+- **알림**: 기록 [지우기]의 5초 2클릭 확인을 공용 대화상자로 대체(취소/오류 시
+  기록 유지, choice 0만 `ClearHistory`). OnIdle에서 `PollAgentReply` 펌프.
+- **실측(PC)**: 셀프테스트 1,208 PASS 0 failure. 임시 알림 기록으로 격리 서버
+  실행 → [지우기] 클릭 → 서버 소유 "시스템 대화상자"가 알림 창 중앙에 표시,
+  요청자 대상 `send_input`은 `modal_blocked`, 대화상자 [지우기] 클릭 후
+  `notify_history.json`이 `{"entries":[]}`로 비워지고 창 제목 배지가 사라짐.
+
+### 6.5 Android generic ACTION_VIEW 브리지 확장 (2026-12-23)
+
+- `TryPlatformAppOpen`(Android 전용)이 브라우저(http/https)와 영상(vplayer)
+  외의 view 요청도 플랫폼 기본 앱에 위임한다: 새 weak 훅 `JkOpenWithView(uri,
+  mime)` → Java `ViewLauncher.open` → `Intent.ACTION_VIEW`. 로컬 경로는
+  `FileProvider`(`${applicationId}.fileprovider` + `res/xml/file_paths.xml`)로
+  `content://` URI + `FLAG_GRANT_READ_URI_PERMISSION`을 사용해 Android 7+
+  `file://` 노출 예외를 피한다. MIME 미지정 시 확장자 추론(png/jpg/gif/webp/
+  bmp/heif/pdf/txt/json/audio) 후 기본 `*/*`. 응답은
+  `{"ok":true,"via":"platform","handler":"view"}` — `app_open` 권한·승인 파킹
+  경로 승계, 실패/훅 부재 시 기존 `no_handler`/`unknown_app` 유지.
+- **검증**: PC 빌드 RC=0(325 targets), 셀프테스트 1,208 PASS 0 failure; Android
+  release_30 APK `libjkdesk.so`에 `JkOpenWithView`/`view intent` 심볼,
+  `classes.dex`에 `ViewLauncher` 포함 확인, FileProvider 매니페스트 등록 확인.
+  실기기 ACTION_VIEW 호출은 자동화 경로 노출이 없어 앱 내부 동작 캡처는 미실시
+  (컴파일·패키징·훅 심볼 확인까지).

@@ -382,9 +382,11 @@ Focus(리모컨): 2px 링, 방향키 이동, Enter=활성
   레거시 UI 소스 링크를 제거(단 JANGO/OCC는 데이터 매니저 소스인 Equip*/Insa*,
   OccUI.cpp를 유지)하고 `imgui`를 링크. 단일 프로세스 `jkdesktop <app>` 레거시
   뷰는 하네스/CLI 호환용으로 불변.
-- **의도적 예외**: `vfont`/`vpres`는 `JKVectorFont`의 JKDC 래스터 데모라 ImGui
-  전환을 하려면 벡터 래스터 자체를 ImDrawList로 옮겨야 한다(별도 과제).
-  `testwin`은 레거시 컨트롤 자가검증 하네스라 의도 유지.
+- **vfont/vpres 후속 전환**: `ui::ImGuiDrawBackend`(JKDC/JKVectorFont →
+  ImDrawList)로 벡터 폰트 래스터를 그대로 받아 두 클라 모듈도 ImGui 디자인
+  시스템으로 전환(방향키·크기 버튼, 500ms 공전/색 순환). Android 대문자
+  `ENGLISH.VFT`/`HANMOON.VFT` 폴백 수리로 폰 빈 화면 해소. `testwin`만 레거시
+  컨트롤 자가검증 하네스로 유지(의도적 예외).
 - **실측(PC)**: 전체 `cmake --build engine/build -j3` RC=0(168/168),
   `jkdesktop.exe test` **1,208 PASS 0 failure**. 격리 서버 캡처로 6개 앱 화면
   렌더 확인(아이콘 보드/팔레트 버튼, 벡터 메쉬, 인식 보드, JANGO 홈 카드·내비,
