@@ -434,3 +434,16 @@ CMAKE_BUILD_PARALLEL_LEVEL=1 \
   나가지 않고 앱 표면 안에 클립되는 모달. 이로써 앱 기능 확인은 전부 앱 내부
   모달이고, 서버 소유 `system_dialog`는 시스템 수준 전용(화면 중앙)이 된다.
 - **PC 게이트**: 전체 빌드 RC=0, 셀프테스트 **1,208 PASS 0 failure**.
+
+## 27. 2026-12-25 — release_36 (확인 창 시스템 대화상자 회귀·화면 중앙)
+
+- **빌드**: `assembleRelease` **3m26s SUCCESS** — `app-release.apk`
+  **61,932,213B**, SHA-256 `cddcc1db…b58e4d447`, `classes.dex`
+  `BUILD_SHA=bc39aea5`. 폰 설치·기동 Success.
+- **정정 반영**: 사용자 확인 — "확인 창은 앱 영역 밖으로 나가도 되고
+  클립되면 안 된다". 앱 내부 ConfirmModal(§25)을 되돌리고 음악·알림·메모·
+  갤러리·에이전트 관리자의 파괴 확인을 서버 소유 `system_dialog` 별도 창으로
+  복원(앱 표면에 클립되지 않음, 화면/작업 영역 중앙 배치).
+- **유지 수형**: `CenterDialogRect` 화면 중앙(selftest 108-5), 음악 Android
+  경로 힌트, 알림 크롬 밴드 오프셋·입력 이벤트 프레임 더티.
+- **PC 게이트**: 전체 빌드 RC=0, 셀프테스트 **1,208 PASS 0 failure**.
