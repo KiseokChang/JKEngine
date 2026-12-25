@@ -34,7 +34,7 @@ protected:
     void OnIdle() override;  // #89 T2 — 응답 폴백의 렌더 분리(수령 시 더티)
 
 private:
-    enum class Query { Read, Windows, Write };
+    enum class Query { Read, Windows, Write, Dialog };
     struct PendingQuery { Query kind; long long targetId = 0; };
 
     void BuildUi(int w, int h);
@@ -48,8 +48,6 @@ private:
                     long long targetId = 0);
 
     bool frameDirty_ = true;
-    bool confirmDeleteOpen_ = false;   // 앱 내부 삭제 확인 모달
-    long long confirmDeleteId_ = 0;
     uint64_t lastWinPollMs_ = 0;   // [2026-11-24] 창 목록 재조회 시각
     bool imguiReady_ = false;
     bool koreanFont_ = false;   // Malgun Gothic (한글 폰트, notify 선례)

@@ -38,7 +38,8 @@ protected:
 
 private:
     enum class Query { Perms, Triggers, Trust, InstalledApps, RunningWindows,
-                       Receipts, Toggle, PermissionSet, TrustRevoke };
+                       Receipts, Toggle, PermissionSet, TrustRevoke,
+                       DialogPerm, DialogRevoke };
     struct PendingQuery { Query kind; std::string arg; };
 
     void BuildUi(int w, int h);
@@ -49,7 +50,7 @@ private:
     void PollReplies();
     void SendQuery(const char* tool, const std::string& args, Query kind,
                    const std::string& arg = {});
-    // [2026-12-25] 파괴적 조작 확인 — 앱 내부 모달(앱 영역 클립).
+    // [2026-12-22 docs/131 R1] 파괴적 조작 확인 — 서버 소유 시스템 대화상자.
     void ConfirmAction(const std::string& title, const std::string& message,
                        const std::string& okLabel, Query kind,
                        const std::string& arg);
@@ -59,9 +60,6 @@ private:
     void MergeRunning();
 
     bool frameDirty_ = true;
-    bool confirmOpen_ = false;
-    std::string confirmTitle_, confirmMessage_, confirmOk_, confirmArg_;
-    Query confirmKind_ = Query::Toggle;
     bool imguiReady_ = false;
     bool koreanFont_ = false;   // Malgun Gothic (한글 폰트, notify 선례)
     int tab_ = 0;               // 활성 탭 — BuildUi의 BeginTabItem이 기록

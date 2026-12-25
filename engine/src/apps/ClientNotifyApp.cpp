@@ -8,7 +8,6 @@
 
 #include <apps/ClientIdlePolicy.h>
 #include <agent/JKAgentJson.h>
-#include <ui/JKUIKit.h>
 #include <imgui_impl_jkwindow.h>
 #include "theme/JKThemeImGui.h"
 #include <JKTextAtlas.h>
@@ -109,6 +108,10 @@ void ClientNotifyApp::OnFrameCommitted() {
     frameDirty_ = false;
 }
 
+void ClientNotifyApp::OnIdle() {
+    PollDialogReply();
+}
+
 void ClientNotifyApp::RenderOverlay(SDL_Renderer* renderer, int w, int h) {
     if (!imguiReady_) {
         if (!ImGui_ImplJKWindow_Init(renderer))
@@ -202,20 +205,6 @@ void ClientNotifyApp::BuildUi(int w, int h) {
             ImGui::PopStyleVar();
         }
     }
-    if (clearConfirmOpen_) {
-        const std::string msg =
-            koreanFont_
-                ? ("알림 기록 " + std::to_string(history_.size()) +
-                   "개를 모두 지울까요? 되돌릴 수 없습니다.")
-                : "Clear all notification history? This cannot be undone.";
-        const int r = jk::ui::ConfirmModal(
-            "알림 기록 삭제", clearConfirmOpen_,
-            koreanFont_ ? "알림 기록 삭제" : "Clear notifications",
-            msg.c_str(), koreanFont_ ? "지우기" : "Clear",
-            koreanFont_ ? "취소" : "Cancel", true);
-        if (r == 1) ClearHistory();
-        else if (r == 2) frameDirty_ = true;
-    }
     ImGui::End();
 }
 
@@ -277,9 +266,42 @@ void ClientNotifyApp::MarkAllRead() {
 }
 
 void ClientNotifyApp::RequestClearConfirm() {
-    if (history_.empty() || clearConfirmOpen_) return;
-    clearConfirmOpen_ = true;
+    if (history_.empty() || dialogPending_) return;
+    jk::client::JKClientSurface* surface = Surface();
+    if (!surface || !surface->IsConnected()) return;
+    const uint32_t qid = nextQueryId_++;
+    const std::string title =
+        koreanFont_ ? "알림 기록 삭제" : "Clear notifications";
+    const std::string message =
+        koreanFont_
+            ? ("알림 기록 " + std::to_string(history_.size()) +
+               "개를 모두 지울까요? 되돌릴 수 없습니다.")
+            : "Clear all notification history? This cannot be undone.";
+    const char* buttons = koreanFont_ ? "[\"지우기\",\"취소\"]"
+                                      : "[\"Clear\",\"Cancel\"]";
+    if (!surface->SendSystemDialogAsync(qid, title, message, buttons)) return;
+    dialogPending_ = true;
+    dialogId_ = qid;
     frameDirty_ = true;
+}
+
+void ClientNotifyApp::PollDialogReply() {
+    if (!dialogPending_) return;
+    jk::client::JKClientSurface* surface = Surface();
+    if (!surface) return;
+    jk::client::AgentReply reply;
+    while (surface->PollAgentReply(reply)) {
+        if (reply.queryId != dialogId_) continue;
+        dialogPending_ = false;
+        dialogId_ = 0;
+        agent::AgentJson r(reply.json);
+        if (r.ok()) {
+            int choice = -1;
+            r.GetInt("choice", choice);
+            if (choice == 0) ClearHistory();
+        }
+        frameDirty_ = true;
+    }
 }
 
 void ClientNotifyApp::ClearHistory() {

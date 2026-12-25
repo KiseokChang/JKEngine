@@ -213,68 +213,6 @@ inline void BannerStrip(const char* text, BannerKind kind) {
     ImGui::Dummy(ImVec2(w, 36.0f));
 }
 
-// 앱 내부 확인 모달 — 별도 창이 아니라 앱 표면 안에 그려지고 앱 영역에
-// 클립된다(공용 서버 대화상자는 시스템 수준 확인 전용). open=true 인 동안
-// 표시하며, 결과: 0=대기, 1=확인, 2=취소/Esc.
-inline int ConfirmModal(const char* id, bool& open, const char* title,
-                        const char* message, const char* okLabel,
-                        const char* cancelLabel, bool danger = false) {
-    if (!open) return 0;
-    if (!ImGui::IsPopupOpen(id)) ImGui::OpenPopup(id);
-    const ImVec2 disp = ImGui::GetIO().DisplaySize;
-    const float w = std::max(240.0f, std::min(disp.x - 24.0f, 380.0f));
-    ImGui::SetNextWindowPos(ImVec2(disp.x * 0.5f, disp.y * 0.5f),
-                            ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(w, 0.0f));
-    if (!ImGui::BeginPopupModal(
-            id, nullptr,
-            ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
-                ImGuiWindowFlags_NoSavedSettings |
-                ImGuiWindowFlags_AlwaysAutoResize)) {
-        open = false;
-        return 0;
-    }
-    const auto& t = theme::current();
-    ImGui::TextUnformatted(title);
-    ImGui::Separator();
-    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w - 24.0f);
-    ImGui::TextUnformatted(message);
-    ImGui::PopTextWrapPos();
-    ImGui::Spacing();
-    const float bw =
-        (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) *
-        0.5f;
-    int result = 0;
-    {
-        const SDL_Color base = danger ? t.chromeCloseHover : t.selectionBg;
-        ImGui::PushStyleColor(ImGuiCol_Button, KitColor(base));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
-                              KitColor(theme::Lighten(base, 0.10f)));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive,
-                              KitColor(theme::Lighten(base, -0.10f)));
-        ImGui::PushStyleColor(ImGuiCol_Text, KitColor(t.selectionText));
-        if (ImGui::Button(okLabel, ImVec2(bw, 0.0f))) {
-            result = 1;
-            open = false;
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::PopStyleColor(4);
-    }
-    ImGui::SameLine();
-    if (ImGui::Button(cancelLabel, ImVec2(bw, 0.0f))) {
-        result = 2;
-        open = false;
-        ImGui::CloseCurrentPopup();
-    }
-    if (result == 0 && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-        result = 2;
-        open = false;
-        ImGui::CloseCurrentPopup();
-    }
-    ImGui::EndPopup();
-    return result;
-}
-
 }  // namespace ui
 }  // namespace jk
 

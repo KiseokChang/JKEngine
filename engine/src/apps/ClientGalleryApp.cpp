@@ -285,6 +285,7 @@ void ClientGalleryApp::OnMediaEvent(const std::string& /*eventJson*/) {
 void ClientGalleryApp::PumpMedia() {
     auto* surface = Surface();
     if (!surface) return;
+    PumpDialogReply();
 
     client::MediaReplyMsg msg;
     while (surface->PollMediaReply(msg)) {
@@ -702,15 +703,60 @@ void ClientGalleryApp::ClearSelection() {
     frameDirty_ = true;
 }
 
-// [2026-12-25] 앱 내부 파괴 조작 확인 모달 — 앱 표면 안에 클립되어 표시.
-// 대상 목록은 요청 시점 스냅샷이라 이후 선택이 바뀌어도 안전하다.
+// [2026-12-21 docs/131 R1] 파괴 조작 확인 — 서버 소유 시스템 대화상자에
+// 요청한다. 대상 목록은 요청 시점 스냅샷이라 이후 선택이 바뀌어도 안전하다.
 void ClientGalleryApp::RequestMutateConfirm(
     const char* op, const std::vector<std::uint64_t>& ids) {
-    if (ids.empty() || confirmOpen_) return;
-    confirmOpen_ = true;
-    confirmOp_ = op ? op : "";
-    confirmTargets_ = ids;
-    frameDirty_ = true;
+    auto* surface = Surface();
+    if (!surface || !surface->IsConnected() || ids.empty()) return;
+    if (dialogPending_) return;  // 단일 슬롯 — 중복 요청 무시
+    const bool emptyOp = std::string(op) == "empty";
+    const std::string n = std::to_string(ids.size());
+    const std::string title = emptyOp ? "휴지통 비우기" : "삭제 확인";
+    const std::string message =
+        emptyOp ? ("휴지통의 " + n +
+                   "개 항목을 영구 삭제할까요? 되돌릴 수 없습니다.")
+                : ("선택한 " + n +
+                   "개 항목을 휴지통으로 보낼까요?");
+    const char* buttons = emptyOp ? "[\"비우기\",\"취소\"]"
+                                  : "[\"삭제\",\"취소\"]";
+    const std::uint32_t qid = nextDialogId_++;
+    if (!surface->SendSystemDialogAsync(qid, title, message, buttons)) {
+        banner_.Post(ui::BannerKind::Err, "확인 대화상자를 열 수 없습니다");
+        frameDirty_ = true;
+        return;
+    }
+    dialogPending_ = true;
+    dialogQueryId_ = qid;
+    dialogOp_ = op ? op : "";
+    dialogTargets_ = ids;
+}
+
+void ClientGalleryApp::PumpDialogReply() {
+    auto* surface = Surface();
+    if (!surface) return;
+    client::AgentReply reply;
+    while (surface->PollAgentReply(reply)) {
+        if (!dialogPending_ || reply.queryId != dialogQueryId_) continue;
+        dialogPending_ = false;
+        dialogQueryId_ = 0;
+        jk::agent::AgentJson r(reply.json);
+        if (!r.ok()) {
+            banner_.Post(ui::BannerKind::Err,
+                         "대화상자가 닫혔거나 사용할 수 없습니다");
+        } else {
+            int choice = -1;
+            r.GetInt("choice", choice);
+            if (choice == 0) {
+                const char* op = dialogOp_.c_str();
+                SendMutateIds(op, dialogTargets_,
+                              dialogOp_ == "empty");
+            }
+        }
+        dialogOp_.clear();
+        dialogTargets_.clear();
+        frameDirty_ = true;
+    }
 }
 
 // [2026-12-21 docs/131 R3] app_open view+image/* → 갤러리 전체 보기.
@@ -1016,29 +1062,6 @@ void ClientGalleryApp::BuildUi(int w, int h) {
 
         BuildFolderPopup();
         banner_.Draw();
-        if (confirmOpen_) {
-            const bool emptyOp = confirmOp_ == "empty";
-            const std::string n = std::to_string(confirmTargets_.size());
-            const std::string title =
-                emptyOp ? "휴지통 비우기" : "삭제 확인";
-            const std::string message =
-                emptyOp ? ("휴지통의 " + n +
-                           "개 항목을 영구 삭제할까요? 되돌릴 수 없습니다.")
-                        : ("선택한 " + n +
-                           "개 항목을 휴지통으로 보낼까요?");
-            const int r = ui::ConfirmModal(
-                title.c_str(), confirmOpen_, title.c_str(), message.c_str(),
-                emptyOp ? "비우기" : "삭제", "취소", emptyOp);
-            if (r == 1) {
-                SendMutateIds(confirmOp_.c_str(), confirmTargets_, emptyOp);
-            } else if (r == 2) {
-                frameDirty_ = true;
-            }
-            if (r == 1 || r == 2) {
-                confirmOp_.clear();
-                confirmTargets_.clear();
-            }
-        }
     }
     ImGui::End();
     ImGui::PopStyleVar(2);
@@ -1203,7 +1226,7 @@ void ClientGalleryApp::BuildSelectionBar(int w) {
     dl->AddText(font, 13.0f,
                 ImVec2(leftX + 12.0f, y + (barH - ts.y) * 0.5f),
                 Col(t.widgetText), buf);
-    if (confirmOpen_) {
+    if (dialogPending_) {
         const char* hint = "확인 대화상자를 기다리는 중입니다";
         const ImVec2 hs = font->CalcTextSizeA(12.0f, FLT_MAX, 0.0f, hint);
         dl->AddText(font, 12.0f,
@@ -1230,7 +1253,7 @@ void ClientGalleryApp::BuildSelectionBar(int w) {
 
     if (filter_ == Filter::Trash) {
         ImGui::SetCursorScreenPos(ImVec2(bx, by));
-        ImGui::BeginDisabled(!hasSel || confirmOpen_);
+        ImGui::BeginDisabled(!hasSel || dialogPending_);
         if (ImGui::Button("비우기", ImVec2(btnW, btnH))) {
             RequestMutateConfirm("empty", targets);
         }
@@ -1245,7 +1268,7 @@ void ClientGalleryApp::BuildSelectionBar(int w) {
         ImGui::EndDisabled();
     } else {
         ImGui::SetCursorScreenPos(ImVec2(bx, by));
-        ImGui::BeginDisabled(!hasSel || confirmOpen_);
+        ImGui::BeginDisabled(!hasSel || dialogPending_);
         if (ImGui::Button("삭제", ImVec2(btnW, btnH))) {
             RequestMutateConfirm("trash", targets);
         }

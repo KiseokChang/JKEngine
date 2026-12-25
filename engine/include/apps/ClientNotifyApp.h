@@ -31,6 +31,7 @@ public:
 protected:
     void OnInit() override;
     void OnClose() override;
+    void OnIdle() override;
     void OnThemeChanged() override;  // ImGui palette re-apply (docs/52)
     bool PreProcessMessage(const JKEvent& ev) override;
     bool IsFrameDirty() const override { return frameDirty_; }
@@ -47,6 +48,7 @@ private:
     void MarkAllRead();
     void ClearHistory();
     void RequestClearConfirm();
+    void PollDialogReply();
     // Config + persistence (docs/33 §state): <exeDir>\state\notify.json
     // {"topics":[{"topic":"agent.notify"},...]} and notify_history.json
     // {"entries":[...]}. Missing files fall back to the default topic and
@@ -59,7 +61,9 @@ private:
     static uint64_t NowMs();
 
     bool frameDirty_ = true;
-    bool clearConfirmOpen_ = false;      // 앱 내부 [지우기] 확인 모달
+    bool dialogPending_ = false;         // 공용 대화상자 질의 대기
+    uint32_t dialogId_ = 0;
+    uint32_t nextQueryId_ = 1;
     bool imguiReady_ = false;
     bool koreanFont_ = false;   // Malgun Gothic loaded (hangul-capable)
 
