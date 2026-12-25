@@ -1647,8 +1647,14 @@ void ClientMusicApp::BuildUi(int w, int h) {
             ImGui::EndChild();
             ImGui::SetNextItemWidth(
                 ImGui::GetContentRegionAvail().x - jk::text::ScaleUiPxF(64.0f));
+#if defined(__ANDROID__)
+            ImGui::InputTextWithHint(
+                "##addir", "폴더 경로 (예: /storage/emulated/0/Music)",
+                dirPathBuf_, sizeof(dirPathBuf_));
+#else
             ImGui::InputTextWithHint("##addir", "폴더 경로 (예: D:/음악)",
                                      dirPathBuf_, sizeof(dirPathBuf_));
+#endif
             ImGui::SameLine();
             if (ImGui::Button("추가"))
                 DirAddManaged(dirPathBuf_);
