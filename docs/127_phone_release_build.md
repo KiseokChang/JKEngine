@@ -395,3 +395,13 @@ CMAKE_BUILD_PARALLEL_LEVEL=1 \
   - 실제 마이크 발화 종단은 사람 목소리 입력이 필요해 미실시(개시·라우팅·
     앱 실행 경로까지 실측).
 - **PC 게이트**: 전체 빌드 RC=0, 셀프테스트 **1,208 PASS 0 failure**.
+
+## 24. 2026-12-25 — release_33 (음악 폴더 힌트 Android 문구 수정분)
+
+- **빌드**: `assembleRelease` **3m45s SUCCESS** — `app-release.apk`
+  **61,932,269B**, SHA-256 `50486d1e…18591f0869`, `classes.dex`
+  `BUILD_SHA=384f4e74`.
+- **포함**: Android 음악 [폴더 관리] 경로 입력 힌트가 데스크톱 예시
+  `D:/음악`으로 보이던 문제를 플랫폼 분기로 수정 —
+  `__ANDROID__`에서는 `/storage/emulated/0/Music` 표시(데스크톱은 기존 유지).
+- **PC 게이트**: 빌드 RC=0, 셀프테스트 **1,208 PASS 0 failure**; 폰 설치·기동 확인.
