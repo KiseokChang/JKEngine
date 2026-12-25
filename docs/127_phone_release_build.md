@@ -405,3 +405,21 @@ CMAKE_BUILD_PARALLEL_LEVEL=1 \
   `D:/음악`으로 보이던 문제를 플랫폼 분기로 수정 —
   `__ANDROID__`에서는 `/storage/emulated/0/Music` 표시(데스크톱은 기존 유지).
 - **PC 게이트**: 빌드 RC=0, 셀프테스트 **1,208 PASS 0 failure**; 폰 설치·기동 확인.
+
+## 25. 2026-12-25 — release_34 (앱 내부 확인 모달 회귀·시스템 대화상자 화면 중앙)
+
+- **빌드**: `assembleRelease` **6m19s SUCCESS** — `app-release.apk`
+  **61,932,829B**, SHA-256 `52855f7f…826ad25a`, `classes.dex`
+  `BUILD_SHA=a3da48cf`. 폰 설치·기동 Success.
+- **포함**:
+  - `ui::ConfirmModal` 신설(JKUIKit) — 별도 창 없이 앱 표면 안에 그려지고
+    앱 영역에 클립되는 확인 모달.
+  - 음악 폴더 제거/태그 저장, 알림 기록 지우기 → 앱 내부 ConfirmModal로
+    회귀(서버 `system_dialog` 별도 창 제거). 도구 경로는 직접 유지.
+  - 서버 소유 공용 시스템 대화상자는 작업 영역(화면) 중앙 배치로 수정
+    (`CenterDialogRect` 요청 창 위치 무시; selftest 108-5 갱신).
+  - 부수 수형: 알림 앱이 서버 크롬 밴드 아래에서 시작하지 않아 헤더 버튼이
+    타이틀바에 가리고 입력 이벤트에 프레임 더티가 없던 문제 수정.
+- **PC 실측**: 알림 앱 캡처로 앱 내부 모달(빨강 지우기/취소) 표시·확인 후
+  `notify_history.json` `{"entries":[]}` 및 제목 배지 소멸 확인. 셀프테스트
+  **1,208 PASS 0 failure**.
