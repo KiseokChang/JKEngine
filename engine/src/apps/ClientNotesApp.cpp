@@ -116,22 +116,11 @@ void ClientNotesApp::SendQuery(const char* tool, const std::string& args,
 }
 
 void ClientNotesApp::ConfirmDelete(long long id) {
-    jk::client::JKClientSurface* surface = Surface();
-    if (!surface || !surface->IsConnected()) {
-        status_ = koreanFont_ ? "[!] 서버에 연결되어 있지 않습니다"
-                              : "[!] not connected";
-        return;
-    }
-    const uint32_t qid = nextQueryId_++;
-    if (!surface->SendSystemDialogAsync(
-            qid, koreanFont_ ? "삭제 확인" : "Confirm delete",
-            koreanFont_ ? "이 항목을 삭제할까요? 되돌릴 수 없습니다."
-                        : "Delete this item? This cannot be undone.",
-            koreanFont_ ? "[\"삭제\",\"취소\"]" : "[\"Delete\",\"Cancel\"]")) {
-        status_ = "[!] send failed";
-        return;
-    }
-    pending_.emplace_back(qid, PendingQuery{ Query::Dialog, id });
+    // [2026-12-25] 앱 내부 확인 모달 — 별도 서버 창 없이 앱 표면 안에 표시.
+    if (confirmDeleteOpen_) return;
+    confirmDeleteId_ = id;
+    confirmDeleteOpen_ = true;
+    frameDirty_ = true;
 }
 
 void ClientNotesApp::PollReplies() {
@@ -161,22 +150,6 @@ void ClientNotesApp::PollReplies() {
 void ClientNotesApp::ApplyReply(Query kind, const std::string& json,
                                 long long targetId) {
     jk::agent::AgentJson r(json);
-    if (kind == Query::Dialog) {
-        if (!r.ok() || targetId == 0) {
-            status_ = "[!] " + json;   // dialog_busy/closed/denied
-            return;
-        }
-        int choice = -1;
-        r.GetInt("choice", choice);
-        if (choice == 0) {
-            const std::string args =
-                "{\"op\":\"del\",\"id\":" + std::to_string(targetId) + "}";
-            SendQuery("notes_write", args, Query::Write);
-        } else {
-            status_ = koreanFont_ ? "삭제를 취소했습니다" : "delete cancelled";
-        }
-        return;
-    }
     if (kind == Query::Write) {
         if (r.ok()) {
             status_ = koreanFont_ ? "완료" : "done";
@@ -294,6 +267,26 @@ void ClientNotesApp::BuildUi(int w, int h) {
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();
+    }
+    if (confirmDeleteOpen_) {
+        const std::string msg =
+            koreanFont_ ? "이 항목을 삭제할까요? 되돌릴 수 없습니다."
+                        : "Delete this item? This cannot be undone.";
+        const int r = jk::ui::ConfirmModal(
+            "삭제 확인", confirmDeleteOpen_,
+            koreanFont_ ? "삭제 확인" : "Confirm delete", msg.c_str(),
+            koreanFont_ ? "삭제" : "Delete",
+            koreanFont_ ? "취소" : "Cancel", true);
+        if (r == 1 && confirmDeleteId_ != 0) {
+            const std::string args =
+                "{\"op\":\"del\",\"id\":" +
+                std::to_string(confirmDeleteId_) + "}";
+            SendQuery("notes_write", args, Query::Write);
+        } else if (r == 2) {
+            status_ = koreanFont_ ? "삭제를 취소했습니다" : "delete cancelled";
+            frameDirty_ = true;
+        }
+        confirmDeleteId_ = 0;
     }
     ImGui::End();
 

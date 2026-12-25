@@ -137,7 +137,6 @@ private:
     // [2026-12-21 docs/131 R1] 파괴 조작 확인 — 서버 소유 시스템 대화상자.
     void RequestMutateConfirm(const char* op,
                               const std::vector<std::uint64_t>& ids);
-    void PumpDialogReply();
     // R3 암시 라우팅 — gallery.open(uri/path) 도구.
     bool OnAgentToolCall(const std::string& tool, const std::string& argsJson,
                          std::string& resultJson) override;
@@ -207,11 +206,9 @@ private:
     // 표면에서만(에이전트 미노출, §12).
     bool selectionMode_ = false;
     std::vector<std::uint64_t> selection_;
-    bool dialogPending_ = false;
-    std::uint32_t dialogQueryId_ = 0;
-    std::uint32_t nextDialogId_ = 0x7A000000u;
-    std::string dialogOp_;
-    std::vector<std::uint64_t> dialogTargets_;
+    bool confirmOpen_ = false;
+    std::string confirmOp_;
+    std::vector<std::uint64_t> confirmTargets_;
     std::string pendingOpenPath_;  // app_open open 도구가 조회 중인 경로
 
     // 전체 보기 -----------------------------------------------------------
