@@ -17,19 +17,16 @@ struct DialogRect {
     int y = 0;
 };
 
-// 요청 창(reqX,reqY,reqW,reqH) 중앙에 대화상자(dlgW,dlgH)를 놓고
-// 작업 영역(workW,workH) 안으로 클램프. 대화상자가 작업 영역보다 크면
-// 좌상단(0,0) 고정(음수 금지).
-inline DialogRect CenterDialogRect(int reqX, int reqY, int reqW, int reqH,
-                                   int dlgW, int dlgH, int workW, int workH) {
-    int x = reqX + (reqW - dlgW) / 2;
-    int y = reqY + (reqH - dlgH) / 2;
+// [2026-12-25 사용자 피드백] 공용 시스템 대화상자는 화면(작업 영역) 중앙에
+// 배치한다. 요청 창 인자는 ABI 호환용으로 남기되 위치 계산에는 쓰지 않는다.
+// 대화상자가 작업 영역보다 크면 좌상단(0,0) 고정(음수 금지).
+inline DialogRect CenterDialogRect(int /*reqX*/, int /*reqY*/, int /*reqW*/,
+                                   int /*reqH*/, int dlgW, int dlgH,
+                                   int workW, int workH) {
+    int x = (workW - dlgW) / 2;
+    int y = (workH - dlgH) / 2;
     if (x < 0) x = 0;
     if (y < 0) y = 0;
-    const int maxX = std::max(0, workW - dlgW);
-    const int maxY = std::max(0, workH - dlgH);
-    if (x > maxX) x = maxX;
-    if (y > maxY) y = maxY;
     return DialogRect{ x, y };
 }
 

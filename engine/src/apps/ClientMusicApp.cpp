@@ -826,56 +826,19 @@ ClientMusicApp::DirRemoveManaged(const std::string& path) {
     return r;
 }
 
-// [2026-12-23 docs/131 R1] 파괴 조작 확인 — 서버 소유 공용 대화상자.
-// 대상은 요청 시점 경로 스냅샷(행 루프의 해제 전에 사본)이고, choice 0일
-// 때만 실제 동작(DirRemoveManaged/SaveTagEdit)을 수행한다.
+// [2026-12-25 사용자 피드백] 앱 기능의 일부인 확인은 별도 서버 창이 아니라
+// 앱 표면 안의 공용 ImGui 모달(ui::ConfirmModal)로 띄운다 — 앱 영역에
+// 클립되고, 표 밖으로 튀는 작은 창이 생기지 않는다.
 void ClientMusicApp::RequestDirRemoveConfirm(const std::string& path) {
-    if (dialogId_ != 0) return;
-    jk::client::JKClientSurface* surface = Surface();
-    if (!surface || !surface->IsConnected()) {
-        status_ = "[!] 서버에 연결되어 있지 않습니다";
-        frameDirty_ = true;
-        return;
-    }
-    const uint32_t qid = nextQueryId_++;
-    if (!surface->SendSystemDialogAsync(
-            qid, "폴더 제거 확인",
-            "\"" + path +
-                "\" 폴더를 목록에서 제거할까요? 파일은 삭제되지 않습니다.",
-            "[\"제거\",\"취소\"]")) {
-        status_ = "[!] 확인 대화상자를 열 수 없습니다";
-        frameDirty_ = true;
-        return;
-    }
-    pending_.push_back(qid);
-    dialogId_ = qid;
-    dialogKind_ = DialogKind::RemoveDir;
-    dialogArg_ = path;
+    if (removeConfirmOpen_) return;
+    removeConfirmPath_ = path;
+    removeConfirmOpen_ = true;
     frameDirty_ = true;
 }
 
 void ClientMusicApp::RequestTagSaveConfirm() {
-    if (dialogId_ != 0 || editPath_.empty()) return;
-    jk::client::JKClientSurface* surface = Surface();
-    if (!surface || !surface->IsConnected()) {
-        editSaveErr_ = "서버에 연결되어 있지 않습니다";
-        frameDirty_ = true;
-        return;
-    }
-    const uint32_t qid = nextQueryId_++;
-    if (!surface->SendSystemDialogAsync(
-            qid, "태그 덮어쓰기 확인",
-            "\"" + LastPathSegment(editPath_) +
-                "\" 파일의 태그를 덮어쓸까요? 기존 태그와 커버가 변경됩니다.",
-            "[\"저장\",\"취소\"]")) {
-        editSaveErr_ = "확인 대화상자를 열 수 없습니다";
-        frameDirty_ = true;
-        return;
-    }
-    pending_.push_back(qid);
-    dialogId_ = qid;
-    dialogKind_ = DialogKind::SaveTag;
-    dialogArg_ = editPath_;
+    if (editPath_.empty() || tagSaveConfirmOpen_) return;
+    tagSaveConfirmOpen_ = true;
     frameDirty_ = true;
 }
 
@@ -1044,32 +1007,6 @@ void ClientMusicApp::PollReplies() {
     if (!surface) return;
     jk::client::AgentReply reply;
     while (surface->PollAgentReply(reply)) {
-        if (dialogId_ != 0 && reply.queryId == dialogId_) {
-            const uint32_t qid = dialogId_;
-            dialogId_ = 0;
-            for (auto it = pending_.begin(); it != pending_.end(); ++it) {
-                if (*it == qid) { pending_.erase(it); break; }
-            }
-            const DialogKind dk = dialogKind_;
-            dialogKind_ = DialogKind::None;
-            const std::string arg = dialogArg_;
-            dialogArg_.clear();
-            jk::agent::AgentJson r(reply.json);
-            if (!r.ok()) {
-                status_ = "[!] 대화상자가 닫혔거나 사용할 수 없습니다";
-            } else {
-                int choice = -1;
-                r.GetInt("choice", choice);
-                if (choice == 0) {
-                    if (dk == DialogKind::RemoveDir) DirRemoveManaged(arg);
-                    else if (dk == DialogKind::SaveTag) SaveTagEdit();
-                } else {
-                    status_ = "취소했습니다";
-                }
-            }
-            frameDirty_ = true;
-            continue;
-        }
         bool mine = false;
         for (auto it = pending_.begin(); it != pending_.end(); ++it) {
             if (*it == reply.queryId) {
@@ -1783,6 +1720,37 @@ void ClientMusicApp::BuildUi(int w, int h) {
             BuildSpatialPanel();
         }
         ImGui::EndChild();
+    }
+    if (removeConfirmOpen_) {
+        const std::string msg = "\"" + removeConfirmPath_ +
+                                "\" 폴더를 목록에서 제거할까요?"
+                                " 파일은 삭제되지 않습니다.";
+        const int r = jk::ui::ConfirmModal(
+            "폴더 제거 확인", removeConfirmOpen_, "폴더 제거 확인",
+            msg.c_str(), "제거", "취소", true);
+        if (r == 1) {
+            const std::string path = removeConfirmPath_;
+            removeConfirmPath_.clear();
+            DirRemoveManaged(path);
+        } else if (r == 2) {
+            removeConfirmPath_.clear();
+            status_ = "취소했습니다";
+            frameDirty_ = true;
+        }
+    }
+    if (tagSaveConfirmOpen_) {
+        const std::string msg = "\"" + LastPathSegment(editPath_) +
+                                "\" 파일의 태그를 덮어쓸까요?"
+                                " 기존 태그와 커버가 변경됩니다.";
+        const int r = jk::ui::ConfirmModal(
+            "태그 덮어쓰기 확인", tagSaveConfirmOpen_, "태그 덮어쓰기 확인",
+            msg.c_str(), "저장", "취소", false);
+        if (r == 1) {
+            SaveTagEdit();
+        } else if (r == 2) {
+            status_ = "태그 저장 취소";
+            frameDirty_ = true;
+        }
     }
     ImGui::End();
 }

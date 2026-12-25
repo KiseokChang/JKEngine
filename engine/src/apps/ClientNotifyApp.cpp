@@ -8,6 +8,7 @@
 
 #include <apps/ClientIdlePolicy.h>
 #include <agent/JKAgentJson.h>
+#include <ui/JKUIKit.h>
 #include <imgui_impl_jkwindow.h>
 #include "theme/JKThemeImGui.h"
 #include <JKTextAtlas.h>
@@ -80,6 +81,9 @@ void ClientNotifyApp::OnClose() {
 
 bool ClientNotifyApp::PreProcessMessage(const JKEvent& ev) {
     ImGui_ImplJKWindow_ProcessJKEvent(ev);
+    // [2026-12-25] 입력 이벤트 = 게이트 활동(다른 ImGui 앱 공통 규약). 누락 시
+    // 버튼 클릭이 ImGui 큐에만 들어가고 다음 프레임이 그려지지 않는다.
+    frameDirty_ = true;
     if (ev.type == JKEventType::Timer) {
         // #89 T2 — Timer 무조건 더티 관용구(스파이크 원장 §1a)의 조건화.
         // 토스트는 도착 프레임에서 그려진다(OnAgentEvent의 frameDirty_ —
@@ -103,10 +107,6 @@ bool ClientNotifyApp::PreProcessMessage(const JKEvent& ev) {
 
 void ClientNotifyApp::OnFrameCommitted() {
     frameDirty_ = false;
-}
-
-void ClientNotifyApp::OnIdle() {
-    PollDialogReply();
 }
 
 void ClientNotifyApp::RenderOverlay(SDL_Renderer* renderer, int w, int h) {
@@ -147,6 +147,9 @@ void ClientNotifyApp::BuildUi(int w, int h) {
     ImGui::SetNextWindowSize(ImVec2((float)w, (float)h));
     if (ImGui::Begin("notify", nullptr,
                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove)) {
+        // 서버 크롬 타이틀 밴드가 상단을 덮는다 — 다른 앱과 같은 밴드 산식으로
+        // 본문을 밴드 아래에서 시작(헤더 버튼이 타이틀바에 가리던 문제 수형).
+        ImGui::SetCursorPosY(static_cast<float>(jk::text::AppContentTopOffset()));
         // Header: unread count + actions
         ImGui::Text(koreanFont_ ? "안읽음 %d" : "Unread %d", unread_);
         ImGui::SameLine(ImGui::GetWindowWidth() - 160);
@@ -198,6 +201,20 @@ void ClientNotifyApp::BuildUi(int w, int h) {
             ImGui::TextWrapped("%s", FormatEntry(toastEntry_).c_str());
             ImGui::PopStyleVar();
         }
+    }
+    if (clearConfirmOpen_) {
+        const std::string msg =
+            koreanFont_
+                ? ("알림 기록 " + std::to_string(history_.size()) +
+                   "개를 모두 지울까요? 되돌릴 수 없습니다.")
+                : "Clear all notification history? This cannot be undone.";
+        const int r = jk::ui::ConfirmModal(
+            "알림 기록 삭제", clearConfirmOpen_,
+            koreanFont_ ? "알림 기록 삭제" : "Clear notifications",
+            msg.c_str(), koreanFont_ ? "지우기" : "Clear",
+            koreanFont_ ? "취소" : "Cancel", true);
+        if (r == 1) ClearHistory();
+        else if (r == 2) frameDirty_ = true;
     }
     ImGui::End();
 }
@@ -260,42 +277,9 @@ void ClientNotifyApp::MarkAllRead() {
 }
 
 void ClientNotifyApp::RequestClearConfirm() {
-    if (history_.empty() || dialogPending_) return;
-    jk::client::JKClientSurface* surface = Surface();
-    if (!surface || !surface->IsConnected()) return;
-    const uint32_t qid = nextQueryId_++;
-    const std::string title =
-        koreanFont_ ? "알림 기록 삭제" : "Clear notifications";
-    const std::string message =
-        koreanFont_
-            ? ("알림 기록 " + std::to_string(history_.size()) +
-               "개를 모두 지울까요? 되돌릴 수 없습니다.")
-            : "Clear all notification history? This cannot be undone.";
-    const char* buttons = koreanFont_ ? "[\"지우기\",\"취소\"]"
-                                      : "[\"Clear\",\"Cancel\"]";
-    if (!surface->SendSystemDialogAsync(qid, title, message, buttons)) return;
-    dialogPending_ = true;
-    dialogId_ = qid;
+    if (history_.empty() || clearConfirmOpen_) return;
+    clearConfirmOpen_ = true;
     frameDirty_ = true;
-}
-
-void ClientNotifyApp::PollDialogReply() {
-    if (!dialogPending_) return;
-    jk::client::JKClientSurface* surface = Surface();
-    if (!surface) return;
-    jk::client::AgentReply reply;
-    while (surface->PollAgentReply(reply)) {
-        if (reply.queryId != dialogId_) continue;
-        dialogPending_ = false;
-        dialogId_ = 0;
-        agent::AgentJson r(reply.json);
-        if (r.ok()) {
-            int choice = -1;
-            r.GetInt("choice", choice);
-            if (choice == 0) ClearHistory();
-        }
-        frameDirty_ = true;
-    }
 }
 
 void ClientNotifyApp::ClearHistory() {
