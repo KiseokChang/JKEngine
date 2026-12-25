@@ -423,3 +423,14 @@ CMAKE_BUILD_PARALLEL_LEVEL=1 \
 - **PC 실측**: 알림 앱 캡처로 앱 내부 모달(빨강 지우기/취소) 표시·확인 후
   `notify_history.json` `{"entries":[]}` 및 제목 배지 소멸 확인. 셀프테스트
   **1,208 PASS 0 failure**.
+
+## 26. 2026-12-25 — release_35 (전 앱 확인 모달 앱 내부 클립 마감)
+
+- **빌드**: `assembleRelease` **2m40s SUCCESS** — `app-release.apk`
+  **61,934,081B**, SHA-256 `98e14f79…3d3df5`, `classes.dex`
+  `BUILD_SHA=dec87933`. 폰 설치·기동 Success.
+- **포함**: 남아 있던 메모(삭제), 갤러리(삭제/휴지통 비우기), 에이전트
+  관리자(권한 변경/신뢰 해지) 확인도 `ui::ConfirmModal`로 전환 — 앱 영역 밖으로
+  나가지 않고 앱 표면 안에 클립되는 모달. 이로써 앱 기능 확인은 전부 앱 내부
+  모달이고, 서버 소유 `system_dialog`는 시스템 수준 전용(화면 중앙)이 된다.
+- **PC 게이트**: 전체 빌드 RC=0, 셀프테스트 **1,208 PASS 0 failure**.
